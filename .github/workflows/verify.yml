@@ -14,6 +14,12 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
+        node: ['22.17.0']
+        include:
+          - os: ubuntu-latest
+            node: '24.x'
+          - os: ubuntu-latest
+            node: '26.x'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 55
     env:
@@ -28,7 +34,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: '22.17.0'
+          node-version: ${{ matrix.node }}
           package-manager-cache: false
       - name: Validate the exact commit and pack a reviewed archive
         shell: bash
@@ -41,7 +47,7 @@ jobs:
         shell: bash
         run: node scripts/rehearse-federation.mjs --tarball "$RUNNER_TEMP"/receipt/*.tgz
       - name: Scan repository history and the actual package
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.node == '22.17.0'
         shell: bash
         run: |
           set -euo pipefail
@@ -57,7 +63,7 @@ jobs:
           "$tools/gitleaks" dir "$unpack" --redact=100 --ignore-gitleaks-allow
           node "$unpack/package/examples/night-garden/run.mjs"
       - name: Test the browser with synthetic workspaces
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.node == '22.17.0'
         shell: bash
         run: |
           set -euo pipefail

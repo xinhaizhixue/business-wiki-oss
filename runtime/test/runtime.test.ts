@@ -1388,24 +1388,111 @@ test("semantic Doctor uses a reliability cap below the legacy context ceiling", 
   assert.deepEqual(semanticPromptLimits(config, false), { chars: 96_000, tokens: 24_000 });
 });
 
+// Fault injection is confined to a single connection to this test's disposable
+// database. The Doctor must diagnose and repair using normal Store connections.
+function breakFixtureSegment(store: Store, table: "pages_fts" | "sources_fts" | "unrelated_fts") {
+  assert.equal(store.path, join(brainHome, "state", "wiki.db"));
+  const fixture = new DatabaseSync(store.path, { defensive: false });
+  try {
+    const segment = fixture.prepare(`SELECT MAX(id) id FROM ${table}_data WHERE id>10`).get() as { id: number };
+    assert.ok(Number.isSafeInteger(segment.id) && segment.id > 10);
+    assert.equal(fixture.prepare(`UPDATE ${table}_data SET block=x'00' WHERE id=?`).run(segment.id).changes, 1);
+    const messages = fixture.prepare("PRAGMA integrity_check").all().map(row => String(Object.values(row)[0]));
+    assert.ok(
+      messages.includes(`malformed inverted index for FTS5 table main.${table}`) ||
+      messages.includes(`fts5: corruption found reading blob ${segment.id} from table "${table}"`),
+      JSON.stringify(messages),
+    );
+  } finally {
+    fixture.close();
+  }
+}
+
 test("TypeScript Doctor deterministically rebuilds a malformed FTS5 inverted index", () => {
   installCompilerResources();
   const config = loadConfig(brainHome);
   const store = new Store(config, { readOnly: false });
   store.initialize();
-  const corrupt = store.connect();
-  try {
-    const segment = corrupt.prepare("SELECT MAX(id) id FROM pages_fts_data WHERE id>10").get() as { id: number };
-    corrupt.prepare("UPDATE pages_fts_data SET block=x'00' WHERE id=?").run(segment.id);
-    const integrity = corrupt.prepare("PRAGMA integrity_check").get() as Record<string, unknown>;
-    assert.match(String(Object.values(integrity)[0]), /malformed inverted index/);
-  } finally {
-    corrupt.close();
-  }
+  breakFixtureSegment(store, "pages_fts");
+  const preview = new Doctor(config, store).structural(false);
+  assert.ok((preview.issues as Array<{ kind: string }>).some(item => item.kind === "sqlite-integrity"));
+  assert.deepEqual(preview.repairs, []);
   const report = new Doctor(config, store).structural(true);
   assert.ok((report.repairs as string[]).includes("rebuilt corrupt FTS indexes"));
   assert.equal((report.issues as Array<{ kind: string }>).some((item) => item.kind === "sqlite-integrity"), false, JSON.stringify(report, null, 2));
   assert.equal(search(store, "发布失败", { record: false }).pages[0]?.slug, "release-runbook");
+});
+
+test("Doctor rebuilds source search and rechecks the repaired index against the evidence", () => {
+  installCompilerResources();
+  const config = loadConfig(brainHome);
+  const store = new Store(config, { readOnly: false });
+  store.initialize();
+  breakFixtureSegment(store, "sources_fts");
+  const report = new Doctor(config, store).structural(true);
+  assert.ok((report.repairs as string[]).includes("rebuilt corrupt FTS indexes"));
+  assert.equal((report.issues as Array<{ kind: string }>).some(item => item.kind === "sqlite-integrity"), false);
+  const reader = store.connect();
+  try {
+    assert.deepEqual(reader.prepare("PRAGMA integrity_check").all().map(row => row.integrity_check), ["ok"]);
+    const rows = reader.prepare("SELECT source_id FROM sources_fts WHERE sources_fts MATCH '端口'").all();
+    assert.deepEqual(rows.map(row => row.source_id), ["src-test"]);
+  } finally {
+    reader.close();
+  }
+});
+
+test("Doctor leaves index corruption and count drift visible when an unrelated table is damaged", () => {
+  installCompilerResources();
+  const config = loadConfig(brainHome);
+  const store = new Store(config, { readOnly: false });
+  store.initialize();
+  const fixture = store.connect();
+  try {
+    fixture.exec("CREATE VIRTUAL TABLE unrelated_fts USING fts5(content)");
+    fixture.exec("INSERT INTO unrelated_fts(content) VALUES('independent fixture')");
+    fixture.exec("DELETE FROM sources_fts");
+  } finally {
+    fixture.close();
+  }
+  breakFixtureSegment(store, "pages_fts");
+  breakFixtureSegment(store, "unrelated_fts");
+  const report = new Doctor(config, store).structural(true);
+  const issues = report.issues as Array<{ kind: string; message: string }>;
+  assert.ok(issues.some(item => item.kind === "sqlite-integrity" && item.message.includes("unrelated_fts")));
+  assert.ok(issues.some(item => item.kind === "sqlite-integrity" && item.message.includes("pages_fts")));
+  assert.ok(issues.some(item => item.kind === "fts-drift"));
+  assert.deepEqual(report.repairs, []);
+  const reader = store.connect();
+  try {
+    assert.equal(reader.prepare("SELECT COUNT(*) n FROM sources_fts").get()?.n, 0);
+    assert.equal(reader.prepare("SELECT COUNT(*) n FROM sources").get()?.n, 1);
+  } finally {
+    reader.close();
+  }
+});
+
+test("Doctor repairs both damaged indexes once and separately reconciles missing rows", () => {
+  installCompilerResources();
+  const config = loadConfig(brainHome);
+  const store = new Store(config, { readOnly: false });
+  store.initialize();
+  breakFixtureSegment(store, "pages_fts");
+  breakFixtureSegment(store, "sources_fts");
+  const doctor = new Doctor(config, store);
+  assert.deepEqual(doctor.structural(true).repairs, ["rebuilt corrupt FTS indexes"]);
+  assert.deepEqual(doctor.structural(true).repairs, []);
+  const fixture = store.connect();
+  try {
+    fixture.exec("DELETE FROM pages_fts");
+  } finally {
+    fixture.close();
+  }
+  const preview = doctor.structural(false);
+  assert.ok((preview.issues as Array<{ kind: string }>).some(item => item.kind === "fts-drift"));
+  assert.deepEqual(doctor.structural(true).repairs, ["rebuilt FTS indexes"]);
+  assert.equal(search(store, "发布失败", { record: false }).pages[0]?.slug, "release-runbook");
+  assert.deepEqual(doctor.structural(true).repairs, []);
 });
 
 test("TypeScript multimodal ingestion creates page and region evidence for images and PDFs", async () => {

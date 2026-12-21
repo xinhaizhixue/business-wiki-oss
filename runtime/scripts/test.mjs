@@ -8,7 +8,8 @@ const runtime = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const machine = await mkdtemp(join(tmpdir(), "wiki-unit-machine-"));
 try {
   const tests = (await readdir(join(runtime, "dist/test"))).filter(name => name.endsWith(".test.js")).sort();
-  const child = spawn(process.execPath, ["--test", ...tests.map(name => join(runtime, "dist/test", name))], {
+  // The release gate reads TAP counts. Node 23+ defaults to the spec reporter.
+  const child = spawn(process.execPath, ["--test", "--test-reporter=tap", ...tests.map(name => join(runtime, "dist/test", name))], {
     cwd: runtime, stdio: "inherit",
     // An update of the developer's installation must not preempt fixture workers.
     env: { ...process.env, BUSINESS_WIKI_OSS_MACHINE_HOME: machine, BUSINESS_WIKI_OSS_UPDATE_NOTIFY: "0" },

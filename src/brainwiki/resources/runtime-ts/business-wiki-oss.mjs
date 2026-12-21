@@ -37817,7 +37817,7 @@ var require_png = __commonJS({
 });
 
 // runtime/src/version.ts
-var VERSION = "0.9.16-rc.3";
+var VERSION = "0.9.16-rc.4";
 
 // runtime/src/local-instance.ts
 import { lstatSync } from "node:fs";
@@ -48405,16 +48405,17 @@ function object5(value) {
 function issue(kind, severity, message, target = "") {
   return { kind, severity, message, target };
 }
-function structuralHealth(config, store, repair = false) {
-  const started = utcNow();
-  const issues = [];
-  const repairs = [];
+function ownedIndexFailure(message) {
+  return /^malformed inverted index for FTS5 table main\.(?:pages|sources)_fts$/.test(message) || /^fts5: corruption found reading blob \d+ from table "(?:pages|sources)_fts"$/.test(message);
+}
+function inspectIndexes(store) {
   const database2 = store.connect();
-  let counts = {};
-  let integrityResult = "ok";
+  const counts = {};
   try {
-    const integrity = database2.prepare("PRAGMA integrity_check").get();
-    integrityResult = String(Object.values(integrity)[0] ?? "");
+    const rows = database2.prepare("PRAGMA integrity_check").all();
+    const messages = rows.map((row2) => String(Object.values(row2)[0] ?? ""));
+    const integrityErrors = messages.length === 1 && messages[0] === "ok" ? [] : messages;
+    if (!messages.length) integrityErrors.push("No integrity check result");
     for (const table2 of ["pages", "pages_fts", "sources", "sources_fts", "page_embeddings", "physical_archives"]) {
       try {
         counts[table2] = Number(database2.prepare(`SELECT COUNT(*) count FROM ${table2}`).get().count ?? 0);
@@ -48422,40 +48423,25 @@ function structuralHealth(config, store, repair = false) {
         counts[table2] = 0;
       }
     }
+    const drift = counts.pages !== counts.pages_fts || counts.sources !== counts.sources_fts;
+    return { integrityErrors, counts, drift };
   } finally {
     database2.close();
   }
-  let ftsRebuilt = false;
-  if (integrityResult !== "ok") {
-    const repairable = /malformed inverted index for FTS5 table main\.(?:pages_fts|sources_fts)/.test(integrityResult);
-    if (repair && repairable) {
-      store.rebuildFts();
-      ftsRebuilt = true;
-      const verification = store.connect();
-      try {
-        const integrity = verification.prepare("PRAGMA integrity_check").get();
-        integrityResult = String(Object.values(integrity)[0] ?? "");
-      } finally {
-        verification.close();
-      }
-      if (integrityResult === "ok") repairs.push("rebuilt corrupt FTS indexes");
-    }
-    if (integrityResult !== "ok") issues.push(issue("sqlite-integrity", "error", integrityResult));
+}
+function structuralHealth(config, store, repair = false) {
+  const started = utcNow();
+  const issues = [];
+  const repairs = [];
+  let { integrityErrors, counts, drift } = inspectIndexes(store);
+  if (repair && (integrityErrors.length || drift) && integrityErrors.every(ownedIndexFailure)) {
+    const corrupt = integrityErrors.length > 0;
+    store.rebuildFts();
+    ({ integrityErrors, counts, drift } = inspectIndexes(store));
+    if (!integrityErrors.length && !drift) repairs.push(corrupt ? "rebuilt corrupt FTS indexes" : "rebuilt FTS indexes");
   }
-  if (counts.pages !== counts.pages_fts || counts.sources !== counts.sources_fts) {
-    issues.push(issue("fts-drift", "error", `counts=${stableJson(counts)}`));
-    if (repair) {
-      if (!ftsRebuilt) {
-        store.rebuildFts();
-        repairs.push("rebuilt FTS indexes");
-      }
-      issues.splice(
-        issues.findIndex((item) => item.kind === "fts-drift"),
-        1
-      );
-      counts = { ...counts, pages_fts: counts.pages ?? 0, sources_fts: counts.sources ?? 0 };
-    }
-  }
+  for (const message of integrityErrors) issues.push(issue("sqlite-integrity", "error", message));
+  if (drift) issues.push(issue("fts-drift", "error", `counts=${stableJson(counts)}`));
   if (repair) {
     const stale = store.resetStaleProcessing(Number(object5(config.health).stale_processing_minutes ?? 60));
     if (stale > 0) repairs.push(`requeued ${stale} stale processing items`);

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.16-rc.4
+
+- Recognize both SQLite diagnostics for damaged page and source search indexes. Verify counts and integrity after rebuilding. Leave unrelated damage visible for review.
+- Produce consistent TAP receipts across Node.js versions and run release checks on Node.js 22.17, 24 and 26.
+
 ## 0.9.16-rc.3
 
 - Keep complete guide paths in deep Git checkouts when a brief has unused task space. Report the first failing test names during candidate validation.
