@@ -28,9 +28,16 @@ const lines = [
   "| Package | Version | SPDX expression |", "| --- | --- | --- |",
 ];
 const texts = [];
+const expectedNotices = [];
 function section(title, notice) {
   assert(notice?.trim().length > 120, "missing license for " + title);
-  texts.push("## " + title, "", "~~~~text", notice.trimEnd().replace(/\r\n/g, "\n"), "~~~~", "");
+  // Some upstream texts use their own tilde fences, including the PDFium notices.
+  // Keep the entire text literal without escaping or rewriting upstream links.
+  const body = notice.trimEnd().replace(/\r\n/g, "\n");
+  const width = (body.match(/~+/g) ?? []).reduce((size, run) => Math.max(size, run.length + 1), 4);
+  const fence = "~".repeat(width);
+  expectedNotices.push(body.replace(/[ \t]+$/gm, ""));
+  texts.push("## " + title, "", fence + "text", body, fence, "");
 }
 for (const dir of [...dirs].sort()) {
   const { name, version, license } = JSON.parse(read(dir + "/package.json"));
@@ -61,6 +68,10 @@ for (const dir of [...dirs].sort()) {
 section("Vite browser helper " + lock["node_modules/vite"].version, read("node_modules/vite/LICENSE.md").split("# Licenses of bundled dependencies")[0]);
 section("PDFium WebAssembly and build components", "Binary SHA-256 " + sha + "\n\n" + read("third_party/pdfium.txt"));
 const output = [...lines,"",...texts].join("\n").replace(/[ \t]+$/gm,"");
+// Re-read the first valid closing fence for every section. An internal closer
+// would truncate the literal text and expose upstream links in rendered Markdown.
+const blocks = output.matchAll(/^(~{4,})text\n([\s\S]*?)\n {0,3}\1~*$/gm);
+assert.deepEqual(Array.from(blocks, match => match[2]), expectedNotices, "truncated third-party notice");
 if (process.argv.includes("--write")) writeFileSync(join(root,"THIRD_PARTY_NOTICES.md"),output);
 else if (read("THIRD_PARTY_NOTICES.md") !== output)
   throw new Error("Notices changed. Review dependency licenses and run npm run notices.");

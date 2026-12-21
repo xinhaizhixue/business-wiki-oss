@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.16-rc.5
+
+- Display each third-party notice as one complete literal block even when it contains Markdown delimiters or relative links.
+
 ## 0.9.16-rc.4
 
 - Recognize both SQLite diagnostics for damaged page and source search indexes. Verify counts and integrity after rebuilding. Leave unrelated damage visible for review.

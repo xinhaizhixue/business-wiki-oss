@@ -1146,7 +1146,7 @@ SOFTWARE.
 
 ## PDFium WebAssembly and build components
 
-~~~~text
+~~~~~text
 Binary SHA-256 71aec412a303a0405baee21c3d6d3f30ad2033dc02444130fe476be3976e2d09
 
 PDFium and the WebAssembly distribution
@@ -4400,4 +4400,4 @@ to be subject to copyright, resulting in confusion over whether it
 negated the permissions granted in the license. In the spirit of
 permissive licensing, and of not having licensing issues being an
 obstacle to adoption, that text has been removed.
-~~~~
+~~~~~

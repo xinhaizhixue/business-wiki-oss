@@ -2,7 +2,7 @@
   "name": "business-wiki-oss",
   "description": "Local-first autonomous evidence-backed Wiki for AI agents",
   "private": false,
-  "version": "0.9.16-rc.4",
+  "version": "0.9.16-rc.5",
   "type": "module",
   "license": "MIT",
   "bin": {
