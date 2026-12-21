@@ -34,6 +34,12 @@ business-wiki-oss --brain-home "$PWD/.business-wiki-oss" ui --host 127.0.0.1 --o
 
 Look for a source ID in the search results. The browser UI uses Chinese navigation. **全局搜索** opens search, **我的知识** opens the library, and **AI 工作状态** shows queues and compilation decisions. Stop the server with Ctrl+C.
 
+## Choose the background compiler
+
+Each library has its own policy. Run `business-wiki-oss agent --provider codex` to pin Codex, or use `claude`, `traex` or `auto`. Run `business-wiki-oss agent` to check the saved choice. In the browser, open **管理与设置 → 编译 Agent 与模型**, choose a compiler and select **保存选择**.
+
+The default `auto` policy tries TraeX, Codex and Claude Code in order, skipping unavailable clients and those in cooldown. The same material may reach more than one provider. If only one is approved, pin it before starting a Worker. A pinned client keeps pending work queued on failure. You can keep using a different frontend.
+
 ## Choose how much to automate
 
 | Goal | Start with | What changes |

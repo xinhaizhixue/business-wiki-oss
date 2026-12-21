@@ -3000,7 +3000,7 @@ var require_compile = __commonJS({
       const schOrFunc = root2.refs[ref];
       if (schOrFunc)
         return schOrFunc;
-      let _sch = resolve31.call(this, root2, ref);
+      let _sch = resolve30.call(this, root2, ref);
       if (_sch === void 0) {
         const schema = (_a = root2.localRefs) === null || _a === void 0 ? void 0 : _a[ref];
         const { schemaId } = this.opts;
@@ -3027,7 +3027,7 @@ var require_compile = __commonJS({
     function sameSchemaEnv(s1, s2) {
       return s1.schema === s2.schema && s1.root === s2.root && s1.baseId === s2.baseId;
     }
-    function resolve31(root2, ref) {
+    function resolve30(root2, ref) {
       let sch;
       while (typeof (sch = this.refs[ref]) == "string")
         ref = sch;
@@ -3891,7 +3891,7 @@ var require_fast_uri = __commonJS({
       }
       return uri;
     }
-    function resolve31(baseURI, relativeURI, options2) {
+    function resolve30(baseURI, relativeURI, options2) {
       const schemelessOptions = options2 ? Object.assign({ scheme: "null" }, options2) : { scheme: "null" };
       const {
         parsed: baseParsed,
@@ -4282,7 +4282,7 @@ var require_fast_uri = __commonJS({
     var fastUri = {
       SCHEMES,
       normalize: normalize4,
-      resolve: resolve31,
+      resolve: resolve30,
       resolveComponent,
       equal: equal2,
       serialize,
@@ -9785,8 +9785,8 @@ var require_lib2 = __commonJS({
         return this;
       }
       var p = this.constructor;
-      return this.then(resolve32, reject4);
-      function resolve32(value) {
+      return this.then(resolve31, reject4);
+      function resolve31(value) {
         function yes() {
           return value;
         }
@@ -9939,8 +9939,8 @@ var require_lib2 = __commonJS({
       }
       return out;
     }
-    Promise2.resolve = resolve31;
-    function resolve31(value) {
+    Promise2.resolve = resolve30;
+    function resolve30(value) {
       if (value instanceof this) {
         return value;
       }
@@ -10475,10 +10475,10 @@ var require_utils2 = __commonJS({
           if (typeof Blob.prototype.arrayBuffer !== "undefined") {
             return data.arrayBuffer();
           } else if (typeof FileReader !== "undefined") {
-            return new external.Promise(function(resolve31, reject3) {
+            return new external.Promise(function(resolve30, reject3) {
               var reader = new FileReader();
               reader.onload = function(e) {
-                resolve31(e.target.result);
+                resolve30(e.target.result);
               };
               reader.onerror = function(e) {
                 reject3(e.target.error);
@@ -11037,7 +11037,7 @@ var require_StreamHelper = __commonJS({
       }
     }
     function accumulate(helper, updateCallback) {
-      return new external.Promise(function(resolve31, reject3) {
+      return new external.Promise(function(resolve30, reject3) {
         var dataArray = [];
         var chunkType = helper._internalType, resultType = helper._outputType, mimeType2 = helper._mimeType;
         helper.on("data", function(data, meta) {
@@ -11051,7 +11051,7 @@ var require_StreamHelper = __commonJS({
         }).on("end", function() {
           try {
             var result2 = transformZipOutput(resultType, concat(chunkType, dataArray), mimeType2);
-            resolve31(result2);
+            resolve30(result2);
           } catch (e) {
             reject3(e);
           }
@@ -17164,7 +17164,7 @@ var require_load = __commonJS({
     var Crc32Probe = require_Crc32Probe();
     var nodejsUtils = require_nodejsUtils();
     function checkEntryCRC32(zipEntry) {
-      return new external.Promise(function(resolve31, reject3) {
+      return new external.Promise(function(resolve30, reject3) {
         var worker = zipEntry.decompressed.getContentWorker().pipe(new Crc32Probe());
         worker.on("error", function(e) {
           reject3(e);
@@ -17172,7 +17172,7 @@ var require_load = __commonJS({
           if (worker.streamInfo.crc32 !== zipEntry.decompressed.crc32) {
             reject3(new Error("Corrupted zip : CRC32 mismatch"));
           } else {
-            resolve31();
+            resolve30();
           }
         }).resume();
       });
@@ -22540,14 +22540,14 @@ var require_promises = __commonJS({
       }
     };
     function defer() {
-      var resolve31;
+      var resolve30;
       var reject3;
       var promise = new Promise(function(resolveArg, rejectArg) {
-        resolve31 = resolveArg;
+        resolve30 = resolveArg;
         reject3 = rejectArg;
       });
       return {
-        resolve: resolve31,
+        resolve: resolve30,
         reject: reject3,
         promise
       };
@@ -22559,8 +22559,8 @@ var require_promises = __commonJS({
     }
     ExternalPromise.__proto__ = Promise;
     ExternalPromise.prototype.__proto__ = Promise.prototype;
-    ExternalPromise.prototype.done = function(resolve31, reject3) {
-      return this.then(resolve31, reject3).catch(function(error) {
+    ExternalPromise.prototype.done = function(resolve30, reject3) {
+      return this.then(resolve30, reject3).catch(function(error) {
         if (isNode()) {
           var stack = error instanceof Error ? error.stack : error;
           process.stderr.write("Fatal " + stack + "\n");
@@ -37817,7 +37817,7 @@ var require_png = __commonJS({
 });
 
 // runtime/src/version.ts
-var VERSION = "0.9.16-rc.2";
+var VERSION = "0.9.16-rc.3";
 
 // runtime/src/local-instance.ts
 import { lstatSync } from "node:fs";
@@ -38004,7 +38004,7 @@ function discoverNativeLarkProvider(config, options2 = {}) {
 }
 
 // runtime/src/cli.ts
-import { chmodSync as chmodSync15, existsSync as existsSync36, readFileSync as readFileSync45, realpathSync as realpathSync20, writeFileSync as writeFileSync11, statSync as statSync11 } from "node:fs";
+import { chmodSync as chmodSync14, existsSync as existsSync36, readFileSync as readFileSync45, realpathSync as realpathSync20, writeFileSync as writeFileSync12, statSync as statSync11 } from "node:fs";
 
 // runtime/src/query-usage.ts
 function parse(value) {
@@ -43971,7 +43971,12 @@ Compiled leads are not original evidence or new authority. Inspect the matching 
 ${leadBlocks.join("\n")}
 
 ` : "";
-  const guides = renderDirectoryGuidance(currentDirectory, Math.min(1400, Math.floor(maxChars * 0.12)));
+  const guideAllowance = Math.min(1400, Math.floor(maxChars * 0.12));
+  const spare = Math.max(0, Math.floor(maxChars * 0.5) - delivery.markdown.length);
+  const guides = renderDirectoryGuidance(
+    currentDirectory,
+    guideAllowance < 600 ? guideAllowance : Math.min(4096, guideAllowance + spare)
+  );
   const shown = { pages: [], sources: [], references: [] };
   const notice = !context2.project_choices && !result2.pages.length && !result2.sources.length ? "No direct matches. Task requirements are separate.\n" : "";
   const prefix = guides + leads + (guides.length + leads.length + notice.length + delivery.markdown.length <= maxChars ? notice : "") + delivery.markdown;
@@ -44183,26 +44188,26 @@ function digestMarkdown(digest) {
 
 // runtime/src/update-notice.ts
 import { spawn as spawn4 } from "node:child_process";
-import { existsSync as existsSync20, mkdirSync as mkdirSync11, readFileSync as readFileSync23, statSync as statSync7, unlinkSync as unlinkSync2, writeFileSync as writeFileSync6 } from "node:fs";
+import { existsSync as existsSync20, mkdirSync as mkdirSync11, readFileSync as readFileSync23, statSync as statSync7, unlinkSync as unlinkSync2, writeFileSync as writeFileSync7 } from "node:fs";
 import { join as join25 } from "node:path";
 
 // runtime/src/installer.ts
-import { randomUUID as randomUUID7 } from "node:crypto";
+import { randomUUID as randomUUID8 } from "node:crypto";
 import { spawn as spawn3 } from "node:child_process";
 import {
-  chmodSync as chmodSync6,
+  chmodSync as chmodSync5,
   cpSync as cpSync2,
   existsSync as existsSync16,
-  lstatSync as lstatSync13,
+  lstatSync as lstatSync14,
   mkdirSync as mkdirSync8,
   readFileSync as readFileSync19,
   readdirSync as readdirSync4,
   realpathSync as realpathSync12,
-  renameSync as renameSync4,
+  renameSync as renameSync5,
   rmSync as rmSync9
 } from "node:fs";
 import { homedir as homedir9 } from "node:os";
-import { dirname as dirname13, isAbsolute as isAbsolute7, join as join21, resolve as resolve15 } from "node:path";
+import { dirname as dirname13, isAbsolute as isAbsolute7, join as join21, resolve as resolve14 } from "node:path";
 
 // runtime/src/assets.ts
 import { existsSync as existsSync11, lstatSync as lstatSync9, realpathSync as realpathSync9, readFileSync as readFileSync13 } from "node:fs";
@@ -47238,7 +47243,8 @@ function activeInstances() {
 
 // runtime/src/scheduler.ts
 import { spawnSync as spawnSync3 } from "node:child_process";
-import { existsSync as existsSync15, mkdirSync as mkdirSync7, readFileSync as readFileSync18, rmSync as rmSync8 } from "node:fs";
+import { randomUUID as randomUUID7 } from "node:crypto";
+import { existsSync as existsSync15, linkSync, lstatSync as lstatSync13, mkdirSync as mkdirSync7, readFileSync as readFileSync18, renameSync as renameSync4, rmSync as rmSync8, writeFileSync as writeFileSync6 } from "node:fs";
 import { homedir as homedir8, platform } from "node:os";
 import { dirname as dirname12, join as join20 } from "node:path";
 function command(executable3, args, allowFailure = false) {
@@ -47380,39 +47386,163 @@ function launchdPayload(config) {
 </dict></plist>
 `;
 }
-function installScheduler(config) {
-  const system = platform();
+function schedulerLayout(config) {
   const names = schedulerNames(config);
-  let receipt;
-  if (system === "darwin") {
-    const directory = join20(homedir8(), "Library", "LaunchAgents");
-    mkdirSync7(directory, { recursive: true, mode: 448 });
-    const target = join20(directory, `${names.label}.plist`);
-    atomicWrite(target, launchdPayload(config), 384);
+  if (platform() === "darwin") return {
+    names,
+    platform: "launchd",
+    directory: join20(homedir8(), "Library", "LaunchAgents"),
+    files: [names.label + ".plist"]
+  };
+  if (platform() === "linux") return {
+    names,
+    platform: "systemd",
+    directory: join20(homedir8(), ".config", "systemd", "user"),
+    files: [names.service, names.path, names.timer]
+  };
+  throw new Error("managed scheduler is unsupported on " + platform());
+}
+function schedulerFiles(config, layout) {
+  return layout.platform === "launchd" ? { [layout.files[0]]: launchdPayload(config) } : systemdFiles(config);
+}
+function managedText(path) {
+  const stat = lstatSync13(path, { throwIfNoEntry: false });
+  if (!stat) return void 0;
+  if (!stat.isFile() || stat.nlink !== 1 || stat.size > 1024 * 1024 || (stat.mode & 18) !== 0 || process.getuid && stat.uid !== process.getuid()) {
+    throw new Error("refusing to change unsafe scheduler file " + path);
+  }
+  return readFileSync18(path, "utf8");
+}
+function replaceAsset(path, value, expected) {
+  const pending = path + "." + randomUUID7() + ".tmp";
+  try {
+    writeFileSync6(pending, value, { mode: 384, flag: "wx" });
+    if (expected === void 0) linkSync(pending, path);
+    else {
+      if (managedText(path) !== expected) throw new Error("scheduler file changed during install: " + path);
+      renameSync4(pending, path);
+    }
+  } finally {
+    rmSync8(pending, { force: true });
+  }
+}
+function schedulerState(config) {
+  const layout = schedulerLayout(config);
+  const { directory, files, names } = layout;
+  const dir = lstatSync13(directory, { throwIfNoEntry: false });
+  if (dir && (!dir.isDirectory() || process.getuid && dir.uid !== process.getuid())) {
+    throw new Error("unsafe scheduler directory " + directory);
+  }
+  const previous = managedText(receiptPath(config));
+  const receipt = previous === void 0 ? void 0 : JSON.parse(previous);
+  if (previous !== void 0 && (!receipt || receipt.owner !== "business-wiki-oss" || receipt.instance_id !== instanceId(config) || receipt.platform !== layout.platform || receipt.format !== 2 && receipt.format !== 3 || (layout.platform === "launchd" ? receipt.label !== names.label || receipt.path !== join20(directory, files[0]) : receipt.directory !== directory || stableJson(receipt.units) !== stableJson(names)))) {
+    throw new Error("refusing to change an unrelated scheduler");
+  }
+  const contents = /* @__PURE__ */ new Map();
+  for (const file of files) {
+    const path = join20(directory, file);
+    const text5 = managedText(path);
+    if (text5 === void 0) continue;
+    if (!receipt) throw new Error("refusing to replace an unowned scheduler file " + path);
+    const matches = receipt.format === 2 ? schedulerFiles(config, layout)[file] === text5 : receipt.file_sha256?.[file] === sha256(text5);
+    if (!matches) throw new Error("scheduler file changed. Preserve and reconcile local edits before retrying: " + path);
+    contents.set(file, text5);
+  }
+  return { layout, previous, contents };
+}
+function assertSchedulerOwnership(config) {
+  schedulerState(config);
+}
+function unload(layout) {
+  const { names } = layout;
+  if (layout.platform === "launchd") {
+    const service = `gui/${process.getuid?.() ?? 0}/${names.label}`;
+    const result2 = command("launchctl", ["bootout", service], true);
+    if (result2.status !== 0 && command("launchctl", ["print", service], true).status === 0)
+      throw new Error("launchd job is still loaded: " + service);
+  } else {
+    command("systemctl", ["--user", "disable", "--now", names.path, names.timer]);
+    command("systemctl", ["--user", "stop", names.service]);
+  }
+}
+function activate(layout) {
+  const { names, directory } = layout;
+  if (layout.platform === "launchd") {
     const domain = `gui/${process.getuid?.() ?? 0}`;
-    command("launchctl", ["bootout", `${domain}/${names.label}`], true);
-    command("launchctl", ["bootstrap", domain, target]);
-    command("launchctl", ["enable", `${domain}/${names.label}`], true);
-    const status = command("launchctl", ["print", `${domain}/${names.label}`], true);
-    if (status.status !== 0) throw new Error(`launchd job did not load: ${status.stderr}`);
-    receipt = { platform: "launchd", label: names.label, path: target, loaded: true, healthy: true };
-  } else if (system === "linux") {
-    const directory = join20(homedir8(), ".config", "systemd", "user");
-    mkdirSync7(directory, { recursive: true, mode: 448 });
-    const files = systemdFiles(config);
-    for (const [name, value2] of Object.entries(files)) atomicWrite(join20(directory, name), value2, 384);
+    command("launchctl", ["bootstrap", domain, join20(directory, layout.files[0])]);
+    try {
+      command("launchctl", ["enable", `${domain}/${names.label}`]);
+      command("launchctl", ["print", `${domain}/${names.label}`]);
+    } catch (error) {
+      unload(layout);
+      throw error;
+    }
+  } else {
     command("systemctl", ["--user", "daemon-reload"]);
-    command("systemctl", ["--user", "enable", "--now", names.path, names.timer]);
-    const pathStatus = command("systemctl", ["--user", "is-active", names.path], true);
-    const timerStatus = command("systemctl", ["--user", "is-active", names.timer], true);
-    const healthy = pathStatus.status === 0 && timerStatus.status === 0;
-    if (!healthy) throw new Error(`systemd path/timer failed to become active: path=${pathStatus.stdout.trim()} timer=${timerStatus.stdout.trim()}`);
-    receipt = { platform: "systemd", units: names, directory, loaded: true, healthy };
-  } else throw new Error(`managed scheduler is unsupported on ${system}`);
-  const value = { format: 2, owner: "business-wiki-oss", instance_id: instanceId(config), installed_at: utcNow(), ...receipt };
-  atomicWrite(receiptPath(config), `${JSON.stringify(value, null, 2)}
-`, 384);
-  return value;
+    try {
+      command("systemctl", ["--user", "enable", "--now", names.path, names.timer]);
+      for (const name of [names.path, names.timer]) command("systemctl", ["--user", "is-active", name]);
+    } catch (error) {
+      unload(layout);
+      throw error;
+    }
+  }
+}
+function installScheduler(config) {
+  const { layout, previous, contents } = schedulerState(config);
+  const { names, directory } = layout;
+  const files = schedulerFiles(config, layout);
+  const file_sha256 = Object.fromEntries(layout.files.map((name) => [name, sha256(files[name])]));
+  const details = layout.platform === "launchd" ? { label: names.label, path: join20(directory, layout.files[0]) } : { units: names, directory };
+  const receipt = {
+    format: 3,
+    owner: "business-wiki-oss",
+    instance_id: instanceId(config),
+    installed_at: utcNow(),
+    platform: layout.platform,
+    ...details,
+    file_sha256,
+    loaded: true,
+    healthy: true
+  };
+  mkdirSync7(directory, { recursive: true, mode: 448 });
+  const changed2 = [];
+  if (previous !== void 0) unload(layout);
+  let activated = false;
+  try {
+    for (const file of layout.files) {
+      replaceAsset(join20(directory, file), files[file], contents.get(file));
+      changed2.push(file);
+    }
+    atomicWrite(receiptPath(config), JSON.stringify({ ...receipt, loaded: false, healthy: false }) + "\n");
+    activate(layout);
+    activated = true;
+    atomicWrite(receiptPath(config), JSON.stringify(receipt, null, 2) + "\n");
+    return receipt;
+  } catch (error) {
+    if (activated) unload(layout);
+    for (const name of changed2.reverse()) {
+      const path = join20(directory, name);
+      const before2 = contents.get(name);
+      if (managedText(path) !== files[name]) throw new Error("scheduler changed during recovery, preserving " + path, { cause: error });
+      if (before2 === void 0) rmSync8(path);
+      else replaceAsset(path, before2, files[name]);
+    }
+    if (previous !== void 0) {
+      atomicWrite(receiptPath(config), previous);
+      if (contents.size === layout.files.length) {
+        try {
+          activate(layout);
+        } catch (restoreError) {
+          throw new Error("scheduler activation failed. Previous files preserved. Retry install after repairing the scheduler: " + String(restoreError), { cause: error });
+        }
+      }
+    } else {
+      rmSync8(receiptPath(config), { force: true });
+      if (layout.platform === "systemd") command("systemctl", ["--user", "daemon-reload"], true);
+    }
+    throw error;
+  }
 }
 function manualScheduler(config) {
   for (const file of ["install.json", "installation.json"]) {
@@ -47465,38 +47595,22 @@ function managedSchedulerStatus(config) {
   return { ...receipt, platform: system, loaded: false, healthy: false };
 }
 function uninstallScheduler(config) {
-  const names = schedulerNames(config);
-  const system = platform();
-  const removed = [];
   const path = receiptPath(config);
-  if (!existsSync15(path)) return { uninstalled: false, platform: manualScheduler(config) ? "manual" : system, removed, units: names };
-  const receipt = JSON.parse(readFileSync18(path, "utf8"));
-  if (receipt.owner !== "business-wiki-oss" || receipt.instance_id !== instanceId(config) || receipt.platform !== (system === "darwin" ? "launchd" : "systemd")) {
-    throw new Error("refusing to uninstall an unrelated scheduler");
+  const removed = [];
+  if (!lstatSync13(path, { throwIfNoEntry: false })) {
+    return { uninstalled: false, platform: manualScheduler(config) ? "manual" : platform(), removed, units: schedulerNames(config) };
   }
-  if (system === "darwin") {
-    const domain = `gui/${process.getuid?.() ?? 0}`;
-    command("launchctl", ["bootout", `${domain}/${names.label}`], true);
-    const target = join20(homedir8(), "Library", "LaunchAgents", `${names.label}.plist`);
-    if (existsSync15(target)) {
-      rmSync8(target);
-      removed.push(target);
-    }
-  } else if (system === "linux") {
-    command("systemctl", ["--user", "disable", "--now", names.path, names.timer], true);
-    command("systemctl", ["--user", "stop", names.service], true);
-    const directory = join20(homedir8(), ".config", "systemd", "user");
-    for (const name of [names.service, names.path, names.timer]) {
-      const target = join20(directory, name);
-      if (existsSync15(target)) {
-        rmSync8(target);
-        removed.push(target);
-      }
-    }
-    command("systemctl", ["--user", "daemon-reload"], true);
+  const { layout, contents } = schedulerState(config);
+  unload(layout);
+  for (const [name, owned] of contents) {
+    const target = join20(layout.directory, name);
+    if (managedText(target) !== owned) throw new Error("scheduler file changed during uninstall: " + target);
+    rmSync8(target);
+    removed.push(target);
   }
-  rmSync8(receiptPath(config), { force: true });
-  return { uninstalled: true, platform: system, removed, units: names };
+  if (layout.platform === "systemd") command("systemctl", ["--user", "daemon-reload"]);
+  rmSync8(path);
+  return { uninstalled: true, platform: platform(), removed, units: layout.names };
 }
 
 // runtime/src/installer.ts
@@ -47560,7 +47674,7 @@ function treeHash(root2) {
   const walk = (directory) => {
     for (const name of readdirSync4(directory).sort()) {
       const path = join21(directory, name);
-      const metadata = lstatSync13(path);
+      const metadata = lstatSync14(path);
       if (metadata.isSymbolicLink()) throw new Error(`runtime resources contain a symlink: ${path}`);
       if (metadata.isDirectory()) walk(path);
       else if (metadata.isFile()) values2.push(`${relativePath(root2, path)}\0${sha256(readFileSync19(path))}`);
@@ -47583,24 +47697,24 @@ function installMachineLauncher(options2 = {}) {
   const bytes = readFileSync19(source);
   if (receipt.sha256 !== sha256(bytes)) throw new Error("packaged TypeScript runtime integrity check failed");
   for (const dir of [runtimeDirectory, bin]) {
-    const existing = lstatSync13(dir, { throwIfNoEntry: false });
+    const existing = lstatSync14(dir, { throwIfNoEntry: false });
     if (existing && !existing.isDirectory()) throw new Error("unsafe runtime installation directory");
   }
   mkdirSync8(runtimeDirectory, { recursive: true, mode: 448 });
   mkdirSync8(bin, { recursive: true, mode: 448 });
-  chmodSync6(runtimeDirectory, 448);
-  chmodSync6(bin, 448);
+  chmodSync5(runtimeDirectory, 448);
+  chmodSync5(bin, 448);
   const runtime = join21(runtimeDirectory, "business-wiki-oss.mjs");
   atomicWrite(runtime, bytes, 384);
   const resources = join21(runtimeDirectory, "resources");
-  const resourcesTemporary = `${resources}.tmp-${process.pid}-${randomUUID7().slice(0, 8)}`;
+  const resourcesTemporary = `${resources}.tmp-${process.pid}-${randomUUID8().slice(0, 8)}`;
   rmSync9(resourcesTemporary, { recursive: true, force: true });
   cpSync2(resourcesSource, resourcesTemporary, { recursive: true, errorOnExist: true });
   secureTree(resourcesTemporary);
   const resourcesBackup = `${resources}.previous-${process.pid}`;
   rmSync9(resourcesBackup, { recursive: true, force: true });
-  if (existsSync16(resources)) renameSync4(resources, resourcesBackup);
-  renameSync4(resourcesTemporary, resources);
+  if (existsSync16(resources)) renameSync5(resources, resourcesBackup);
+  renameSync5(resourcesTemporary, resources);
   rmSync9(resourcesBackup, { recursive: true, force: true });
   const node = realpathSync12(process.execPath);
   const launcher = machineLauncher();
@@ -47835,12 +47949,12 @@ function uninstallHooks(frontend) {
   return { changed: changed2, target, frontend };
 }
 function secureTree(path) {
-  const metadata = lstatSync13(path);
+  const metadata = lstatSync14(path);
   if (metadata.isSymbolicLink()) throw new Error(`refusing symlinked managed tree: ${path}`);
   if (metadata.isDirectory()) {
-    chmodSync6(path, 448);
+    chmodSync5(path, 448);
     for (const name of readdirSync4(path)) secureTree(join21(path, name));
-  } else if (metadata.isFile()) chmodSync6(path, 384);
+  } else if (metadata.isFile()) chmodSync5(path, 384);
 }
 function installSkillDirectory(target, frontend) {
   const source = packageResource("skill");
@@ -47852,7 +47966,7 @@ function installSkillDirectory(target, frontend) {
     managed = false;
   }
   if (existsSync16(target) && !managed) throw new Error(`refusing to replace unmanaged ${frontend} skill: ${target}`);
-  const temporary = `${target}.tmp-${process.pid}-${randomUUID7().slice(0, 8)}`;
+  const temporary = `${target}.tmp-${process.pid}-${randomUUID8().slice(0, 8)}`;
   mkdirSync8(dirname13(target), { recursive: true, mode: 448 });
   rmSync9(temporary, { recursive: true, force: true });
   cpSync2(source, temporary, { recursive: true, errorOnExist: true });
@@ -47860,7 +47974,7 @@ function installSkillDirectory(target, frontend) {
 `, 384);
   secureTree(temporary);
   if (existsSync16(target)) rmSync9(target, { recursive: true, force: true });
-  renameSync4(temporary, target);
+  renameSync5(temporary, target);
   return { source, target, frontend, changed: true };
 }
 function installSkill(frontend) {
@@ -47868,11 +47982,11 @@ function installSkill(frontend) {
 }
 function installPortableSkill(directory) {
   if (!isAbsolute7(directory)) throw new Error("portable Skill directory must be an absolute path");
-  const target = resolve15(directory), source = packageResource("skill"), markerName = ".business-wiki-oss-managed.json";
+  const target = resolve14(directory), source = packageResource("skill"), markerName = ".business-wiki-oss-managed.json";
   const files = (root2) => {
     const result2 = {};
     const visit = (path) => {
-      const metadata = lstatSync13(path);
+      const metadata = lstatSync14(path);
       if (metadata.isSymbolicLink()) throw new Error("refusing a symlink in a portable Skill directory");
       if (metadata.isDirectory()) for (const name of readdirSync4(path)) visit(join21(path, name));
       else if (metadata.isFile()) result2[relativePath(root2, path)] = sha256(readFileSync19(path));
@@ -47885,12 +47999,12 @@ function installPortableSkill(directory) {
   let previous = {}, present = {};
   if (existsSync16(target) || (() => {
     try {
-      return lstatSync13(target).isSymbolicLink();
+      return lstatSync14(target).isSymbolicLink();
     } catch {
       return false;
     }
   })()) {
-    if (!lstatSync13(target).isDirectory() || lstatSync13(target).isSymbolicLink()) throw new Error("portable Skill target must be a real directory");
+    if (!lstatSync14(target).isDirectory() || lstatSync14(target).isSymbolicLink()) throw new Error("portable Skill target must be a real directory");
     present = files(target);
     let marker = {};
     try {
@@ -47902,13 +48016,13 @@ function installPortableSkill(directory) {
     for (const [name, hash] of Object.entries(previous)) {
       if (!name || name.split(/[\\/]/).some((part) => !part || part === "." || part === "..") || isAbsolute7(name) || name === markerName || !/^[a-f0-9]{64}$/.test(hash)) throw new Error("invalid portable Skill ownership record");
       if (present[name] !== void 0 && present[name] !== hash) throw new Error(`refusing to overwrite a locally modified Skill file: ${name}`);
-      if (existsSync16(join21(target, name)) && !lstatSync13(join21(target, name)).isFile()) throw new Error(`portable Skill file is now a directory: ${name}`);
+      if (existsSync16(join21(target, name)) && !lstatSync14(join21(target, name)).isFile()) throw new Error(`portable Skill file is now a directory: ${name}`);
     }
     for (const name of Object.keys(desired)) {
       if (!(name in previous) && existsSync16(join21(target, name))) throw new Error(`refusing to overwrite an unrelated Skill file: ${name}`);
     }
   }
-  const temporary = `${target}.tmp-${process.pid}-${randomUUID7().slice(0, 8)}`;
+  const temporary = `${target}.tmp-${process.pid}-${randomUUID8().slice(0, 8)}`;
   const backup2 = `${temporary}.previous`;
   mkdirSync8(dirname13(target), { recursive: true, mode: 448 });
   try {
@@ -47922,11 +48036,11 @@ function installPortableSkill(directory) {
     }
     atomicWrite(join21(temporary, markerName), `${JSON.stringify({ owner: "business-wiki-oss", integration: "skill-and-cli", files: desired, installed_at: utcNow() })}
 `, 384);
-    if (existsSync16(target)) renameSync4(target, backup2);
+    if (existsSync16(target)) renameSync5(target, backup2);
     try {
-      renameSync4(temporary, target);
+      renameSync5(temporary, target);
     } catch (error) {
-      if (existsSync16(backup2)) renameSync4(backup2, target);
+      if (existsSync16(backup2)) renameSync5(backup2, target);
       throw error;
     }
     rmSync9(backup2, { recursive: true, force: true });
@@ -47980,7 +48094,7 @@ function configureClaudeDesktop(config, remove = false) {
     throw new Error("Claude Desktop integration requires macOS or Windows");
   }
   const name = `business-wiki-oss-${instanceId(config)}`;
-  if (existsSync16(target) && (!lstatSync13(target).isFile() || lstatSync13(target).isSymbolicLink())) throw new Error("unsafe Claude Desktop config file");
+  if (existsSync16(target) && (!lstatSync14(target).isFile() || lstatSync14(target).isSymbolicLink())) throw new Error("unsafe Claude Desktop config file");
   const original = existsSync16(target) ? readFileSync19(target, "utf8") : null;
   const document2 = original ? JSON.parse(original) : {};
   if (!document2 || typeof document2 !== "object" || Array.isArray(document2)) throw new Error("invalid Claude Desktop config");
@@ -48015,6 +48129,7 @@ async function installInstance(config, options2 = {}) {
     throw new Error("uninstall the managed scheduler before selecting --manual-scheduler. Workspace data will be retained.");
   }
   const requested = options2.frontends ?? "auto";
+  if (options2.scheduler !== "manual") assertSchedulerOwnership(config);
   const refresh = isOwnedRefresh(config, previousInstall, requested);
   const frontends = selectFrontends(config, requested, refresh);
   const priorDeferred = knownFrontends(previousInstall.deferred_frontends);
@@ -48040,8 +48155,16 @@ async function installInstance(config, options2 = {}) {
       uninstallSkill(frontend);
     }
   }
+  const previousRegistration = registeredInstance(config._brain_home);
   const registration = await registerInstance(config, true);
-  const scheduler = options2.scheduler === "manual" ? { platform: "manual", healthy: true, loaded: false } : installScheduler(config);
+  let scheduler;
+  try {
+    scheduler = options2.scheduler === "manual" ? { platform: "manual", healthy: true, loaded: false } : installScheduler(config);
+  } catch (error) {
+    if (!previousRegistration) await unregisterInstance(config);
+    else if (!previousRegistration.active) await registerInstance(config, false);
+    throw error;
+  }
   const manifest = {
     format: 3,
     owner: "business-wiki-oss",
@@ -48067,8 +48190,8 @@ async function installInstance(config, options2 = {}) {
 async function uninstallInstance(config) {
   const installation = readJsonDocument(join21(config._brain_home, "state", "install.json"));
   const owned = installation.owner === DISTRIBUTION && installation.instance_id === instanceId(config);
-  const desktop = owned && objectModel(installation.desktop).name ? configureClaudeDesktop(config, true) : { changed: false, reason: "desktop-not-managed" };
   const scheduler = uninstallScheduler(config);
+  const desktop = owned && objectModel(installation.desktop).name ? configureClaudeDesktop(config, true) : { changed: false, reason: "desktop-not-managed" };
   const registration = await unregisterInstance(config);
   const requested = owned ? knownFrontends(installation.frontends) : [];
   const unused = unusedFrontends(requested, instanceId(config));
@@ -48179,12 +48302,12 @@ function readJsonDocument(path) {
 // runtime/src/updater.ts
 import { spawnSync as spawnSync4 } from "node:child_process";
 import {
-  chmodSync as chmodSync7,
+  chmodSync as chmodSync6,
   constants as fsConstants,
   copyFileSync,
   cpSync as cpSync3,
   existsSync as existsSync19,
-  lstatSync as lstatSync16,
+  lstatSync as lstatSync17,
   mkdirSync as mkdirSync10,
   mkdtempSync as mkdtempSync2,
   readFileSync as readFileSync22,
@@ -48195,7 +48318,7 @@ import {
 } from "node:fs";
 import { backup, DatabaseSync as DatabaseSync2 } from "node:sqlite";
 import { homedir as homedir10, tmpdir as tmpdir2 } from "node:os";
-import { basename as basename7, dirname as dirname15, isAbsolute as isAbsolute8, join as join24, resolve as resolve18 } from "node:path";
+import { basename as basename7, dirname as dirname15, isAbsolute as isAbsolute8, join as join24, resolve as resolve17 } from "node:path";
 
 // runtime/src/release-channel.ts
 var RELEASE_CHANNEL = Object.freeze({
@@ -48274,8 +48397,8 @@ function isNewerVersion(candidate, current) {
 }
 
 // runtime/src/structural-health.ts
-import { existsSync as existsSync17, lstatSync as lstatSync14, readFileSync as readFileSync20, readlinkSync as readlinkSync2 } from "node:fs";
-import { join as join22, resolve as resolve16 } from "node:path";
+import { existsSync as existsSync17, lstatSync as lstatSync15, readFileSync as readFileSync20, readlinkSync as readlinkSync2 } from "node:fs";
+import { join as join22, resolve as resolve15 } from "node:path";
 function object5(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
 }
@@ -48368,7 +48491,7 @@ function structuralHealth(config, store, repair = false) {
     const desired = join22("generations", current, "wiki");
     let pointerHealthy = false;
     try {
-      pointerHealthy = lstatSync14(link).isSymbolicLink() && readlinkSync2(link) === desired;
+      pointerHealthy = lstatSync15(link).isSymbolicLink() && readlinkSync2(link) === desired;
     } catch {
       pointerHealthy = false;
     }
@@ -48389,7 +48512,7 @@ function structuralHealth(config, store, repair = false) {
       sourceDatabase.prepare("SELECT subject_id FROM physical_archives WHERE kind='source' AND state IN ('archived','rehydrated')").all().map((row2) => String(row2.subject_id))
     );
     for (const source of sources) {
-      const path = resolve16(config._brain_home, String(source.stored_path));
+      const path = resolve15(config._brain_home, String(source.stored_path));
       if (!within(path, config._brain_home)) {
         issues.push(issue("unsafe-source-path", "error", String(source.stored_path), String(source.id)));
         continue;
@@ -48401,14 +48524,14 @@ function structuralHealth(config, store, repair = false) {
           );
         continue;
       }
-      if (lstatSync14(path).isSymbolicLink() || !lstatSync14(path).isFile())
+      if (lstatSync15(path).isSymbolicLink() || !lstatSync15(path).isFile())
         issues.push(issue("unsafe-source-file", "error", "source is not a regular file", String(source.id)));
       else if (sha256(readFileSync20(path)) !== source.content_hash)
         issues.push(issue("source-integrity", "error", "source bytes differ from content hash", String(source.id)));
     }
     const archives = sourceDatabase.prepare("SELECT subject_id,archive_path,archive_sha256,state FROM physical_archives WHERE state='archived'").all();
     for (const archive of archives) {
-      const path = resolve16(config._brain_home, String(archive.archive_path));
+      const path = resolve15(config._brain_home, String(archive.archive_path));
       if (!within(path, config._brain_home) || !existsSync17(path) || sha256(readFileSync20(path)) !== archive.archive_sha256) {
         issues.push(
           issue("archive-integrity", "error", "physical archive is missing or corrupt", String(archive.subject_id))
@@ -48434,25 +48557,25 @@ function structuralHealth(config, store, repair = false) {
 
 // runtime/src/physical-storage.ts
 var import_jszip = __toESM(require_lib3(), 1);
-import { randomUUID as randomUUID8 } from "node:crypto";
+import { randomUUID as randomUUID9 } from "node:crypto";
 import {
   existsSync as existsSync18,
-  lstatSync as lstatSync15,
+  lstatSync as lstatSync16,
   mkdirSync as mkdirSync9,
   readFileSync as readFileSync21,
   readdirSync as readdirSync5,
   realpathSync as realpathSync13,
-  renameSync as renameSync5,
+  renameSync as renameSync6,
   rmSync as rmSync10,
   statSync as statSync5
 } from "node:fs";
-import { dirname as dirname14, join as join23, posix, relative as relative7, resolve as resolve17 } from "node:path";
+import { dirname as dirname14, join as join23, posix, relative as relative7, resolve as resolve16 } from "node:path";
 function directoryFiles(root2) {
   const result2 = [];
   const walk = (directory) => {
     for (const name of readdirSync5(directory).sort()) {
       const path = join23(directory, name);
-      const metadata = lstatSync15(path);
+      const metadata = lstatSync16(path);
       if (metadata.isSymbolicLink()) throw new Error(`refusing symlink while archiving: ${path}`);
       if (metadata.isDirectory()) walk(path);
       else if (metadata.isFile()) result2.push({ path, name: relative7(root2, path).split("\\").join("/"), bytes: readFileSync21(path) });
@@ -48468,7 +48591,7 @@ function directorySize(path) {
   for (const entry of readdirSync5(path, { withFileTypes: true })) {
     const current = join23(path, entry.name);
     if (entry.isDirectory()) total += directorySize(current);
-    else if (entry.isFile()) total += lstatSync15(current).size;
+    else if (entry.isFile()) total += lstatSync16(current).size;
     else throw new Error("cannot measure non-regular archive entry");
   }
   return total;
@@ -48558,7 +48681,7 @@ function physicalStoragePlan(config, store, coldAfterDays = Number(config.storag
       const allCold = referenced.length > 0 && referenced.every((slug) => tiers.get(slug) === "cold");
       const unreferencedOld = referenced.length === 0 && String(source.created_at) < cutoff2;
       if (!allCold && !unreferencedOld) continue;
-      const original = resolve17(config._brain_home, "raw", "sources", id2);
+      const original = resolve16(config._brain_home, "raw", "sources", id2);
       if (!within(original, config._brain_home) || !existsSync18(original)) continue;
       const bytes = directorySize(original);
       if (bytes < Number(config.storage?.minimum_archive_bytes ?? 4096)) continue;
@@ -48569,7 +48692,7 @@ function physicalStoragePlan(config, store, coldAfterDays = Number(config.storag
     for (const generation2 of generations) {
       const id2 = String(generation2.id);
       if (existing.has(`generation:${id2}`)) continue;
-      const original = resolve17(config._brain_home, String(generation2.path));
+      const original = resolve16(config._brain_home, String(generation2.path));
       if (!within(original, config._brain_home) || !existsSync18(original)) continue;
       const bytes = directorySize(original);
       if (bytes > 0) candidates3.push({ kind: "generation", subject_id: id2, original_path: relative7(config._brain_home, original), bytes, reason: "historical Generation exceeded cold age" });
@@ -48587,8 +48710,8 @@ function physicalStoragePlan(config, store, coldAfterDays = Number(config.storag
 }
 async function archiveCandidate(config, store, candidate) {
   if (store.readOnly) throw new Error("physical archive requires a writable Store");
-  const original = resolve17(config._brain_home, candidate.original_path);
-  if (!within(original, config._brain_home) || !existsSync18(original) || lstatSync15(original).isSymbolicLink() || !lstatSync15(original).isDirectory()) {
+  const original = resolve16(config._brain_home, candidate.original_path);
+  if (!within(original, config._brain_home) || !existsSync18(original) || lstatSync16(original).isSymbolicLink() || !lstatSync16(original).isDirectory()) {
     throw new Error(`archive source is missing or unsafe: ${candidate.original_path}`);
   }
   const files = directoryFiles(original);
@@ -48606,7 +48729,7 @@ async function archiveCandidate(config, store, candidate) {
 `);
   for (const file of files) zip.file(`payload/${file.name}`, file.bytes);
   const raw = await zip.generateAsync({ type: "uint8array", compression: "DEFLATE", compressionOptions: { level: 9 }, platform: "UNIX" });
-  const archivePath = resolve17(config._brain_home, "archives", `${candidate.kind}s`, `${candidate.subject_id}.bwka`);
+  const archivePath = resolve16(config._brain_home, "archives", `${candidate.kind}s`, `${candidate.subject_id}.bwka`);
   mkdirSync9(dirname14(archivePath), { recursive: true, mode: 448 });
   if (!existsSync18(archivePath)) atomicWrite(archivePath, raw, 256);
   const archiveHash = sha256(raw);
@@ -48635,8 +48758,8 @@ async function archiveCandidate(config, store, candidate) {
   } finally {
     database2.close();
   }
-  const tombstone = `${original}.archiving-${randomUUID8().replaceAll("-", "")}`;
-  renameSync5(original, tombstone);
+  const tombstone = `${original}.archiving-${randomUUID9().replaceAll("-", "")}`;
+  renameSync6(original, tombstone);
   rmSync10(tombstone, { recursive: true, force: true });
   return {
     archive_id: archiveId,
@@ -48676,8 +48799,8 @@ async function rehydrateArchive(config, store, kind, subjectId) {
     database2.close();
   }
   if (!row2) throw new Error(`archive not found: ${kind}/${subjectId}`);
-  const archivePath = resolve17(config._brain_home, String(row2.archive_path));
-  const original = resolve17(config._brain_home, String(row2.original_path));
+  const archivePath = resolve16(config._brain_home, String(row2.archive_path));
+  const original = resolve16(config._brain_home, String(row2.original_path));
   if (!within(archivePath, config._brain_home) || !within(original, config._brain_home)) throw new Error("archive paths escape Business Wiki home");
   if (existsSync18(original)) return { rehydrated: false, reason: "original is already materialized", kind, subject_id: subjectId };
   const raw = readFileSync21(archivePath);
@@ -48687,7 +48810,7 @@ async function rehydrateArchive(config, store, kind, subjectId) {
   if (manifest.format !== "business-wiki-physical-archive" || manifest.kind !== kind || manifest.subject_id !== subjectId || manifest.original_path !== row2.original_path) {
     throw new Error("physical archive manifest does not match database record");
   }
-  const staging = `${original}.rehydrating-${randomUUID8().replaceAll("-", "")}`;
+  const staging = `${original}.rehydrating-${randomUUID9().replaceAll("-", "")}`;
   mkdirSync9(staging, { recursive: true, mode: 448 });
   try {
     for (const [name, details] of Object.entries(manifest.members)) {
@@ -48696,13 +48819,13 @@ async function rehydrateArchive(config, store, kind, subjectId) {
       if (!file) throw new Error(`physical archive member is missing: ${name}`);
       const bytes = await file.async("uint8array");
       if (bytes.byteLength !== details.size || sha256(bytes) !== details.sha256) throw new Error(`physical archive member checksum failed: ${name}`);
-      const destination = resolve17(staging, name);
+      const destination = resolve16(staging, name);
       if (!within(destination, staging)) throw new Error("physical archive extraction escaped staging");
       mkdirSync9(dirname14(destination), { recursive: true, mode: 448 });
       atomicWrite(destination, bytes, name.endsWith("manifest.json") || name.includes("/origins/") ? 256 : 256);
     }
     mkdirSync9(dirname14(original), { recursive: true, mode: 448 });
-    renameSync5(staging, original);
+    renameSync6(staging, original);
   } catch (error) {
     rmSync10(staging, { recursive: true, force: true });
     throw error;
@@ -48724,9 +48847,9 @@ async function ensureSourceMaterialized(config, store, sourceId2) {
     database2.close();
   }
   if (!source) return null;
-  const path = resolve17(config._brain_home, String(source.stored_path));
+  const path = resolve16(config._brain_home, String(source.stored_path));
   if (existsSync18(path)) {
-    if (!within(realpathSync13(path), realpathSync13(config._brain_home)) || !lstatSync15(path).isFile())
+    if (!within(realpathSync13(path), realpathSync13(config._brain_home)) || !lstatSync16(path).isFile())
       throw new Error("raw evidence is not a regular local file");
     return path;
   }
@@ -48799,10 +48922,10 @@ function physicalStorageStatus(store) {
 }
 async function exportSourceBytes(store, id2, storedPath) {
   const home = store.config._brain_home;
-  const candidate = resolve17(home, storedPath);
+  const candidate = resolve16(home, storedPath);
   if (!within(candidate, home)) throw new Error("source bytes are missing or unsafe");
   if (existsSync18(candidate)) {
-    if (!lstatSync15(candidate).isFile() || !within(realpathSync13(candidate), realpathSync13(home))) throw new Error("source bytes are missing or unsafe");
+    if (!lstatSync16(candidate).isFile() || !within(realpathSync13(candidate), realpathSync13(home))) throw new Error("source bytes are missing or unsafe");
     return readFileSync21(candidate);
   }
   const db = store.connect();
@@ -48813,13 +48936,13 @@ async function exportSourceBytes(store, id2, storedPath) {
     store.release(db);
   }
   if (!row2) throw new Error("raw evidence or its archive cannot be found");
-  const path = resolve17(home, String(row2.archive_path));
-  if (!within(path, home) || !lstatSync15(path).isFile() || !within(realpathSync13(path), realpathSync13(home))) throw new Error("unsafe source archive");
+  const path = resolve16(home, String(row2.archive_path));
+  if (!within(path, home) || !lstatSync16(path).isFile() || !within(realpathSync13(path), realpathSync13(home))) throw new Error("unsafe source archive");
   const bytes = readFileSync21(path);
   if (sha256(bytes) !== row2.archive_sha256) throw new Error("physical archive checksum failed");
   const zip = await import_jszip.default.loadAsync(bytes, { checkCRC32: true });
   const manifest = JSON.parse(await zip.file("archive-manifest.json").async("string"));
-  const member = relative7(resolve17(home, String(row2.original_path)), candidate).split("\\").join("/");
+  const member = relative7(resolve16(home, String(row2.original_path)), candidate).split("\\").join("/");
   if (manifest.format !== "business-wiki-physical-archive" || manifest.subject_id !== id2 || manifest.kind !== "source" || manifest.original_path !== row2.original_path || !safeArchiveMember(member)) throw new Error("incorrect archive manifest");
   const expected = manifest.members[member], file = zip.file("payload/" + member);
   if (!expected || !file) throw new Error("source missing in archive");
@@ -48864,8 +48987,8 @@ async function pruneUpdateHistory(options2 = {}) {
     assertNoPendingRecovery();
     if (!retained.every(isRollbackCandidate)) throw new Error("update history changed. Preview again before applying");
     for (const path of removed) {
-      const expectedParent = resolve18(updateRoot(), "history");
-      const target = resolve18(path);
+      const expectedParent = resolve17(updateRoot(), "history");
+      const target = resolve17(path);
       if (dirname15(target) !== expectedParent || !existsSync19(join24(target, "snapshot.json"))) throw new Error(`unsafe update history path: ${target}`);
       rmSync11(target, { recursive: true, force: true });
     }
@@ -48895,6 +49018,14 @@ async function acquireWithWait(lease, label, waitSeconds, kind = "Worker") {
     }
   }
 }
+function candidateFailureDetail(stdout, stderr) {
+  const failed = stdout.match(/^not ok \d+ - [^\r\n]+/gm);
+  const tail = redactText(stderr || stdout);
+  if (!failed?.length) return tail.slice(-4e3);
+  const cases = failed.slice(0, 4).map((line) => redactText(line).slice(0, 240)).join("\n");
+  return `${tail.slice(-3e3)}
+${cases}`;
+}
 function run(executable3, args, options2 = {}) {
   const result2 = spawnSync4(executable3, args, {
     cwd: options2.cwd,
@@ -48906,7 +49037,7 @@ function run(executable3, args, options2 = {}) {
   });
   const value = { status: result2.status ?? 1, stdout: result2.stdout ?? "", stderr: [result2.stderr, result2.error?.message].filter(Boolean).join("\n") };
   if (!options2.allowFailure && value.status !== 0) {
-    throw new Error(`${basename7(executable3)} ${args.join(" ")} failed: ${redactText(value.stderr || value.stdout).slice(-4e3)}`);
+    throw new Error(`${basename7(executable3)} ${args.join(" ")} failed: ${candidateFailureDetail(value.stdout, value.stderr)}`);
   }
   return value;
 }
@@ -49018,7 +49149,7 @@ function validatePackagedCandidate(checkout) {
   if (manifest.name !== RELEASE_CHANNEL.package || receipt.distribution !== manifest.name || receipt.output !== basename7(bundle) || receipt.version !== manifest.version) {
     throw new Error("candidate package and runtime identity differ");
   }
-  if (!existsSync19(bundle) || !lstatSync16(bundle).isFile() || receipt.sha256 !== sha256(readFileSync22(bundle))) {
+  if (!existsSync19(bundle) || !lstatSync17(bundle).isFile() || receipt.sha256 !== sha256(readFileSync22(bundle))) {
     throw new Error("candidate runtime build receipt failed integrity validation");
   }
   const smoke = run(realpathSync14(process.execPath), ["--no-warnings", bundle, "version"], { cwd: checkout, timeoutMs: 3e4, env: environment });
@@ -49065,7 +49196,7 @@ function exactCopy(target, snapshotRoot, name, entries, options2 = {}) {
   let directory = false;
   let bytes = 0;
   if (existed) {
-    const metadata = lstatSync16(target);
+    const metadata = lstatSync17(target);
     if (metadata.isSymbolicLink()) throw new Error(`refusing to snapshot symlink: ${target}`);
     directory = metadata.isDirectory();
     bytes = metadata.isFile() ? metadata.size : 0;
@@ -49094,7 +49225,7 @@ function integrationTargets() {
   ];
 }
 async function snapshotDatabase(target, root2, name, entries, compatible) {
-  const info = lstatSync16(target);
+  const info = lstatSync17(target);
   if (!info.isFile()) throw new Error("database must be a regular file");
   const path = join24(root2, name);
   mkdirSync10(dirname15(path), { recursive: true, mode: 448 });
@@ -49108,7 +49239,7 @@ async function snapshotDatabase(target, root2, name, entries, compatible) {
   } finally {
     db.close();
   }
-  chmodSync7(path, 384);
+  chmodSync6(path, 384);
   entries.push({
     target,
     snapshot: path,
@@ -49121,10 +49252,10 @@ async function snapshotDatabase(target, root2, name, entries, compatible) {
 var INSTANCE_FILES = ["config.json", "state/wiki.db", "state/install.json", "state/installation.json", "state/scheduler.json", "state/agent-runtime-environment.json", "state/agent-runtime-environment-traex-last.json", "state/agent-runtime-environment-codex-last.json", "state/agent-runtime-environment-claude-last.json", "state/agent-environment.json", "prompts", "schema", "automation", "bin"];
 function portableSkillTarget(value) {
   if (typeof value !== "string" || !isAbsolute8(value)) throw new Error("invalid portable Skill installation directory");
-  const directory = resolve18(value);
+  const directory = resolve17(value);
   if (existsSync19(directory)) {
     const marker = readJson(join24(directory, ".business-wiki-oss-managed.json"));
-    if (!lstatSync16(directory).isDirectory() || marker.owner !== RELEASE_CHANNEL.package || marker.integration !== "skill-and-cli") {
+    if (!lstatSync17(directory).isDirectory() || marker.owner !== RELEASE_CHANNEL.package || marker.integration !== "skill-and-cli") {
       throw new Error("refusing to snapshot an unmanaged portable Skill directory");
     }
   }
@@ -49168,7 +49299,7 @@ async function createUpdateSnapshot(root2, configs, candidate, schedulerReceipts
         scheduler: schedulerReceipts.get(config._brain_home) ?? {},
         frontends: Array.isArray(install.frontends) ? install.frontends.map(String) : [],
         frontends_mode: install.frontends_mode === "none" ? "none" : "native",
-        ...typeof install.skill_directory === "string" ? { skill_directory: resolve18(install.skill_directory) } : {}
+        ...typeof install.skill_directory === "string" ? { skill_directory: resolve17(install.skill_directory) } : {}
       };
     }),
     installed_version: installedVersion(),
@@ -49191,7 +49322,7 @@ function restoreEntry(entry) {
 }
 function readSnapshot(root2) {
   const snapshot = readJson(join24(root2, "snapshot.json"));
-  if (snapshot.format !== 1 || snapshot.distribution !== RELEASE_CHANNEL.package || !Array.isArray(snapshot.entries) || !Array.isArray(snapshot.instances) || !lstatSync16(root2).isDirectory()) {
+  if (snapshot.format !== 1 || snapshot.distribution !== RELEASE_CHANNEL.package || !Array.isArray(snapshot.entries) || !Array.isArray(snapshot.instances) || !lstatSync17(root2).isDirectory()) {
     throw new Error("update snapshot is invalid or belongs to a different distribution");
   }
   const targets = /* @__PURE__ */ new Map([
@@ -49223,7 +49354,7 @@ function readSnapshot(root2) {
     }
     if (!entry.existed) continue;
     const source = preserved ? entry.target : entry.snapshot;
-    if (!existsSync19(source) || (entry.directory ? !lstatSync16(source).isDirectory() : !lstatSync16(source).isFile()) || !preserved && !pathContains(canonical2, realpathSync14(source))) {
+    if (!existsSync19(source) || (entry.directory ? !lstatSync17(source).isDirectory() : !lstatSync17(source).isFile()) || !preserved && !pathContains(canonical2, realpathSync14(source))) {
       throw new Error("required rollback source is missing or unsafe: " + source);
     }
   }
@@ -49238,7 +49369,7 @@ function readSnapshot(root2) {
 }
 function hostDigest(path) {
   if (!existsSync19(path)) return "absent";
-  const metadata = lstatSync16(path);
+  const metadata = lstatSync17(path);
   if (metadata.isFile()) return sha256(readFileSync22(path));
   if (!metadata.isDirectory()) throw new Error("unsafe integration file at " + path);
   return sha256(JSON.stringify(readdirSync6(path).sort().map((name) => [name, hostDigest(join24(path, name))])));
@@ -49264,6 +49395,9 @@ function restoreUpdateSnapshot(path) {
       throw new Error("integration changed since the update. Preserve and reconcile local edits before rollback: " + entry.target);
     }
   }
+  const managed = snapshot.instances.filter((item) => item.scheduler.platform !== "manual" && item.scheduler.mode !== "manual").map((item) => loadConfig(item.brain_home));
+  for (const config of managed) assertSchedulerOwnership(config);
+  for (const config of managed) uninstallScheduler(config);
   for (const entry of [...snapshot.entries].reverse()) {
     if (!unchanged.has(entry.target)) restoreEntry(entry);
   }
@@ -49284,8 +49418,8 @@ function assertNoPendingRecovery() {
 function historyDirectories() {
   const history = join24(updateRoot(), "history");
   if (!existsSync19(history)) return [];
-  if (!lstatSync16(history).isDirectory()) throw new Error("unsafe update history directory");
-  return readdirSync6(history).map((name) => join24(history, name)).filter((path) => lstatSync16(path).isDirectory() && readJson(join24(path, "snapshot.json")).distribution === RELEASE_CHANNEL.package).sort().reverse();
+  if (!lstatSync17(history).isDirectory()) throw new Error("unsafe update history directory");
+  return readdirSync6(history).map((name) => join24(history, name)).filter((path) => lstatSync17(path).isDirectory() && readJson(join24(path, "snapshot.json")).distribution === RELEASE_CHANNEL.package).sort().reverse();
 }
 function isRollbackCandidate(path) {
   return existsSync19(join24(path, "complete.json")) && !existsSync19(join24(path, "rolled-back.json"));
@@ -49434,6 +49568,7 @@ async function updateRuntime(options2 = {}) {
           const ownedScheduler = schedulerValue && typeof schedulerValue === "object" && !Array.isArray(schedulerValue) ? schedulerValue : {};
           const status = ownedScheduler.platform === "manual" || ownedScheduler.mode === "manual" ? { ...ownedScheduler, platform: "manual" } : schedulerStatus(config);
           schedulers.set(config._brain_home, status);
+          if (status.platform !== "manual") assertSchedulerOwnership(config);
         }
         const progress = (phase, snapshot2) => {
           const instances = configs.map((config) => ({ brain_home: config._brain_home, scheduler: schedulers.get(config._brain_home) }));
@@ -49644,7 +49779,7 @@ function requestUpdateNotice(current, terminal = false) {
       if (Date.now() - statSync7(marker).mtimeMs < INTERVAL) return;
       unlinkSync2(marker);
     }
-    writeFileSync6(marker, "", { flag: "wx", mode: 384 });
+    writeFileSync7(marker, "", { flag: "wx", mode: 384 });
     atomicWrite(cachePath(), `${JSON.stringify({ ...cache.registry === registry ? cache : {}, attempted_at: Date.now(), registry })}
 `, 384);
     const child = spawn4(process.execPath, ["--no-warnings", process.argv[1], "__update-notice"], { detached: true, stdio: "ignore", env: process.env });
@@ -49773,46 +49908,46 @@ function queryOutput(packet, compact2) {
 // runtime/src/hook.ts
 import { randomBytes as randomBytes4 } from "node:crypto";
 import {
-  chmodSync as chmodSync9,
+  chmodSync as chmodSync8,
   closeSync as closeSync4,
   existsSync as existsSync22,
   fsyncSync,
-  linkSync,
-  lstatSync as lstatSync18,
+  linkSync as linkSync2,
+  lstatSync as lstatSync19,
   mkdirSync as mkdirSync13,
   openSync as openSync4,
   readFileSync as readFileSync24,
   realpathSync as realpathSync15,
   unlinkSync as unlinkSync3,
-  writeFileSync as writeFileSync8
+  writeFileSync as writeFileSync9
 } from "node:fs";
-import { join as join27, resolve as resolve19 } from "node:path";
+import { join as join27, resolve as resolve18 } from "node:path";
 
 // runtime/src/sources.ts
 import { randomBytes as randomBytes3 } from "node:crypto";
 import {
-  chmodSync as chmodSync8,
+  chmodSync as chmodSync7,
   existsSync as existsSync21,
-  lstatSync as lstatSync17,
+  lstatSync as lstatSync18,
   mkdirSync as mkdirSync12,
   openSync as openSync3,
   closeSync as closeSync3,
-  renameSync as renameSync7,
-  writeFileSync as writeFileSync7
+  renameSync as renameSync8,
+  writeFileSync as writeFileSync8
 } from "node:fs";
 import { join as join26, relative as relative8 } from "node:path";
 function privateDirectory3(path) {
-  if (existsSync21(path) && lstatSync17(path).isSymbolicLink()) throw new Error(`refusing symlinked directory: ${path}`);
+  if (existsSync21(path) && lstatSync18(path).isSymbolicLink()) throw new Error(`refusing symlinked directory: ${path}`);
   mkdirSync12(path, { recursive: true, mode: 448 });
-  chmodSync8(path, 448);
+  chmodSync7(path, 448);
 }
 function atomicWrite2(path, value, mode) {
   const directory = join26(path, "..");
   privateDirectory3(directory);
   const temporary = `${path}.${process.pid}.${randomBytes3(8).toString("hex")}.tmp`;
-  writeFileSync7(temporary, value, { flag: "wx", mode });
-  renameSync7(temporary, path);
-  chmodSync8(path, mode);
+  writeFileSync8(temporary, value, { flag: "wx", mode });
+  renameSync8(temporary, path);
+  chmodSync7(path, mode);
 }
 function textFilename(title) {
   const stem = title.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[-._]+|[-._]+$/g, "").slice(0, 80) || "note";
@@ -49823,7 +49958,7 @@ function wake(config, reason) {
   try {
     const descriptor = openSync3(signal, "wx", 384);
     try {
-      writeFileSync7(descriptor, `${(/* @__PURE__ */ new Date()).toISOString()} ${reason}
+      writeFileSync8(descriptor, `${(/* @__PURE__ */ new Date()).toISOString()} ${reason}
 `);
     } finally {
       closeSync3(descriptor);
@@ -49989,9 +50124,9 @@ function payloadCwd(payload) {
     const value = payload[key2];
     if (typeof value === "string" && value) {
       try {
-        return realpathSync15(resolve19(value));
+        return realpathSync15(resolve18(value));
       } catch {
-        return resolve19(value);
+        return resolve18(value);
       }
     }
   }
@@ -50010,9 +50145,9 @@ function directCorrection(event, payload) {
   return CORRECTION_MARKERS.some((marker) => content.includes(marker));
 }
 function privateDirectory4(path) {
-  if (existsSync22(path) && lstatSync18(path).isSymbolicLink()) throw new Error(`unsafe hook directory: ${path}`);
+  if (existsSync22(path) && lstatSync19(path).isSymbolicLink()) throw new Error(`unsafe hook directory: ${path}`);
   mkdirSync13(path, { recursive: true, mode: 448 });
-  if ((lstatSync18(path).mode & 63) !== 0) chmodSync9(path, 448);
+  if ((lstatSync19(path).mode & 63) !== 0) chmodSync8(path, 448);
 }
 function wakeCapturedEvent(path, content) {
   try {
@@ -50025,7 +50160,7 @@ function createOnce(path, content) {
   try {
     const descriptor = openSync4(path, "wx", 384);
     try {
-      writeFileSync8(descriptor, content);
+      writeFileSync9(descriptor, content);
       fsyncSync(descriptor);
     } finally {
       closeSync4(descriptor);
@@ -50062,7 +50197,7 @@ function captureHook(eventType, agent, managed = false) {
   const config = loadConfig(brainHome);
   if (managed) {
     const file = join27(brainHome, "state", "install.json");
-    const info = lstatSync18(file, { throwIfNoEntry: false });
+    const info = lstatSync19(file, { throwIfNoEntry: false });
     if (!info?.isFile() || (info.mode & 63) !== 0) return 0;
     const manifest = JSON.parse(readFileSync24(file, "utf8"));
     if (manifest.owner !== "business-wiki-oss" || manifest.instance_id !== instanceId(config) || manifest.frontends_mode !== "native" || !Array.isArray(manifest.frontends) || !manifest.frontends.includes(agent) || manifest.deferred_frontends?.includes(agent)) return 0;
@@ -50127,14 +50262,14 @@ function captureHook(eventType, agent, managed = false) {
   const temporary = join27(spool, `.${eventId}.${process.pid}.${randomBytes4(8).toString("hex")}.tmp`);
   const descriptor = openSync4(temporary, "wx", 384);
   try {
-    writeFileSync8(descriptor, `${stableJson2(event)}
+    writeFileSync9(descriptor, `${stableJson2(event)}
 `);
     fsyncSync(descriptor);
   } finally {
     closeSync4(descriptor);
   }
   try {
-    linkSync(temporary, destination);
+    linkSync2(temporary, destination);
   } catch (error) {
     if (error.code !== "EEXIST") throw error;
   } finally {
@@ -50160,7 +50295,7 @@ function captureHook(eventType, agent, managed = false) {
 import { createInterface } from "node:readline";
 
 // runtime/src/source-coverage.ts
-import { lstatSync as lstatSync19, readFileSync as readFileSync26 } from "node:fs";
+import { lstatSync as lstatSync20, readFileSync as readFileSync26 } from "node:fs";
 import { basename as basename10, dirname as dirname16, extname as extname2, join as join29, relative as relative10 } from "node:path";
 
 // runtime/src/media.ts
@@ -50171,11 +50306,11 @@ import { basename as basename9, extname, join as join28, relative as relative9 }
 // node_modules/@hyzyla/pdfium/dist/index.esm.js
 function __awaiter(thisArg, _arguments, P, generator) {
   function adopt(value) {
-    return value instanceof P ? value : new P(function(resolve31) {
-      resolve31(value);
+    return value instanceof P ? value : new P(function(resolve30) {
+      resolve30(value);
     });
   }
-  return new (P || (P = Promise))(function(resolve31, reject3) {
+  return new (P || (P = Promise))(function(resolve30, reject3) {
     function fulfilled(value) {
       try {
         step(generator.next(value));
@@ -50191,7 +50326,7 @@ function __awaiter(thisArg, _arguments, P, generator) {
       }
     }
     function step(result2) {
-      result2.done ? resolve31(result2.value) : adopt(result2.value).then(fulfilled, rejected);
+      result2.done ? resolve30(result2.value) : adopt(result2.value).then(fulfilled, rejected);
     }
     step((generator = generator.apply(thisArg, _arguments || [])).next());
   });
@@ -50955,13 +51090,13 @@ var PDFiumModule = /* @__PURE__ */ (() => {
         }
         readAsync = async (url) => {
           if (isFileURI(url)) {
-            return new Promise((resolve31, reject3) => {
+            return new Promise((resolve30, reject3) => {
               var xhr = new XMLHttpRequest();
               xhr.open("GET", url, true);
               xhr.responseType = "arraybuffer";
               xhr.onload = () => {
                 if (xhr.status == 200 || xhr.status == 0 && xhr.response) {
-                  resolve31(xhr.response);
+                  resolve30(xhr.response);
                   return;
                 }
                 reject3(xhr.status);
@@ -51310,10 +51445,10 @@ var PDFiumModule = /* @__PURE__ */ (() => {
       }
       var info = getWasmImports();
       if (Module["instantiateWasm"]) {
-        return new Promise((resolve31, reject3) => {
+        return new Promise((resolve30, reject3) => {
           try {
             Module["instantiateWasm"](info, (mod, inst) => {
-              resolve31(receiveInstance(mod, inst));
+              resolve30(receiveInstance(mod, inst));
             });
           } catch (e) {
             err(`Module.instantiateWasm callback failed with error: ${e}`);
@@ -56651,8 +56786,8 @@ var PDFiumModule = /* @__PURE__ */ (() => {
     if (runtimeInitialized) {
       moduleRtn = Module;
     } else {
-      moduleRtn = new Promise((resolve31, reject3) => {
-        readyPromiseResolve = resolve31;
+      moduleRtn = new Promise((resolve30, reject3) => {
+        readyPromiseResolve = resolve30;
         readyPromiseReject = reject3;
       });
     }
@@ -61354,7 +61489,7 @@ async function prepareSourceWindow(store, original, visualBudget = 32) {
       const asset = raw;
       const path = join29(store.config._brain_home, String(asset?.stored_path ?? ""));
       if (!asset?.stored_path || !within(path, store.config._brain_home)) throw new Error("source visual asset escapes instance");
-      const file = lstatSync19(path);
+      const file = lstatSync20(path);
       if (!file.isFile() || file.isSymbolicLink()) throw new Error("source visual asset is not a regular file");
       if (asset.sha256 && sha256(readFileSync26(path)) !== asset.sha256) throw new Error("source visual asset checksum mismatch");
     }
@@ -61988,9 +62123,9 @@ async function serveMcp(config, allowWrites = false) {
 }
 
 // runtime/src/spool.ts
-import { closeSync as closeSync5, constants as constants4, existsSync as existsSync23, fstatSync as fstatSync2, fsyncSync as fsyncSync2, linkSync as linkSync2, lstatSync as lstatSync20, mkdirSync as mkdirSync14, openSync as openSync5, readFileSync as readFileSync27, readdirSync as readdirSync7, unlinkSync as unlinkSync4, writeFileSync as writeFileSync9 } from "node:fs";
+import { closeSync as closeSync5, constants as constants4, existsSync as existsSync23, fstatSync as fstatSync2, fsyncSync as fsyncSync2, linkSync as linkSync3, lstatSync as lstatSync21, mkdirSync as mkdirSync14, openSync as openSync5, readFileSync as readFileSync27, readdirSync as readdirSync7, unlinkSync as unlinkSync4, writeFileSync as writeFileSync10 } from "node:fs";
 import { randomBytes as randomBytes5 } from "node:crypto";
-import { join as join30, resolve as resolve20 } from "node:path";
+import { join as join30, resolve as resolve19 } from "node:path";
 var EVENT_FILE = /^evt-[0-9a-f]{24}\.json$/;
 var CORRECTION_MARKERS2 = ["\u4E0D\u5BF9", "\u9519\u4E86", "\u7EA0\u6B63", "\u5E94\u8BE5\u662F", "\u4E0D\u662F\u8FD9\u6837", "remember this", "correction", "that's wrong"];
 var REMEMBER_EVENT = "BusinessWikiRemember";
@@ -62012,14 +62147,14 @@ function queueRemember(config, content, title, kind = "operation-record", option
   const temporary = join30(directory, `.${id2}.${process.pid}.${randomBytes5(8).toString("hex")}.tmp`);
   const descriptor = openSync5(temporary, "wx", 384);
   try {
-    writeFileSync9(descriptor, `${stableJson(event)}
+    writeFileSync10(descriptor, `${stableJson(event)}
 `);
     fsyncSync2(descriptor);
   } finally {
     closeSync5(descriptor);
   }
   try {
-    linkSync2(temporary, destination);
+    linkSync3(temporary, destination);
   } catch (error) {
     if (error.code !== "EEXIST") throw error;
     const existing = openSync5(destination, constants4.O_RDONLY | (constants4.O_NOFOLLOW ?? 0));
@@ -62038,11 +62173,11 @@ function queueRemember(config, content, title, kind = "operation-record", option
 function secureDirectory(config) {
   const state3 = join30(config._brain_home, "state");
   mkdirSync14(state3, { recursive: true, mode: 448 });
-  const stateMetadata = lstatSync20(state3);
+  const stateMetadata = lstatSync21(state3);
   if (!stateMetadata.isDirectory() || stateMetadata.isSymbolicLink()) throw new Error(`unsafe Business Wiki state directory: ${state3}`);
   const path = join30(state3, "event-spool");
   mkdirSync14(path, { recursive: true, mode: 448 });
-  const metadata = lstatSync20(path);
+  const metadata = lstatSync21(path);
   if (!metadata.isDirectory() || metadata.isSymbolicLink()) throw new Error(`unsafe event spool directory: ${path}`);
   if (typeof process.getuid === "function" && metadata.uid !== process.getuid()) throw new Error(`event spool is not owned by this user: ${path}`);
   return path;
@@ -62065,7 +62200,7 @@ function directCorrection2(event) {
   return CORRECTION_MARKERS2.some((marker) => content.includes(marker));
 }
 function validate2(config, path, value) {
-  const metadata = lstatSync20(path);
+  const metadata = lstatSync21(path);
   if (!metadata.isFile() || metadata.isSymbolicLink() || (metadata.mode & 63) !== 0) {
     throw new Error(`unsafe spool file permissions: ${path}`);
   }
@@ -62097,7 +62232,7 @@ function validate2(config, path, value) {
   }
   if (event.priority !== expectedPriority(event)) throw new Error("spool event priority mismatch");
   if (!Number.isFinite(Date.parse(event.created_at)) || !/^\d{4}-\d{2}/.test(event.created_at)) throw new Error("invalid spool creation time");
-  if (!pathContains(config._workspace_root, resolve20(event.cwd))) throw new Error("spool cwd is outside workspace");
+  if (!pathContains(config._workspace_root, resolve19(event.cwd))) throw new Error("spool cwd is outside workspace");
   return event;
 }
 function pendingSpoolCount(config) {
@@ -62160,23 +62295,23 @@ function importEventSpool(config, store) {
 // runtime/src/ingest.ts
 import { spawnSync as spawnSync5 } from "node:child_process";
 import {
-  chmodSync as chmodSync10,
+  chmodSync as chmodSync9,
   existsSync as existsSync24,
-  lstatSync as lstatSync21,
+  lstatSync as lstatSync22,
   mkdirSync as mkdirSync15,
   readFileSync as readFileSync28,
   readdirSync as readdirSync8,
   realpathSync as realpathSync16
 } from "node:fs";
-import { basename as basename11, extname as extname3, isAbsolute as isAbsolute9, join as join31, relative as relative11, resolve as resolve21 } from "node:path";
+import { basename as basename11, extname as extname3, isAbsolute as isAbsolute9, join as join31, relative as relative11, resolve as resolve20 } from "node:path";
 function safeFilename(value, fallback) {
   const name = basename11(value).replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
   return name || fallback;
 }
 function privateDirectory5(path) {
-  if (existsSync24(path) && lstatSync21(path).isSymbolicLink()) throw new Error(`refusing symlinked directory: ${path}`);
+  if (existsSync24(path) && lstatSync22(path).isSymbolicLink()) throw new Error(`refusing symlinked directory: ${path}`);
   mkdirSync15(path, { recursive: true, mode: 448 });
-  chmodSync10(path, 448);
+  chmodSync9(path, 448);
 }
 function git(root2, ...args) {
   const result2 = spawnSync5("git", ["--no-optional-locks", "-C", root2, ...args], {
@@ -62192,13 +62327,13 @@ function repositoryRoots(config) {
     for (const [index, raw] of config.roots.entries()) {
       const id2 = String(raw.id ?? raw.name ?? `root-${index + 1}`);
       const configured = String(raw.path ?? raw.root ?? id2);
-      roots2.push({ id: id2, path: realpathSync16(isAbsolute9(configured) ? configured : resolve21(config._workspace_root, configured)) });
+      roots2.push({ id: id2, path: realpathSync16(isAbsolute9(configured) ? configured : resolve20(config._workspace_root, configured)) });
     }
   }
   if (roots2.length === 0 && Array.isArray(config.repositories)) {
     for (const value of config.repositories) {
       const configured = String(value);
-      const path = isAbsolute9(configured) ? configured : resolve21(config._workspace_root, configured);
+      const path = isAbsolute9(configured) ? configured : resolve20(config._workspace_root, configured);
       if (existsSync24(path)) roots2.push({ id: basename11(path), path: realpathSync16(path) });
     }
   }
@@ -62212,7 +62347,7 @@ function observeLocalSource(config, store, sourceId2, originalUri, contentHash, 
   } catch {
     return null;
   }
-  if (!lstatSync21(path).isFile() || sha256(readFileSync28(path)) !== contentHash) return null;
+  if (!lstatSync22(path).isFile() || sha256(readFileSync28(path)) !== contentHash) return null;
   let repository = null;
   let repoPath = null;
   let branch = null;
@@ -62282,7 +62417,7 @@ async function storeBytes(config, store, data, options2) {
   const safeName = filename.toLowerCase() === "manifest.json" ? "source.json" : filename;
   const stored = original || join31(rawDirectory, safeName);
   if (!existsSync24(stored)) atomicWrite(stored, data, 256);
-  else if (!lstatSync21(stored).isFile() || sha256(readFileSync28(stored)) !== contentHash) throw new Error("stored source failed integrity check");
+  else if (!lstatSync22(stored).isFile() || sha256(readFileSync28(stored)) !== contentHash) throw new Error("stored source failed integrity check");
   const storedPath = relative11(config._brain_home, stored);
   let extraction;
   try {
@@ -62382,15 +62517,15 @@ async function storeBytes(config, store, data, options2) {
   };
 }
 async function addPath(config, store, sourcePath, options2 = {}) {
-  const path = realpathSync16(resolve21(sourcePath));
-  const metadata = lstatSync21(path);
+  const path = realpathSync16(resolve20(sourcePath));
+  const metadata = lstatSync22(path);
   if (metadata.isSymbolicLink()) throw new Error("source path must not be a symlink");
   if (metadata.isDirectory()) {
     const results = [];
     const walk = async (directory) => {
       for (const name of readdirSync8(directory).sort()) {
         const child = join31(directory, name);
-        const childMetadata = lstatSync21(child);
+        const childMetadata = lstatSync22(child);
         if (childMetadata.isSymbolicLink()) continue;
         if (childMetadata.isDirectory()) await walk(child);
         else if (childMetadata.isFile() && SUPPORTED_SUFFIXES.has(extname3(child).toLocaleLowerCase())) {
@@ -62458,20 +62593,31 @@ async function addUrl(config, store, url, title, options2 = {}) {
   if (!(/* @__PURE__ */ new Set(["https:", "http:"])).has(parsed.protocol)) throw new Error("source URL must use http or https");
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 3e4);
-  let response;
+  let data;
+  let type;
   try {
-    response = await fetch(parsed, {
+    const response = await fetch(parsed, {
       redirect: "follow",
       headers: { "user-agent": "BusinessWiki/0.2 (+local knowledge importer)" },
       signal: controller.signal
     });
+    if (!response.ok) throw new Error(`source fetch failed with HTTP ${response.status}`);
+    type = (response.headers.get("content-type") ?? "text/html").split(";", 1)[0]?.trim() || "text/html";
+    const reader = response.body?.getReader();
+    const chunks2 = [];
+    let length = 0;
+    while (reader) {
+      const part = await reader.read();
+      if (part.done) break;
+      length += part.value.byteLength;
+      if (length > 1e7) throw new Error("source exceeds 10 MB URL limit");
+      chunks2.push(part.value);
+    }
+    data = Buffer.concat(chunks2, length);
   } finally {
     clearTimeout(timer);
+    controller.abort();
   }
-  if (!response.ok) throw new Error(`source fetch failed with HTTP ${response.status}`);
-  const data = new Uint8Array(await response.arrayBuffer());
-  if (data.byteLength > 1e7) throw new Error("source exceeds 10 MB URL limit");
-  const type = (response.headers.get("content-type") ?? "text/html").split(";", 1)[0]?.trim() || "text/html";
   const extensions = {
     "text/html": ".html",
     "text/plain": ".txt",
@@ -64174,12 +64320,12 @@ import { join as join43 } from "node:path";
 import { createHash as createHash7 } from "node:crypto";
 import { spawn as spawn5 } from "node:child_process";
 import {
-  lstatSync as lstatSync22,
+  lstatSync as lstatSync23,
   readFileSync as readFileSync31,
   readdirSync as readdirSync9,
   realpathSync as realpathSync17
 } from "node:fs";
-import { basename as basename12, extname as extname4, isAbsolute as isAbsolute10, join as join34, resolve as resolve22 } from "node:path";
+import { basename as basename12, extname as extname4, isAbsolute as isAbsolute10, join as join34, resolve as resolve21 } from "node:path";
 function connectorResult(id2, type) {
   return { id: id2, type, discovered: 0, inserted: 0, provenance_updated: 0, skipped: 0, errors: [] };
 }
@@ -64210,11 +64356,11 @@ var DirectoryConnector = class {
     const result2 = connectorResult(context2.id, this.type);
     const configured = String(context2.definition.path ?? "");
     if (!configured) throw new Error(`connector ${context2.id} requires path`);
-    const requested = isAbsolute10(configured) ? configured : resolve22(context2.config._workspace_root, configured);
-    if (lstatSync22(requested).isSymbolicLink()) throw new Error("connector directory must not be a symlink");
+    const requested = isAbsolute10(configured) ? configured : resolve21(context2.config._workspace_root, configured);
+    if (lstatSync23(requested).isSymbolicLink()) throw new Error("connector directory must not be a symlink");
     const path = realpathSync17(requested);
     const allowedRoot = String(context2.definition.allowed_root ?? context2.config._workspace_root);
-    const resolvedAllowed = realpathSync17(isAbsolute10(allowedRoot) ? allowedRoot : resolve22(context2.config._workspace_root, allowedRoot));
+    const resolvedAllowed = realpathSync17(isAbsolute10(allowedRoot) ? allowedRoot : resolve21(context2.config._workspace_root, allowedRoot));
     if (!within(path, resolvedAllowed)) throw new Error(`connector ${context2.id} path escapes allowed_root`);
     const privatePath = (candidate) => within(candidate, context2.config._brain_home) || /(?:^|\/)\.(?:business-wiki(?:-oss)?|git)(?:\/|$)/i.test(candidate);
     if (privatePath(path)) throw new Error("a directory connector cannot read Wiki state or Git metadata");
@@ -64230,7 +64376,7 @@ var DirectoryConnector = class {
         if (more) return;
         const child = join34(directory, name);
         if (privatePath(child)) continue;
-        const metadata2 = lstatSync22(child);
+        const metadata2 = lstatSync23(child);
         if (metadata2.isSymbolicLink()) continue;
         if (metadata2.isDirectory() && recursive) walk(child);
         else if (metadata2.isFile() && SUPPORTED_SUFFIXES.has(extname4(name).toLocaleLowerCase())) {
@@ -64241,7 +64387,7 @@ var DirectoryConnector = class {
         }
       }
     };
-    const metadata = lstatSync22(path);
+    const metadata = lstatSync23(path);
     if (metadata.isFile()) files.push(path);
     else if (metadata.isDirectory()) {
       walk(path);
@@ -64256,7 +64402,7 @@ var DirectoryConnector = class {
     if (more) result2.has_more = true;
     for (const file of files) {
       result2.discovered += 1;
-      const details = lstatSync22(file);
+      const details = lstatSync23(file);
       const identity2 = `${details.size}:${details.mtimeMs}:${details.ino}`;
       const key2 = relativePath2(path, file);
       if (!details.isFile() || realpathSync17(file) !== file) {
@@ -64287,7 +64433,7 @@ var DirectoryConnector = class {
   }
 };
 function relativePath2(root2, file) {
-  if (lstatSync22(root2).isFile()) return basename12(file);
+  if (lstatSync23(root2).isFile()) return basename12(file);
   return file.slice(root2.length).replace(/^[/\\]+/, "").split("\\").join("/");
 }
 async function ingestItem(context2, item) {
@@ -64459,9 +64605,9 @@ var ProcessConnector = class {
   async run(context2) {
     const result2 = connectorResult(context2.id, this.type);
     const requested = String(context2.definition.executable ?? "");
-    if (!requested || lstatSync22(requested).isSymbolicLink()) throw new Error("connector executable must be a regular file");
+    if (!requested || lstatSync23(requested).isSymbolicLink()) throw new Error("connector executable must be a regular file");
     const executable3 = realpathSync17(requested);
-    const metadata = lstatSync22(executable3);
+    const metadata = lstatSync23(executable3);
     if (!metadata.isFile() || metadata.isSymbolicLink()) throw new Error("connector executable must be a regular file");
     if (typeof process.getuid === "function" && metadata.uid !== process.getuid()) throw new Error("connector executable must be owned by the current user");
     if ((metadata.mode & 18) !== 0) throw new Error("connector executable must not be group/world writable");
@@ -65278,14 +65424,14 @@ function eventBatchReady(config, store, force = false) {
 }
 
 // runtime/src/history-compaction.ts
-import { randomUUID as randomUUID9 } from "node:crypto";
+import { randomUUID as randomUUID10 } from "node:crypto";
 import {
   cpSync as cpSync4,
   existsSync as existsSync26,
-  lstatSync as lstatSync23,
+  lstatSync as lstatSync24,
   mkdirSync as mkdirSync16,
   readdirSync as readdirSync10,
-  renameSync as renameSync9,
+  renameSync as renameSync10,
   rmSync as rmSync12,
   statSync as statSync8
 } from "node:fs";
@@ -65488,7 +65634,7 @@ function compactGenerationDirectories(config, plan) {
     }
     return { removed_root: null };
   }
-  const nonce = randomUUID9().replaceAll("-", "");
+  const nonce = randomUUID10().replaceAll("-", "");
   const retainedRoot = join36(config._brain_home, `.generations-retained-${nonce}`);
   const retiredRoot = join36(config._brain_home, `.generations-retired-${nonce}`);
   mkdirSync16(retainedRoot, { recursive: true, mode: 448 });
@@ -65499,15 +65645,15 @@ function compactGenerationDirectories(config, plan) {
         if (id2 === plan.current_generation) throw new Error(`current Generation directory is missing: ${id2}`);
         continue;
       }
-      const metadata = lstatSync23(source);
+      const metadata = lstatSync24(source);
       if (!metadata.isDirectory() || metadata.isSymbolicLink()) throw new Error(`unsafe Generation directory: ${id2}`);
       cpSync4(source, join36(retainedRoot, id2), { recursive: true, errorOnExist: true, preserveTimestamps: true });
     }
-    renameSync9(generationRoot, retiredRoot);
+    renameSync10(generationRoot, retiredRoot);
     try {
-      renameSync9(retainedRoot, generationRoot);
+      renameSync10(retainedRoot, generationRoot);
     } catch (error) {
-      renameSync9(retiredRoot, generationRoot);
+      renameSync10(retiredRoot, generationRoot);
       throw error;
     }
   } catch (error) {
@@ -66266,8 +66412,8 @@ ${links.length ? links.map((link) => `- [[${link}]]`).join("\n") : "\u672C\u76EE
 // runtime/src/lark.ts
 import { createHmac, randomBytes as randomBytes8 } from "node:crypto";
 import { spawnSync as spawnSync7 } from "node:child_process";
-import { existsSync as existsSync28, lstatSync as lstatSync26, mkdtempSync as mkdtempSync3, readFileSync as readFileSync36, realpathSync as realpathSync18, rmSync as rmSync15 } from "node:fs";
-import { join as join40, relative as relative12, resolve as resolve24, sep as sep4 } from "node:path";
+import { existsSync as existsSync28, lstatSync as lstatSync27, mkdtempSync as mkdtempSync3, readFileSync as readFileSync36, realpathSync as realpathSync18, rmSync as rmSync15 } from "node:fs";
+import { join as join40, relative as relative12, resolve as resolve23, sep as sep4 } from "node:path";
 
 // runtime/src/lark-replay.ts
 function selectionDigest(title, account) {
@@ -66342,12 +66488,12 @@ function deliveryByStream(db, provider) {
 // runtime/src/lark-sharing.ts
 import { randomBytes as randomBytes7, timingSafeEqual as timingSafeEqual2 } from "node:crypto";
 import { spawn as spawn6, spawnSync as spawnSync6 } from "node:child_process";
-import { chmodSync as chmodSync12, existsSync as existsSync27, lstatSync as lstatSync25, mkdirSync as mkdirSync18, readFileSync as readFileSync35, renameSync as renameSync10, rmSync as rmSync14 } from "node:fs";
-import { dirname as dirname18, join as join39, resolve as resolve23 } from "node:path";
+import { chmodSync as chmodSync11, existsSync as existsSync27, lstatSync as lstatSync26, mkdirSync as mkdirSync18, readFileSync as readFileSync35, renameSync as renameSync11, rmSync as rmSync14 } from "node:fs";
+import { dirname as dirname18, join as join39, resolve as resolve22 } from "node:path";
 
 // runtime/src/lark-onboarding.ts
 import { randomBytes as randomBytes6, timingSafeEqual } from "node:crypto";
-import { chmodSync as chmodSync11, lstatSync as lstatSync24, mkdirSync as mkdirSync17, readdirSync as readdirSync11, readFileSync as readFileSync34, rmSync as rmSync13 } from "node:fs";
+import { chmodSync as chmodSync10, lstatSync as lstatSync25, mkdirSync as mkdirSync17, readdirSync as readdirSync11, readFileSync as readFileSync34, rmSync as rmSync13 } from "node:fs";
 import { join as join38 } from "node:path";
 
 // runtime/src/lark-sharing-intent.ts
@@ -66408,9 +66554,9 @@ var LarkOnboardingStore = class {
   }
   directory(create2 = false) {
     if (create2) mkdirSync17(this.root, { recursive: true, mode: 448 });
-    const metadata = lstatSync24(this.root);
+    const metadata = lstatSync25(this.root);
     if (!metadata.isDirectory() || metadata.isSymbolicLink() || typeof process.getuid === "function" && metadata.uid !== process.getuid()) throw new Error(UNKNOWN);
-    if (create2) chmodSync11(this.root, 448);
+    if (create2) chmodSync10(this.root, 448);
     else if ((metadata.mode & 63) !== 0) throw new Error(UNKNOWN);
   }
   path(hash) {
@@ -66419,7 +66565,7 @@ var LarkOnboardingStore = class {
   read(hash) {
     if (!RECEIPT.test(hash)) throw new Error(UNKNOWN);
     this.directory();
-    const path = this.path(hash), metadata = lstatSync24(path);
+    const path = this.path(hash), metadata = lstatSync25(path);
     if (!metadata.isFile() || metadata.isSymbolicLink() || (metadata.mode & 63) !== 0 || typeof process.getuid === "function" && metadata.uid !== process.getuid() || metadata.size > 4096) throw new Error(UNKNOWN);
     const value = JSON.parse(readFileSync34(path, "utf8"));
     if (value.version !== 1 || value.token_hash !== hash || !Number.isFinite(Date.parse(value.created_at)) || !Number.isFinite(Date.parse(value.expires_at)) || Date.parse(value.expires_at) - Date.parse(value.created_at) !== LIFETIME_MS || value.skipped !== void 0 && typeof value.skipped !== "boolean" || value.account_id !== void 0 && !ACCOUNT.test(value.account_id)) throw new Error(UNKNOWN);
@@ -66602,12 +66748,12 @@ function sameSecret(value, hash) {
 }
 function privateDirectory6(path) {
   mkdirSync18(path, { recursive: true, mode: 448 });
-  const metadata = lstatSync25(path);
+  const metadata = lstatSync26(path);
   if (!metadata.isDirectory() || metadata.isSymbolicLink() || typeof process.getuid === "function" && metadata.uid !== process.getuid()) throw new Error("untrusted Lark sharing directory");
-  chmodSync12(path, 448);
+  chmodSync11(path, 448);
 }
 function readPrivate(path) {
-  const metadata = lstatSync25(path);
+  const metadata = lstatSync26(path);
   if (!metadata.isFile() || metadata.isSymbolicLink() || (metadata.mode & 63) !== 0 || typeof process.getuid === "function" && metadata.uid !== process.getuid() || metadata.size > 2e6) throw new Error("untrusted Lark sharing state");
   return JSON.parse(readFileSync35(path, "utf8"));
 }
@@ -66740,7 +66886,7 @@ var LarkSharing = class {
   async setup(provider, options2 = {}) {
     if (isSharedAgentSession()) throw new Error("configure the Lark authorization provider from the trusted host terminal");
     const toolPath = nativeDiscoveryPath(this.config);
-    const normalized = { executable: nativeExecutable(this.config, toolPath, provider.executable), tool_path: toolPath, config_dir: resolve23(provider.config_dir), ...provider.data_dir ? { data_dir: resolve23(provider.data_dir) } : {}, ...provider.profile ? { profile: provider.profile } : {} };
+    const normalized = { executable: nativeExecutable(this.config, toolPath, provider.executable), tool_path: toolPath, config_dir: resolve22(provider.config_dir), ...provider.data_dir ? { data_dir: resolve22(provider.data_dir) } : {}, ...provider.profile ? { profile: provider.profile } : {} };
     const app = this.seed(normalized), appId = String(app.appId), profile = String(app.name || appId);
     normalized.app_id = appId;
     normalized.profile = profile;
@@ -66766,7 +66912,7 @@ var LarkSharing = class {
     if (provider.data_dir) {
       nativeDirectoryPath(provider.data_dir);
       if (existsSync27(provider.data_dir)) {
-        const metadata = lstatSync25(provider.data_dir);
+        const metadata = lstatSync26(provider.data_dir);
         if (!metadata.isDirectory() || metadata.isSymbolicLink() || typeof process.getuid === "function" && metadata.uid !== process.getuid()) throw new Error("untrusted native Lark CLI data directory");
       }
     }
@@ -67024,7 +67170,7 @@ var LarkSharing = class {
   }
   qr(id2, claim) {
     this.request(id2, claim);
-    const path = join39(this.root, "requests", safeId(id2), "authorization.png"), metadata = lstatSync25(path);
+    const path = join39(this.root, "requests", safeId(id2), "authorization.png"), metadata = lstatSync26(path);
     if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.size > 1e6 || typeof process.getuid === "function" && metadata.uid !== process.getuid()) throw new Error("invalid native authorization QR image");
     const bytes = readFileSync35(path);
     if (!bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) throw new Error("invalid native authorization QR image");
@@ -67080,7 +67226,7 @@ var LarkSharing = class {
             privateDirectory6(dirname18(target));
             if (existsSync27(target)) {
               atomicWrite(join39(target, "config.json"), readFileSync35(join39(request.config_dir, "config.json"), "utf8"), 384);
-            } else renameSync10(request.config_dir, target);
+            } else renameSync11(request.config_dir, target);
             const account = { id: accountId, ...identity2, brand: request.brand, config_dir: target, ...request.data_dir ? { data_dir: request.data_dir } : {}, ...request.tool_path ? { tool_path: request.tool_path } : {}, executable: request.executable, sharing: request.purpose === "manage" ? Object.fromEntries(LARK_SHARE_KINDS.map((kind) => [kind, value.legacy_enabled !== false])) : request.sharing, paused: false, connected: true, connected_at: previous?.connected_at ?? utcNow(), updated_at: utcNow(), consent_version: request.purpose === "manage" ? 0 : LARK_SHARING_CONSENT_VERSION, revision: (previous?.revision ?? 0) + 1, ...legacy ? { legacy: true } : {} };
             account.changes = previous?.changes ?? [];
             noteChange(account, previous ? "reconnect" : "connect");
@@ -67683,9 +67829,9 @@ function readMinuteTranscript(root2, path, cwd) {
   if (path === void 0 || path === "") return "";
   try {
     if (typeof path !== "string") throw new Error();
-    const target = resolve24(path.includes(sep4) ? cwd : root2, path);
+    const target = resolve23(path.includes(sep4) ? cwd : root2, path);
     if (!target.startsWith(root2 + sep4) || realpathSync18(target) !== target) throw new Error();
-    const stat = lstatSync26(target);
+    const stat = lstatSync27(target);
     if (!stat.isFile() || stat.nlink !== 1 || process.getuid && stat.uid !== process.getuid()) throw new Error();
     if (stat.size > 16 * 1024 * 1024) throw new LarkReadError("budget", "Lark transcript exceeds the read budget");
     return readFileSync36(target, "utf8");
@@ -67813,7 +67959,7 @@ function fetchMeetings(config, client, start, end) {
 function pseudonymKey(config, store) {
   const path = join40(config._brain_home, "state", "lark-pseudonym.key");
   if (existsSync28(path)) {
-    const metadata = lstatSync26(path);
+    const metadata = lstatSync27(path);
     if (!metadata.isFile() || metadata.isSymbolicLink() || (metadata.mode & 63) !== 0) throw new Error("unsafe Lark pseudonym key");
     const key3 = readFileSync36(path);
     if (key3.length !== 32) throw new Error("invalid Lark pseudonym key");
@@ -68380,7 +68526,7 @@ async function importLarkDocument(config, store, document2, title, kind = "docum
 // runtime/src/event-triage.ts
 import { readFileSync as readFileSync37 } from "node:fs";
 import { join as join41 } from "node:path";
-import { randomUUID as randomUUID10 } from "node:crypto";
+import { randomUUID as randomUUID11 } from "node:crypto";
 var VOLATILE = /* @__PURE__ */ new Set(["turn_id", "timestamp", "created_at", "transcript_path", "session_name", "thread_name"]);
 function exactNumbers(text5) {
   for (const token of text5.matchAll(/"(?:\\.|[^"\\])*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g)) {
@@ -68392,7 +68538,7 @@ function retainForFullCompilation(store, row2, apply, reason, protocol) {
   if (apply) {
     if (store.readOnly) throw new Error("applying triage requires a writable Store");
     const db = store.connect();
-    const id2 = `triage-${randomUUID10()}`;
+    const id2 = `triage-${randomUUID11()}`;
     const now = utcNow();
     try {
       db.exec("BEGIN IMMEDIATE");
@@ -68564,7 +68710,7 @@ ${stableJson(result2)}
   const decisions = result2.decisions;
   const noopGroups = new Set(review.verdict === "accept" ? decisions.filter((item) => item.decision === "no_durable_change").map((item) => item.group_id) : []);
   const noops = new Set(groups.filter((group2) => noopGroups.has(group2.group_id)).flatMap((group2) => decodeTriageValue(group2.occurrences, dictionary).map((row2) => row2.id)));
-  const id2 = `triage-${randomUUID10()}`;
+  const id2 = `triage-${randomUUID11()}`;
   const now = utcNow();
   let applied = 0;
   if (options2.apply) {
@@ -68635,8 +68781,8 @@ async function compileReviewedEvents(store, options2 = {}) {
 
 // runtime/src/workspace-observer.ts
 import { spawnSync as spawnSync8 } from "node:child_process";
-import { existsSync as existsSync29, lstatSync as lstatSync27, readFileSync as readFileSync38, realpathSync as realpathSync19, statSync as statSync9 } from "node:fs";
-import { basename as basename13, join as join42, resolve as resolve25 } from "node:path";
+import { existsSync as existsSync29, lstatSync as lstatSync28, readFileSync as readFileSync38, realpathSync as realpathSync19, statSync as statSync9 } from "node:fs";
+import { basename as basename13, join as join42, resolve as resolve24 } from "node:path";
 function object14(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
 }
@@ -68653,7 +68799,7 @@ function rootSpecs(config) {
   return result2.slice(0, 128);
 }
 function rootPath(config, path) {
-  const candidate = resolve25(config._workspace_root, path);
+  const candidate = resolve24(config._workspace_root, path);
   if (!within(candidate, config._workspace_root)) throw new Error("configured root is outside workspace");
   return candidate;
 }
@@ -68766,13 +68912,13 @@ async function discoverReferencedSources(config, store) {
   const paths = /* @__PURE__ */ new Set();
   const unresolved = [];
   for (const item of grouped.values()) {
-    const localOrigins = item.origins.filter((origin) => !origin.includes("://") && existsSync29(origin) && within(resolve25(origin), config._workspace_root));
-    for (const origin of localOrigins) if (lstatSync27(origin).isFile()) paths.add(realpathSync19(origin));
+    const localOrigins = item.origins.filter((origin) => !origin.includes("://") && existsSync29(origin) && within(resolve24(origin), config._workspace_root));
+    for (const origin of localOrigins) if (lstatSync28(origin).isFile()) paths.add(realpathSync19(origin));
     for (const match of item.text.matchAll(REFERENCE)) {
       const reference2 = match[1];
       if (!reference2) continue;
-      const candidates3 = [resolve25(config._workspace_root, reference2), ...localOrigins.map((origin) => resolve25(join42(origin, ".."), reference2)), ...rootSpecs(config).map((spec) => resolve25(rootPath(config, spec.path), reference2))];
-      const found = candidates3.find((candidate) => within(candidate, config._workspace_root) && existsSync29(candidate) && lstatSync27(candidate).isFile() && DOC_NAMES.has(basename13(candidate)));
+      const candidates3 = [resolve24(config._workspace_root, reference2), ...localOrigins.map((origin) => resolve24(join42(origin, ".."), reference2)), ...rootSpecs(config).map((spec) => resolve24(rootPath(config, spec.path), reference2))];
+      const found = candidates3.find((candidate) => within(candidate, config._workspace_root) && existsSync29(candidate) && lstatSync28(candidate).isFile() && DOC_NAMES.has(basename13(candidate)));
       if (found) paths.add(realpathSync19(found));
       else if (unresolved.length < 20) unresolved.push(reference2);
       if (paths.size >= scanLimit + referenceLimit) break;
@@ -68816,7 +68962,7 @@ async function discoverReferencedSources(config, store) {
 
 // runtime/src/freshness.ts
 import { spawnSync as spawnSync9 } from "node:child_process";
-import { resolve as resolve26 } from "node:path";
+import { resolve as resolve25 } from "node:path";
 var key = "claim-freshness.fingerprint";
 function state(db, name) {
   return db.prepare("SELECT value FROM state WHERE key=?").get(name)?.value ?? null;
@@ -68856,7 +69002,7 @@ function gitBlob(path, commit, repoPath) {
   return /^[0-7]+ (?:blob|tree|commit) ([0-9a-f]{40,64})\t/.exec(result2.stdout)?.[1] ?? null;
 }
 function inspect(config, snapshots, rows) {
-  const paths = new Map(rootSpecs(config).map((spec) => [spec.id, resolve26(config._workspace_root, spec.path)]));
+  const paths = new Map(rootSpecs(config).map((spec) => [spec.id, resolve25(config._workspace_root, spec.path)]));
   const byId = /* @__PURE__ */ new Map();
   const bySource = /* @__PURE__ */ new Map();
   for (const row2 of rows) {
@@ -70140,16 +70286,16 @@ import {
   existsSync as existsSync31,
   fchmodSync,
   fsyncSync as fsyncSync3,
-  linkSync as linkSync3,
-  lstatSync as lstatSync28,
+  linkSync as linkSync4,
+  lstatSync as lstatSync29,
   mkdirSync as mkdirSync19,
   openSync as openSync6,
   readFileSync as readFileSync39,
   readdirSync as readdirSync13,
   rmSync as rmSync16,
-  writeFileSync as writeFileSync10
+  writeFileSync as writeFileSync11
 } from "node:fs";
-import { dirname as dirname19, isAbsolute as isAbsolute12, join as join45, resolve as resolve27 } from "node:path";
+import { dirname as dirname19, isAbsolute as isAbsolute12, join as join45, resolve as resolve26 } from "node:path";
 function object16(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
 }
@@ -70158,14 +70304,14 @@ function federationConfig(config) {
 }
 function secureFile(path, privateMaterial) {
   const resolved = realpath(path);
-  const metadata = lstatSync28(resolved);
+  const metadata = lstatSync29(resolved);
   if (!metadata.isFile() || metadata.isSymbolicLink()) throw new Error(`unsafe federation key file: ${resolved}`);
   if (typeof process.getuid === "function" && metadata.uid !== process.getuid()) throw new Error(`federation key is not owned by this user: ${resolved}`);
   if (privateMaterial && (metadata.mode & 63) !== 0) throw new Error(`private federation key permissions must be 0600 or stricter: ${resolved}`);
   return readFileSync39(resolved);
 }
 function realpath(path) {
-  return resolve27(path);
+  return resolve26(path);
 }
 function keyId(publicKey) {
   const der = publicKey.export({ type: "spki", format: "der" });
@@ -70175,7 +70321,7 @@ function signingMaterial(config) {
   const settings2 = federationConfig(config);
   const configured = String(settings2.signing_private_key ?? "");
   if (!configured) throw new Error("federation.signing_private_key is required");
-  const path = isAbsolute12(configured) ? configured : resolve27(config._workspace_root, configured);
+  const path = isAbsolute12(configured) ? configured : resolve26(config._workspace_root, configured);
   const privateKey = createPrivateKey(secureFile(path, true));
   const publicKey = createPublicKey(privateKey);
   return { privateKey, keyId: keyId(publicKey) };
@@ -70216,10 +70362,10 @@ function writeNew(path, value, mode) {
   const temporary = join45(dirname19(path), `.publish-${randomBytes10(16).toString("hex")}.tmp`);
   const fd = openSync6(temporary, "wx", 384);
   try {
-    writeFileSync10(fd, value);
+    writeFileSync11(fd, value);
     fsyncSync3(fd);
     fchmodSync(fd, mode);
-    linkSync3(temporary, path);
+    linkSync4(temporary, path);
   } finally {
     try {
       closeSync6(fd);
@@ -70244,7 +70390,7 @@ function audience(settings2, options2) {
   return { members, roles };
 }
 function generateFederationKeys(privatePath, publicPath) {
-  if (resolve27(privatePath) === resolve27(publicPath) || [privatePath, publicPath].some((path) => lstatSync28(path, { throwIfNoEntry: false }))) {
+  if (resolve26(privatePath) === resolve26(publicPath) || [privatePath, publicPath].some((path) => lstatSync29(path, { throwIfNoEntry: false }))) {
     throw new Error("refusing to overwrite existing federation keys");
   }
   const pair = generateKeyPairSync("ed25519");
@@ -70306,7 +70452,7 @@ function trustedKey(config, id2) {
   if (!entry) throw new Error(`untrusted federation publisher: ${id2}`);
   const configured = String(entry.public_key ?? "");
   if (!configured) throw new Error(`trusted publisher ${id2} has no public key`);
-  const path = isAbsolute12(configured) ? configured : resolve27(config._workspace_root, configured);
+  const path = isAbsolute12(configured) ? configured : resolve26(config._workspace_root, configured);
   const publicKey = createPublicKey(secureFile(path, false));
   if (keyId(publicKey) !== id2) throw new Error(`trusted publisher key ID mismatch: ${id2}`);
   return publicKey;
@@ -70351,14 +70497,14 @@ async function verifiedEnvelope(config, raw) {
   return { knowledgePackage, header };
 }
 function sharedDirectory(path, create2) {
-  if (lstatSync28(path, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error("refusing symlinked federation directory");
+  if (lstatSync29(path, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error("refusing symlinked federation directory");
   if (create2) mkdirSync19(path, { recursive: true, mode: 488 });
-  const resolved = resolve27(path);
-  if (!existsSync31(resolved) || !lstatSync28(resolved).isDirectory()) throw new Error("federation target must be a directory");
+  const resolved = resolve26(path);
+  if (!existsSync31(resolved) || !lstatSync29(resolved).isDirectory()) throw new Error("federation target must be a directory");
   return resolved;
 }
 function readTransfer(path, maximum) {
-  const entry = lstatSync28(path);
+  const entry = lstatSync29(path);
   if (!entry.isFile() || entry.size > maximum) throw new Error("unsafe or oversized federation package");
   return readFileSync39(path);
 }
@@ -70581,12 +70727,12 @@ function remoteDefinition(config, id2) {
 // runtime/src/federation-server.ts
 import { createServer as createHttpServer } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
-import { chmodSync as chmodSync14, closeSync as closeSync7, lstatSync as lstatSync29, mkdirSync as mkdirSync20, openSync as openSync7, readFileSync as readFileSync40 } from "node:fs";
-import { dirname as dirname20, resolve as resolve28 } from "node:path";
+import { chmodSync as chmodSync13, closeSync as closeSync7, lstatSync as lstatSync30, mkdirSync as mkdirSync20, openSync as openSync7, readFileSync as readFileSync40 } from "node:fs";
+import { dirname as dirname20, resolve as resolve27 } from "node:path";
 import { DatabaseSync as DatabaseSync3 } from "node:sqlite";
 function privateConfig(path) {
-  const resolved = resolve28(path);
-  const metadata = lstatSync29(resolved);
+  const resolved = resolve27(path);
+  const metadata = lstatSync30(resolved);
   if (!metadata.isFile() || metadata.isSymbolicLink() || (metadata.mode & 63) !== 0) {
     throw new Error("federation server config must be a private regular file (0600)");
   }
@@ -70596,7 +70742,7 @@ function privateConfig(path) {
   if (!config.database || !Array.isArray(config.clients)) throw new Error("federation server config requires database and clients");
   if (Boolean(config.tls_cert) !== Boolean(config.tls_key)) throw new Error("provide both tls_cert and tls_key");
   if (config.tls_key) {
-    const key2 = lstatSync29(resolve28(config.tls_key));
+    const key2 = lstatSync30(resolve27(config.tls_key));
     if (!key2.isFile() || (key2.mode & 63) !== 0) throw new Error("the federation TLS key must be a private regular file");
   }
   if (!config.tls_key && !["127.0.0.1", "::1", "localhost"].includes(config.host ?? "127.0.0.1"))
@@ -70615,12 +70761,12 @@ function privateConfig(path) {
   return config;
 }
 function database(config) {
-  const path = resolve28(config.database);
+  const path = resolve27(config.database);
   mkdirSync20(dirname20(path), { recursive: true, mode: 448 });
-  const metadata = lstatSync29(path, { throwIfNoEntry: false });
+  const metadata = lstatSync30(path, { throwIfNoEntry: false });
   if (!metadata) closeSync7(openSync7(path, "wx", 384));
   else if (!metadata.isFile() || metadata.nlink !== 1) throw new Error("unsafe federation database path");
-  chmodSync14(path, 384);
+  chmodSync13(path, 384);
   const db = new DatabaseSync3(path, { timeout: 5e3 });
   db.exec(`
     PRAGMA journal_mode=WAL;
@@ -70800,7 +70946,7 @@ async function serveFederation(configPath) {
       json(response, 400, { error: redactText(error instanceof Error ? error.message : String(error)).slice(0, 1e3) });
     }
   };
-  const server = config.tls_cert && config.tls_key ? createHttpsServer({ cert: readFileSync40(resolve28(config.tls_cert)), key: readFileSync40(resolve28(config.tls_key)) }, (request, response) => void handler(request, response)) : createHttpServer((request, response) => void handler(request, response));
+  const server = config.tls_cert && config.tls_key ? createHttpsServer({ cert: readFileSync40(resolve27(config.tls_cert)), key: readFileSync40(resolve27(config.tls_key)) }, (request, response) => void handler(request, response)) : createHttpServer((request, response) => void handler(request, response));
   await new Promise((resolvePromise, rejectPromise) => {
     server.once("error", rejectPromise);
     server.listen(Number(config.port ?? 8780), config.host ?? "127.0.0.1", () => resolvePromise());
@@ -70820,7 +70966,7 @@ async function serveFederation(configPath) {
 }
 
 // runtime/src/event-replay.ts
-import { randomUUID as randomUUID11 } from "node:crypto";
+import { randomUUID as randomUUID12 } from "node:crypto";
 import { existsSync as existsSync32, mkdirSync as mkdirSync21, readFileSync as readFileSync41, readdirSync as readdirSync14 } from "node:fs";
 import { join as join46 } from "node:path";
 function originalState(store, id2) {
@@ -70897,7 +71043,7 @@ async function replayOriginalEvent(store, eventId, options2 = {}) {
   if (store.readOnly) throw new Error("event replay requires the local writable library owner");
   return new ExclusiveLease(join46(store.config._brain_home, "state", "worker.lock"), "Business Wiki Worker").run(async () => {
     const before2 = originalState(store, eventId);
-    const operationId = `replay-${randomUUID11()}`;
+    const operationId = `replay-${randomUUID12()}`;
     const started = utcNow();
     const directory = join46(store.config._brain_home, "state", "replays");
     mkdirSync21(directory, { recursive: true, mode: 448 });
@@ -70961,7 +71107,7 @@ async function replayOriginalEvent(store, eventId, options2 = {}) {
 
 // runtime/src/storage-footprint.ts
 import { execFile } from "node:child_process";
-import { lstatSync as lstatSync30 } from "node:fs";
+import { lstatSync as lstatSync31 } from "node:fs";
 import { join as join47 } from "node:path";
 var roots = {
   database: ["state/wiki.db", "state/wiki.db-shm", "state/wiki.db-wal", "state/wiki.db-journal"],
@@ -70981,7 +71127,7 @@ function measure(home) {
         let dir = home;
         for (const part of path.split("/")) {
           dir = join47(dir, part);
-          if (lstatSync30(dir).isSymbolicLink()) throw new Error("symlink");
+          if (lstatSync31(dir).isSymbolicLink()) throw new Error("symlink");
         }
         map2.set(path, bucket);
       } catch (error) {
@@ -70996,7 +71142,7 @@ function measure(home) {
     complete: Object.values(buckets).every((v) => v !== null)
   });
   if (!map2.size) return Promise.resolve(finish());
-  return new Promise((resolve31) => {
+  return new Promise((resolve30) => {
     execFile(
       "du",
       ["-sk", ...map2.keys()],
@@ -71022,7 +71168,7 @@ function measure(home) {
           result2.complete = false;
           for (const key2 of Object.keys(buckets)) if (buckets[key2]) buckets[key2] = null;
         }
-        resolve31(result2);
+        resolve30(result2);
       }
     );
   });
@@ -71167,9 +71313,9 @@ function maintenanceStatus(store) {
 }
 
 // runtime/src/deletion.ts
-import { randomUUID as randomUUID12 } from "node:crypto";
-import { existsSync as existsSync34, lstatSync as lstatSync31, mkdirSync as mkdirSync22, readdirSync as readdirSync15, renameSync as renameSync11, rmSync as rmSync17 } from "node:fs";
-import { join as join49, resolve as resolve29 } from "node:path";
+import { randomUUID as randomUUID13 } from "node:crypto";
+import { existsSync as existsSync34, lstatSync as lstatSync32, mkdirSync as mkdirSync22, readdirSync as readdirSync15, renameSync as renameSync12, rmSync as rmSync17 } from "node:fs";
+import { join as join49, resolve as resolve28 } from "node:path";
 function sourceId(value) {
   const id2 = value.trim();
   if (!/^src-[0-9a-f]{24}$/.test(id2)) throw new Error("source ID must match src- followed by 24 lowercase hex digits");
@@ -71265,13 +71411,13 @@ function previewSourceDeletion(store, value) {
 function validateTree(path, brainHome) {
   if (!existsSync34(path)) return;
   if (!within(path, brainHome)) throw new Error("source raw directory escapes Business Wiki home");
-  const metadata = lstatSync31(path);
+  const metadata = lstatSync32(path);
   if (!metadata.isDirectory() || metadata.isSymbolicLink()) throw new Error("refusing unsafe raw source directory");
   if (typeof process.getuid === "function" && metadata.uid !== process.getuid()) throw new Error("raw source directory belongs to another user");
   const walk = (directory) => {
     for (const name of readdirSync15(directory)) {
       const child = join49(directory, name);
-      const details = lstatSync31(child);
+      const details = lstatSync32(child);
       if (details.isSymbolicLink()) throw new Error("refusing raw source tree containing a symlink");
       if (typeof process.getuid === "function" && details.uid !== process.getuid()) throw new Error("raw source tree contains another user's file");
       if (details.isDirectory()) walk(child);
@@ -71285,14 +71431,14 @@ function deleteSource(config, store, value) {
   const plan = previewSourceDeletion(store, id2);
   if (!plan.found) return { ...plan, deleted: false };
   if (!plan.safe_to_apply) throw new Error("source is cited by a published Wiki generation; evidence retraction is required before deletion");
-  const rawDirectory = resolve29(config._brain_home, "raw", "sources", id2);
+  const rawDirectory = resolve28(config._brain_home, "raw", "sources", id2);
   validateTree(rawDirectory, config._brain_home);
   const stagingRoot = join49(config._brain_home, "staging", "source-deletions");
   mkdirSync22(stagingRoot, { recursive: true, mode: 448 });
-  const stagedRaw = join49(stagingRoot, `${id2}-${randomUUID12().replaceAll("-", "")}`);
+  const stagedRaw = join49(stagingRoot, `${id2}-${randomUUID13().replaceAll("-", "")}`);
   let rawStaged = false;
   if (existsSync34(rawDirectory)) {
-    renameSync11(rawDirectory, stagedRaw);
+    renameSync12(rawDirectory, stagedRaw);
     rawStaged = true;
   }
   const database2 = store.connect();
@@ -71301,11 +71447,11 @@ function deleteSource(config, store, value) {
   try {
     const archive = database2.prepare("SELECT archive_path FROM physical_archives WHERE kind='source' AND subject_id=?").get(id2);
     if (archive) {
-      archivePath = resolve29(config._brain_home, String(archive.archive_path));
+      archivePath = resolve28(config._brain_home, String(archive.archive_path));
       if (!within(archivePath, config._brain_home)) throw new Error("source archive path is unsafe");
       if (existsSync34(archivePath)) {
-        stagedArchive = join49(stagingRoot, `${id2}-archive-${randomUUID12().replaceAll("-", "")}`);
-        renameSync11(archivePath, stagedArchive);
+        stagedArchive = join49(stagingRoot, `${id2}-archive-${randomUUID13().replaceAll("-", "")}`);
+        renameSync12(archivePath, stagedArchive);
       }
     }
     database2.exec("BEGIN IMMEDIATE");
@@ -71335,8 +71481,8 @@ function deleteSource(config, store, value) {
       database2.exec("ROLLBACK");
     } catch {
     }
-    if (rawStaged && existsSync34(stagedRaw) && !existsSync34(rawDirectory)) renameSync11(stagedRaw, rawDirectory);
-    if (stagedArchive && existsSync34(stagedArchive) && !existsSync34(archivePath)) renameSync11(stagedArchive, archivePath);
+    if (rawStaged && existsSync34(stagedRaw) && !existsSync34(rawDirectory)) renameSync12(stagedRaw, rawDirectory);
+    if (stagedArchive && existsSync34(stagedArchive) && !existsSync34(archivePath)) renameSync12(stagedArchive, archivePath);
     throw error;
   } finally {
     database2.close();
@@ -71981,9 +72127,9 @@ function writeEvaluation(path, value) {
 import { randomBytes as randomBytes11, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
 import { createServer } from "node:http";
 import { spawn as spawn7 } from "node:child_process";
-import { existsSync as existsSync35, lstatSync as lstatSync32, mkdirSync as mkdirSync23, readFileSync as readFileSync44 } from "node:fs";
+import { existsSync as existsSync35, lstatSync as lstatSync33, mkdirSync as mkdirSync23, readFileSync as readFileSync44 } from "node:fs";
 import { networkInterfaces, platform as platform2 } from "node:os";
-import { extname as extname6, join as join50, resolve as resolve30 } from "node:path";
+import { extname as extname6, join as join50, resolve as resolve29 } from "node:path";
 
 // runtime/src/page-revisions.ts
 function priorEdition(store, page) {
@@ -72525,7 +72671,7 @@ function freshness(store) {
 }
 function projects(config, store) {
   const snapshots = new Map(repositorySnapshots2(config).map((item) => [String(item.repository), item]));
-  const repositories = rootSpecs(config).filter((spec) => existsSync35(resolve30(config._workspace_root, spec.path))).map((spec) => {
+  const repositories = rootSpecs(config).filter((spec) => existsSync35(resolve29(config._workspace_root, spec.path))).map((spec) => {
     const value = snapshots.get(spec.id) ?? {};
     return { id: spec.id, path: spec.path, kind: spec.kind, watch: spec.watch, exists: Boolean(value.exists), is_git: Boolean(value.is_git), branch: value.exists ? String(value.branch || "\u672A\u68C0\u51FA") : "\u76EE\u5F55\u4E0D\u5B58\u5728", commit: String(value.commit ?? "").slice(0, 12), dirty: Boolean(value.dirty), ok: value.ok !== false, error: String(value.error ?? "") };
   });
@@ -72692,10 +72838,14 @@ function instancesPayload(entries, selected) {
 function persistentToken() {
   const path = join50(machineHome(), "ui-token");
   mkdirSync23(machineHome(), { recursive: true, mode: 448 });
-  if (existsSync35(path)) {
-    const metadata = lstatSync32(path);
+  const metadata = lstatSync33(path, { throwIfNoEntry: false });
+  if (metadata) {
     if (!metadata.isFile() || metadata.isSymbolicLink() || (metadata.mode & 63) !== 0) throw new Error("unsafe Business Wiki UI token path");
-    return readFileSync44(path, "utf8").trim();
+    const token2 = metadata.size <= 45 ? readFileSync44(path, "utf8").trim() : "";
+    if (!/^[A-Za-z0-9_-]{43}$/.test(token2)) {
+      throw new Error("Invalid Business Wiki UI token file. Restore the private ui-token file or move it aside before restarting. For local access use --host 127.0.0.1.");
+    }
+    return token2;
   }
   const token = randomBytes11(32).toString("base64url");
   atomicWrite(path, `${token}
@@ -72744,6 +72894,7 @@ async function serveUi(options2 = {}) {
   const remote = !(/* @__PURE__ */ new Set(["127.0.0.1", "::1", "localhost"])).has(host);
   const accessToken = remote ? persistentToken() : null;
   const csrf = randomBytes11(32).toString("base64url");
+  const sharingCsrf = randomBytes11(32).toString("base64url");
   const previewed = /* @__PURE__ */ new Map();
   const deletionPreviews = /* @__PURE__ */ new Map();
   const larkManagers = /* @__PURE__ */ new Map();
@@ -72832,7 +72983,7 @@ async function serveUi(options2 = {}) {
         const ownToken = cookie(request, sessionCookie) ?? "";
         const cookieHeader = (name, value, age) => `${name}=${encodeURIComponent(value)}; Path=/api/lark/; HttpOnly; SameSite=Strict; Max-Age=${age}`;
         if (request.method === "GET" && url2.pathname === "/api/lark/meta") {
-          sendJson(response, { workspace: config2.workspace?.name ?? entry.workspace_id, ...manager.providerMetadata(), notice: LARK_SHARING_NOTICE, csrf_token: csrf, categories: ["private-chat", "documents", "group-chat", "meetings"] });
+          sendJson(response, { workspace: config2.workspace?.name ?? entry.workspace_id, ...manager.providerMetadata(), notice: LARK_SHARING_NOTICE, csrf_token: sharingCsrf, categories: ["private-chat", "documents", "group-chat", "meetings"] });
           return;
         }
         if (request.method === "GET" && url2.pathname === "/api/lark/me") {
@@ -72874,7 +73025,7 @@ async function serveUi(options2 = {}) {
           return;
         }
         const origin = request.headers.origin;
-        if (origin && new URL(origin).host !== request.headers.host || request.headers["sec-fetch-site"] === "cross-site" || !equal(String(request.headers["x-business-wiki-oss-csrf"] ?? ""), csrf)) {
+        if (origin && new URL(origin).host !== request.headers.host || request.headers["sec-fetch-site"] === "cross-site" || !equal(String(request.headers["x-business-wiki-oss-csrf"] ?? ""), sharingCsrf)) {
           sendJson(response, { error: "invalid sharing request origin" }, 403);
           return;
         }
@@ -73068,7 +73219,7 @@ async function serveUi(options2 = {}) {
         store.initialize();
         const path = await ensureSourceMaterialized(config, store, id2);
         if (!path) throw new Error("evidence media is missing");
-        const metadata = lstatSync32(path);
+        const metadata = lstatSync33(path);
         if (metadata.size > 32 * 1024 * 1024) throw new Error("evidence media exceeds UI preview limit");
         const database2 = store.connect();
         let type = "application/octet-stream";
@@ -73149,10 +73300,12 @@ async function serveUi(options2 = {}) {
         return;
       }
       if (request.method === "POST" && url2.pathname.startsWith("/api/")) {
-        if (!equal(String(request.headers["x-business-wiki-oss-csrf"] ?? ""), csrf)) {
-          sendJson(response, { error: "invalid Business Wiki CSRF token" }, 403);
+        const origin = request.headers.origin;
+        if (request.headers["sec-fetch-site"] === "cross-site" || origin && (!URL.canParse(origin) || new URL(origin).host !== request.headers.host) || !equal(String(request.headers["x-business-wiki-oss-csrf"] ?? ""), csrf)) {
+          sendJson(response, { error: "invalid Business Wiki CSRF token or origin" }, 403);
           return;
         }
+        if (url2.pathname.startsWith("/api/manage/") && !verifyTarget()) return;
         const store = new Store(config, { readOnly: false });
         store.initialize();
         if (url2.pathname === "/api/query-interaction") {
@@ -73228,8 +73381,9 @@ async function serveUi(options2 = {}) {
         }
         if (url2.pathname === "/api/manage/source/delete/preview" || url2.pathname === "/api/manage/source/delete/apply") {
           const body2 = JSON.parse((await requestBody(request, 16384)).toString("utf8"));
+          if (!verifyTarget()) return;
           const sourceId2 = String(body2.source_id ?? "");
-          const key2 = `${selected.id}:${sourceId2}`;
+          const key2 = `${writeTarget(config, selected.id).write_target}:${sourceId2}`;
           if (url2.pathname.endsWith("/preview")) {
             deletionPreviews.delete(key2);
             const plan = previewSourceDeletion(store, sourceId2);
@@ -74005,8 +74159,8 @@ async function main() {
       const output = option(parsed.commandArgs, "--output") ?? option(parsed.commandArgs, "-o");
       if (!output) throw new Error("export requires --output or --clipboard");
       if (existsSync36(output) && !has3(parsed.commandArgs, "--force")) throw new Error("export output exists; use --force to replace it");
-      writeFileSync11(output, raw, { mode: 384 });
-      chmodSync15(output, 384);
+      writeFileSync12(output, raw, { mode: 384 });
+      chmodSync14(output, 384);
       printJson({ exported: true, output, size_bytes: raw.byteLength });
     }
     return 0;
@@ -74394,8 +74548,8 @@ async function main() {
       const request = await manager.begin(selection);
       const id2 = String(request.result.request_id);
       const path = join52(manager.root, "requests", id2, "cli-claim.json");
-      writeFileSync11(path, JSON.stringify({ claim: request.claim }), { mode: 384 });
-      chmodSync15(path, 384);
+      writeFileSync12(path, JSON.stringify({ claim: request.claim }), { mode: 384 });
+      chmodSync14(path, 384);
       printJson({ ...request.result, ...request.result.qr_available ? { qr_file: join52(manager.root, "requests", id2, "authorization.png") } : {} });
       return 0;
     }

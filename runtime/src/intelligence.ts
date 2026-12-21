@@ -470,7 +470,13 @@ function readPacket(store: Store, query: string, options: TaskBriefOptions, star
     leadBlocks.push(block); leadSlugs.push(page.slug);
   }
   const leads = leadBlocks.length ? `## Specific evidence to inspect\nCompiled leads are not original evidence or new authority. Inspect the matching record before concluding.\n${leadBlocks.join("\n")}\n\n` : "";
-  const guides = renderDirectoryGuidance(currentDirectory, Math.min(1400, Math.floor(maxChars * 0.12)));
+  // Absolute paths can be long in a nested checkout. Use spare capacity from
+  // the task section only, keeping the original space for concrete evidence.
+  // Short packets where routing is disabled keep their existing budget.
+  const guideAllowance = Math.min(1400, Math.floor(maxChars * 0.12));
+  const spare = Math.max(0, Math.floor(maxChars * 0.5) - delivery.markdown.length);
+  const guides = renderDirectoryGuidance(currentDirectory,
+    guideAllowance < 600 ? guideAllowance : Math.min(4096, guideAllowance + spare));
   const shown = { pages: [] as string[], sources: [] as string[], references: [] as string[] };
   const notice = !context.project_choices && !result.pages.length && !result.sources.length ? "No direct matches. Task requirements are separate.\n" : "";
   const prefix = guides + leads + (guides.length + leads.length + notice.length + delivery.markdown.length <= maxChars ? notice : "") + delivery.markdown;

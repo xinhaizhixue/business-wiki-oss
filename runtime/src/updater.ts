@@ -27,7 +27,7 @@ import type { BusinessWikiConfig } from "./contracts.js";
 import { installMachineLauncher, machineHome, setProviderUnderLease } from "./installer.js";
 import { ExclusiveLease } from "./lease.js";
 import { activeInstances, instanceId, registryPath } from "./registry.js";
-import { installScheduler, schedulerStatus, uninstallScheduler } from "./scheduler.js";
+import { assertSchedulerOwnership, installScheduler, schedulerStatus, uninstallScheduler } from "./scheduler.js";
 import { Store } from "./store.js";
 import { rehydrateAllArchives } from "./physical-storage.js";
 import { atomicWrite, redactText, refreshWakeSignal, sha256, utcNow } from "./util.js";
@@ -152,6 +152,16 @@ export async function acquireWithWait(lease: ExclusiveLease, label: string, wait
   }
 }
 
+// The failing TAP case may be thousands of lines before the summary. Keep
+// the first failure names, without printing a full test log or its fixtures.
+export function candidateFailureDetail(stdout: string, stderr: string): string {
+  const failed = stdout.match(/^not ok \d+ - [^\r\n]+/gm);
+  const tail = redactText(stderr || stdout);
+  if (!failed?.length) return tail.slice(-4000);
+  const cases = failed.slice(0, 4).map(line => redactText(line).slice(0, 240)).join("\n");
+  return `${tail.slice(-3000)}\n${cases}`;
+}
+
 function run(
   executable: string,
   args: string[],
@@ -167,7 +177,7 @@ function run(
   });
   const value = { status: result.status ?? 1, stdout: result.stdout ?? "", stderr: [result.stderr, result.error?.message].filter(Boolean).join("\n") };
   if (!options.allowFailure && value.status !== 0) {
-    throw new Error(`${basename(executable)} ${args.join(" ")} failed: ${redactText(value.stderr || value.stdout).slice(-4000)}`);
+    throw new Error(`${basename(executable)} ${args.join(" ")} failed: ${candidateFailureDetail(value.stdout, value.stderr)}`);
   }
   return value;
 }
@@ -574,6 +584,13 @@ export function restoreUpdateSnapshot(path: string): UpdateSnapshot {
       throw new Error("integration changed since the update. Preserve and reconcile local edits before rollback: " + entry.target);
     }
   }
+  // Snapshots are taken after the old jobs stop. Check every live candidate
+  // job and remove it with its current receipt before restoring older files.
+  const managed = snapshot.instances
+    .filter(item => item.scheduler.platform !== "manual" && item.scheduler.mode !== "manual")
+    .map(item => loadConfig(item.brain_home));
+  for (const config of managed) assertSchedulerOwnership(config);
+  for (const config of managed) uninstallScheduler(config);
   for (const entry of [...snapshot.entries].reverse()) {
     if (!unchanged.has(entry.target)) restoreEntry(entry);
   }
@@ -752,6 +769,7 @@ export async function updateRuntime(options: UpdateOptions = {}): Promise<Record
             : {};
           const status = ownedScheduler.platform === "manual" || ownedScheduler.mode === "manual" ? { ...ownedScheduler, platform: "manual" } : schedulerStatus(config) as JsonObject;
           schedulers.set(config._brain_home, status);
+          if (status.platform !== "manual") assertSchedulerOwnership(config);
         }
         const progress = (phase: string, snapshot?: string) => {
           const instances = configs.map(config => ({ brain_home: config._brain_home, scheduler: schedulers.get(config._brain_home) }));

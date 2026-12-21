@@ -636,6 +636,9 @@ test("initial account HTTP management requires owner access and reuses the nativ
     const metaResponse = await fetch(endpoint("meta"), { headers: { cookie: ownerCookie } });
     const meta = await metaResponse.json() as { csrf_token: string };
     const headers = { cookie: ownerCookie, "content-type": "application/json", "x-business-wiki-oss-csrf": meta.csrf_token, origin: base };
+    const selfService = await (await fetch(`${base}/api/lark/meta?workspace=${id}`)).json() as { csrf_token: string };
+    assert.ok(selfService.csrf_token);
+    assert.notEqual(selfService.csrf_token, meta.csrf_token);
     const stateBeforePreview = readFileSync(manager.statePath, "utf8");
     statusPlan([]);
     const preview = await (await fetch(endpoint("me"), { headers })).json() as Record<string, any>;
@@ -648,6 +651,7 @@ test("initial account HTTP management requires owner access and reuses the nativ
     assert.equal((await post({ action: "pause" }, { cookie: "" })).status, 401);
     assert.equal((await post({ action: "pause" }, { origin: "https://foreign.invalid" })).status, 403);
     assert.equal((await post({ action: "pause" }, { "x-business-wiki-oss-csrf": "wrong" })).status, 403);
+    assert.equal((await post({ action: "pause" }, { "x-business-wiki-oss-csrf": selfService.csrf_token })).status, 403);
     assert.equal((await post({ action: "pause", account_id: colleague.account.account_id })).status, 400);
     const changed = await post({ action: "sharing", sharing: { documents: false } });
     assert.equal(changed.status, 200);

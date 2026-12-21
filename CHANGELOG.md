@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.16-rc.3
+
+- Keep complete guide paths in deep Git checkouts when a brief has unused task space. Report the first failing test names during candidate validation.
+- Validate scheduler ownership, preserve local job edits and remove a failed first installation's job files and active registration. Reconcile candidate jobs before restoring a previous version.
+- Reject invalid LAN token files, separate sharing and administration request tokens and check the selected workspace on settings writes.
+- Enforce URL import size and timeout limits during download, including compressed and chunked responses.
+
 ## 0.9.16-rc.2
 
 First standalone review candidate.

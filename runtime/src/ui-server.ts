@@ -556,10 +556,16 @@ function instancesPayload(entries: UiInstance[], selected?: string | null): Reco
 function persistentToken(): string {
   const path = join(machineHome(), "ui-token");
   mkdirSync(machineHome(), { recursive: true, mode: 0o700 });
-  if (existsSync(path)) {
-    const metadata = lstatSync(path);
+  const metadata = lstatSync(path, { throwIfNoEntry: false });
+  if (metadata) {
     if (!metadata.isFile() || metadata.isSymbolicLink() || (metadata.mode & 0o077) !== 0) throw new Error("unsafe Business Wiki UI token path");
-    return readFileSync(path, "utf8").trim();
+    // A damaged credential must never turn a LAN listener into an
+    // unauthenticated session. Preserve the file for its owner.
+    const token = metadata.size <= 45 ? readFileSync(path, "utf8").trim() : "";
+    if (!/^[A-Za-z0-9_-]{43}$/.test(token)) {
+      throw new Error("Invalid Business Wiki UI token file. Restore the private ui-token file or move it aside before restarting. For local access use --host 127.0.0.1.");
+    }
+    return token;
   }
   const token = randomBytes(32).toString("base64url");
   atomicWrite(path, `${token}\n`, 0o600);
@@ -588,6 +594,7 @@ export async function serveUi(options: { host?: string; port?: number; strictPor
   const remote = !new Set(["127.0.0.1", "::1", "localhost"]).has(host);
   const accessToken = remote ? persistentToken() : null;
   const csrf = randomBytes(32).toString("base64url");
+  const sharingCsrf = randomBytes(32).toString("base64url");
   const previewed = new Map<string, number>();
   const deletionPreviews = new Map<string, number>();
   const larkManagers = new Map<string, LarkSharing>();
@@ -652,7 +659,7 @@ export async function serveUi(options: { host?: string; port?: number; strictPor
         const ownToken = cookie(request, sessionCookie) ?? "";
         const cookieHeader = (name: string, value: string, age: number): string => `${name}=${encodeURIComponent(value)}; Path=/api/lark/; HttpOnly; SameSite=Strict; Max-Age=${age}`;
         if (request.method === "GET" && url.pathname === "/api/lark/meta") {
-          sendJson(response, { workspace: config.workspace?.name ?? entry.workspace_id, ...manager.providerMetadata(), notice: LARK_SHARING_NOTICE, csrf_token: csrf, categories: ["private-chat", "documents", "group-chat", "meetings"] }); return;
+          sendJson(response, { workspace: config.workspace?.name ?? entry.workspace_id, ...manager.providerMetadata(), notice: LARK_SHARING_NOTICE, csrf_token: sharingCsrf, categories: ["private-chat", "documents", "group-chat", "meetings"] }); return;
         }
         if (request.method === "GET" && url.pathname === "/api/lark/me") {
           try {
@@ -679,7 +686,7 @@ export async function serveUi(options: { host?: string; port?: number; strictPor
         }
         if (request.method !== "POST") { sendJson(response, { error: "not found" }, 404); return; }
         const origin = request.headers.origin;
-        if ((origin && new URL(origin).host !== request.headers.host) || request.headers["sec-fetch-site"] === "cross-site" || !equal(String(request.headers["x-business-wiki-oss-csrf"] ?? ""), csrf)) {
+        if ((origin && new URL(origin).host !== request.headers.host) || request.headers["sec-fetch-site"] === "cross-site" || !equal(String(request.headers["x-business-wiki-oss-csrf"] ?? ""), sharingCsrf)) {
           sendJson(response, { error: "invalid sharing request origin" }, 403); return;
         }
         const body = JSON.parse((await requestBody(request, 16_384)).toString("utf8")) as Record<string, unknown>;
@@ -876,7 +883,12 @@ export async function serveUi(options: { host?: string; port?: number; strictPor
         sendJson(response, payload, 200, authHeaders); return;
       }
       if (request.method === "POST" && url.pathname.startsWith("/api/")) {
-        if (!equal(String(request.headers["x-business-wiki-oss-csrf"] ?? ""), csrf)) { sendJson(response, { error: "invalid Business Wiki CSRF token" }, 403); return; }
+        const origin = request.headers.origin;
+        if (request.headers["sec-fetch-site"] === "cross-site" || (origin && (!URL.canParse(origin) || new URL(origin).host !== request.headers.host)) ||
+            !equal(String(request.headers["x-business-wiki-oss-csrf"] ?? ""), csrf)) {
+          sendJson(response, { error: "invalid Business Wiki CSRF token or origin" }, 403); return;
+        }
+        if (url.pathname.startsWith("/api/manage/") && !verifyTarget()) return;
         const store = new Store(config, { readOnly: false }); store.initialize();
         if (url.pathname === "/api/query-interaction") {
           const body=jsonObject((await requestBody(request,8192)).toString("utf8"));
@@ -938,7 +950,8 @@ export async function serveUi(options: { host?: string; port?: number; strictPor
         }
         if (url.pathname === "/api/manage/source/delete/preview" || url.pathname === "/api/manage/source/delete/apply") {
           const body = JSON.parse((await requestBody(request, 16_384)).toString("utf8")) as Record<string, unknown>;
-          const sourceId = String(body.source_id ?? ""); const key = `${selected.id}:${sourceId}`;
+          if (!verifyTarget()) return;
+          const sourceId = String(body.source_id ?? ""); const key = `${writeTarget(config, selected.id).write_target}:${sourceId}`;
           if (url.pathname.endsWith("/preview")) { deletionPreviews.delete(key); const plan = previewSourceDeletion(store, sourceId); if (plan.safe_to_apply) deletionPreviews.set(key, Date.now()); sendJson(response, { preview_only: true, ...plan }); }
           else { const seen = deletionPreviews.get(key); if (!seen || Date.now() - seen > 15 * 60_000) throw new Error("source deletion requires a recent safe preview"); const result = deleteSource(config, store, sourceId); deletionPreviews.delete(key); sendJson(response, result); }
           return;

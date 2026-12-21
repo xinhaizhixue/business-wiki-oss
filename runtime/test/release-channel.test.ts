@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import { RELEASE_CHANNEL, releaseRegistry, updateGitSource } from "../src/release-channel.js";
 import { requestUpdateNotice, updateNotice } from "../src/update-notice.js";
-import { candidateValidationEnvironment, createUpdateSnapshot, npmRelease, pruneUpdateHistory, restoreUpdateSnapshot,
+import { candidateFailureDetail, candidateValidationEnvironment, createUpdateSnapshot, npmRelease, pruneUpdateHistory, restoreUpdateSnapshot,
   rollbackLatestUpdate, updateRuntime, updateStatus } from "../src/updater.js";
 
 const keys = ["HOME", "BUSINESS_WIKI_OSS_MACHINE_HOME", "BUSINESS_WIKI_OSS_REGISTRY", "BUSINESS_WIKI_OSS_UPDATE_REMOTE",
@@ -34,6 +34,19 @@ afterEach(() => {
     else process.env[key] = previous[key];
   }
   rmSync(root, { recursive: true, force: true });
+});
+
+test("failed upgrade checks identify the first failed test even when the TAP summary or warnings fill the diagnostic", () => {
+  const failures = Array.from({ length: 8 }, (_, i) => `not ok ${i + 1} - sample case ${i + 1}`).join("\n");
+  const output = `TAP version 13\n${failures}\n${"another line\n".repeat(1700)}# fail 8`;
+  for (const warning of ["", "build warning\n".repeat(500)]) {
+    const detail = candidateFailureDetail(output, warning);
+    assert.match(detail, /not ok 1 - sample case 1/);
+    assert.match(detail, warning ? /build warning/ : /# fail 8/);
+    assert.ok(detail.length <= 4000);
+    assert.doesNotMatch(detail, /sample case 8/);
+  }
+  assert.equal(candidateFailureDetail("", "build failed"), "build failed");
 });
 
 test("unconfirmed update names do not select an npm package or imply a Git source", async () => {

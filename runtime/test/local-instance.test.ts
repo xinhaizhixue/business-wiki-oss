@@ -240,6 +240,25 @@ test("MCP offers seven reads and one opt-in write with per-call consent, keeping
   } finally { db.close(); }
 });
 
+test("LAN mode fails closed with a damaged credential and leaves it untouched", t => {
+  const { run, env } = fixture(t);
+  const root = env.BUSINESS_WIKI_OSS_MACHINE_HOME;
+  mkdirSync(root, { recursive: true, mode: 0o700 });
+  const file = join(root, "ui-token");
+  for (const content of ["", "\n", "truncated", "?".repeat(43)]) {
+    writeFileSync(file, content, { mode: 0o600 });
+    const result = run(["ui", "--host", "127.1", "--port", "0"]);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /Invalid Business Wiki UI token file/);
+    assert.doesNotMatch(result.stdout, /"ready"/);
+    assert.equal(readFileSync(file, "utf8"), content);
+  }
+  rmSync(file);
+  symlinkSync(join(root, "missing"), file);
+  assert.match(run(["ui", "--host", "127.1", "--port", "0"]).stderr, /unsafe Business Wiki UI token path/);
+  assert.ok(lstatSync(file).isSymbolicLink());
+});
+
 test("UI retains local and public sharing entry points and does not accept an unrelated installation cookie or stale library selector", async t => {
   const { env, workspace, home, id } = fixture(t);
   // Numeric loopback alias exercises the token path without listening on the LAN.
@@ -269,6 +288,18 @@ test("UI retains local and public sharing entry points and does not accept an un
     assert.equal(list.selected_instance_id, id);
     for (const missing of ["/team.html", "/team.js", "/team.css"]) assert.equal((await get(missing)).status, 404);
     const overview = await (await get("/api/overview")).json() as {write_target: string};
+    const write = (overrides: Record<string, string>) => fetch(path("/api/manage/agent/provider?workspace=" + id), {
+      method: "POST", headers: { cookie, "x-business-wiki-oss-csrf": list.csrf_token,
+        "x-business-wiki-oss-target": overview.write_target, ...overrides },
+      body: JSON.stringify({ provider: "claude" }),
+    });
+    const configPath = join(home, "config.json");
+    const previousConfig = readFileSync(configPath, "utf8");
+    assert.equal((await write({ "x-business-wiki-oss-target": "previous-workspace" })).status, 409);
+    assert.equal((await write({ origin: "https://other.example" })).status, 403);
+    assert.equal((await write({ origin: "null" })).status, 403);
+    assert.equal((await write({ "sec-fetch-site": "cross-site" })).status, 403);
+    assert.equal(readFileSync(configPath, "utf8"), previousConfig);
     const rejected = await fetch(path("/api/manage/flush?workspace=" + id), {
       method: "POST", headers: { cookie, "x-business-wiki-oss-csrf": list.csrf_token, "x-business-wiki-oss-target": overview.write_target }, body: "{}",
     });

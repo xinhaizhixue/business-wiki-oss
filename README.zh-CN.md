@@ -36,6 +36,14 @@ business-wiki-oss --brain-home "$PWD/.business-wiki-oss" ui --host 127.0.0.1 --o
 
 搜索结果里可以看到原始证据编号。打开“全局搜索”看原文，到“AI 工作状态”看队列。编译完成后，在“我的知识”查看知识页和引用。按 Ctrl+C 停止本次网页服务。
 
+## 设置后台编译
+
+每个知识库可以单独选择。打开 **管理与设置 → 编译 Agent 与模型 → 后台编译 Agent**，选择后点击 **保存选择**。前台可以继续用另一款工具。
+
+默认 `auto` 依次尝试 TraeX、Codex、Claude Code，跳过不可用或冷却中的工具。同一份资料可能交给下一个工具。资料只允许交给一家服务时，请在首次运行 Worker 前固定选择。指定工具不可用时任务会保留，等待恢复。
+
+也可在命令行运行 `business-wiki-oss agent --provider codex`。将 `codex` 替换成 `claude`、`traex` 或 `auto` 即可切换。运行 `business-wiki-oss agent` 查看保存的策略和当前可用的工具。
+
 ## 选择需要的能力
 
 | 想做的事 | 入口和影响 |

@@ -24,11 +24,19 @@ Check that `install` was requested in that workspace and inspect its receipt. Re
 
 安装 npm 包和 `init` 不会自动注册 Hook 或调度任务。人工调度请亲自执行 `work --receipt`，并检查是否产生了预期的证据与知识。
 
+If a scheduler file has changed, save a copy and check the workspace, job name and path against `state/scheduler.json` inside the library. The installer protects unrelated jobs and edited files. Restore the verified original only if you own the job, then retry. Do not edit the receipt to force a match.
+
+调度配置有本地改动时，先保留副本。核实作业归属、路径和内容，确认属于当前实例后再恢复原文件并重试。不要手改回执或覆盖其他任务。
+
 ## Browser, network or authorization errors
 
 Use `ui --host 127.0.0.1` and the printed port. If `--strict-port` failed, choose another port. A non-loopback listener requires its own current access link. Keep it private. A stale cookie or a token for a different distribution must fail. For Feishu or Lark check the brand, native profile, selected account, granted scopes, application approval and resource permissions independently. Reauthorize only the affected member. See [Feishu and Lark](lark.md).
 
 端口冲突时查看启动输出中的实际端口。跨设备请优先通过受保护的隧道访问。飞书缺权限时，核对品牌、应用、本人授权范围和资源可见性，保留其他成员的独立授权。
+
+An invalid `ui-token` file prevents LAN startup. Stop that instance, preserve the file privately and verify its ownership and permissions. To rotate a damaged token, move your own file out of the machine directory and restart. Earlier access links will expire. Loopback access remains available.
+
+局域网令牌文件异常时，先用回环地址访问。停掉对应进程，核对并私下保管旧文件。需要换发令牌时，只移走自己机器目录下的 `ui-token`，再重启。旧链接随即失效。
 
 ## Upgrade or recovery failed
 

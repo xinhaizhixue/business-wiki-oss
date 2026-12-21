@@ -376,20 +376,33 @@ export async function addUrl(
   if (!new Set(["https:", "http:"]).has(parsed.protocol)) throw new Error("source URL must use http or https");
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 30_000);
-  let response: Response;
+  let data: Uint8Array;
+  let type: string;
   try {
-    response = await fetch(parsed, {
+    const response = await fetch(parsed, {
       redirect: "follow",
       headers: { "user-agent": "BusinessWiki/0.2 (+local knowledge importer)" },
       signal: controller.signal,
     });
+    if (!response.ok) throw new Error(`source fetch failed with HTTP ${response.status}`);
+    type = (response.headers.get("content-type") ?? "text/html").split(";", 1)[0]?.trim() || "text/html";
+    // Bound the decoded stream, including chunked and compressed responses.
+    // Keep the timeout active until the last byte, not just the headers.
+    const reader = response.body?.getReader();
+    const chunks: Uint8Array[] = [];
+    let length = 0;
+    while (reader) {
+      const part = await reader.read();
+      if (part.done) break;
+      length += part.value.byteLength;
+      if (length > 10_000_000) throw new Error("source exceeds 10 MB URL limit");
+      chunks.push(part.value);
+    }
+    data = Buffer.concat(chunks, length);
   } finally {
     clearTimeout(timer);
+    controller.abort();
   }
-  if (!response.ok) throw new Error(`source fetch failed with HTTP ${response.status}`);
-  const data = new Uint8Array(await response.arrayBuffer());
-  if (data.byteLength > 10_000_000) throw new Error("source exceeds 10 MB URL limit");
-  const type = (response.headers.get("content-type") ?? "text/html").split(";", 1)[0]?.trim() || "text/html";
   const extensions: Record<string, string> = {
     "text/html": ".html",
     "text/plain": ".txt",

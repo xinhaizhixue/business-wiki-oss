@@ -1,12 +1,13 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, linkSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, platform } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 
 import type { BusinessWikiConfig } from "./contracts.js";
 import { executable } from "./agent-executable.js";
 import { instanceId } from "./registry.js";
-import { atomicWrite, utcNow } from "./util.js";
+import { atomicWrite, sha256, stableJson, utcNow } from "./util.js";
 
 type JsonObject = Record<string, unknown>;
 
@@ -164,38 +165,173 @@ export function schedulerArtifacts(config: BusinessWikiConfig): Record<string, u
   return { names: schedulerNames(config), systemd: systemdFiles(config), launchd: launchdPayload(config) };
 }
 
-export function installScheduler(config: BusinessWikiConfig): Record<string, unknown> {
-  const system = platform();
+type SchedulerLayout = {
+  names: Record<string, string>;
+  directory: string;
+  files: string[];
+  platform: "launchd" | "systemd";
+};
+
+function schedulerLayout(config: BusinessWikiConfig): SchedulerLayout {
   const names = schedulerNames(config);
-  let receipt: Record<string, unknown>;
-  if (system === "darwin") {
-    const directory = join(homedir(), "Library", "LaunchAgents");
-    mkdirSync(directory, { recursive: true, mode: 0o700 });
-    const target = join(directory, `${names.label}.plist`);
-    atomicWrite(target, launchdPayload(config), 0o600);
+  if (platform() === "darwin") return {
+    names, platform: "launchd", directory: join(homedir(), "Library", "LaunchAgents"), files: [names.label + ".plist"],
+  };
+  if (platform() === "linux") return {
+    names, platform: "systemd", directory: join(homedir(), ".config", "systemd", "user"),
+    files: [names.service!, names.path!, names.timer!],
+  };
+  throw new Error("managed scheduler is unsupported on " + platform());
+}
+
+function schedulerFiles(config: BusinessWikiConfig, layout: SchedulerLayout): Record<string, string> {
+  return layout.platform === "launchd" ? { [layout.files[0]!]: launchdPayload(config) } : systemdFiles(config);
+}
+
+function managedText(path: string): string | undefined {
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (!stat) return undefined;
+  if (!stat.isFile() || stat.nlink !== 1 || stat.size > 1024 * 1024 ||
+      (stat.mode & 0o022) !== 0 || (process.getuid && stat.uid !== process.getuid())) {
+    throw new Error("refusing to change unsafe scheduler file " + path);
+  }
+  return readFileSync(path, "utf8");
+}
+
+// Use an exclusive link for a new file. Replacements require the exact old
+// contents. Shared LaunchAgents and systemd directories retain their modes.
+function replaceAsset(path: string, value: string, expected: string | undefined): void {
+  const pending = path + "." + randomUUID() + ".tmp";
+  try {
+    writeFileSync(pending, value, { mode: 0o600, flag: "wx" });
+    if (expected === undefined) linkSync(pending, path);
+    else {
+      if (managedText(path) !== expected) throw new Error("scheduler file changed during install: " + path);
+      renameSync(pending, path);
+    }
+  } finally { rmSync(pending, { force: true }); }
+}
+
+function schedulerState(config: BusinessWikiConfig) {
+  const layout = schedulerLayout(config);
+  const { directory, files, names } = layout;
+  const dir = lstatSync(directory, { throwIfNoEntry: false });
+  if (dir && (!dir.isDirectory() || (process.getuid && dir.uid !== process.getuid()))) {
+    throw new Error("unsafe scheduler directory " + directory);
+  }
+  const previous = managedText(receiptPath(config));
+  const receipt = previous === undefined ? undefined : JSON.parse(previous) as JsonObject;
+  if (previous !== undefined && (!receipt || receipt.owner !== "business-wiki-oss" ||
+      receipt.instance_id !== instanceId(config) || receipt.platform !== layout.platform ||
+      (receipt.format !== 2 && receipt.format !== 3) ||
+      (layout.platform === "launchd"
+        ? receipt.label !== names.label || receipt.path !== join(directory, files[0]!)
+        : receipt.directory !== directory || stableJson(receipt.units) !== stableJson(names)))) {
+    throw new Error("refusing to change an unrelated scheduler");
+  }
+  const contents = new Map<string, string>();
+  for (const file of files) {
+    const path = join(directory, file);
+    const text = managedText(path);
+    if (text === undefined) continue;
+    if (!receipt) throw new Error("refusing to replace an unowned scheduler file " + path);
+    // Older receipts did not record hashes. Only an exact, reproducible
+    // instance-specific payload can be adopted from such an installation.
+    const matches = receipt.format === 2
+      ? schedulerFiles(config, layout)[file] === text
+      : (receipt.file_sha256 as JsonObject | undefined)?.[file] === sha256(text);
+    if (!matches) throw new Error("scheduler file changed. Preserve and reconcile local edits before retrying: " + path);
+    contents.set(file, text);
+  }
+  return { layout, previous, contents };
+}
+
+export function assertSchedulerOwnership(config: BusinessWikiConfig): void {
+  schedulerState(config);
+}
+
+function unload(layout: SchedulerLayout): void {
+  const { names } = layout;
+  if (layout.platform === "launchd") {
+    const service = `gui/${process.getuid?.() ?? 0}/${names.label}`;
+    const result = command("launchctl", ["bootout", service], true);
+    if (result.status !== 0 && command("launchctl", ["print", service], true).status === 0)
+      throw new Error("launchd job is still loaded: " + service);
+  } else {
+    command("systemctl", ["--user", "disable", "--now", names.path!, names.timer!]);
+    command("systemctl", ["--user", "stop", names.service!]);
+  }
+}
+
+function activate(layout: SchedulerLayout): void {
+  const { names, directory } = layout;
+  if (layout.platform === "launchd") {
     const domain = `gui/${process.getuid?.() ?? 0}`;
-    command("launchctl", ["bootout", `${domain}/${names.label}`], true);
-    command("launchctl", ["bootstrap", domain, target]);
-    command("launchctl", ["enable", `${domain}/${names.label}`], true);
-    const status = command("launchctl", ["print", `${domain}/${names.label}`], true);
-    if (status.status !== 0) throw new Error(`launchd job did not load: ${status.stderr}`);
-    receipt = { platform: "launchd", label: names.label, path: target, loaded: true, healthy: true };
-  } else if (system === "linux") {
-    const directory = join(homedir(), ".config", "systemd", "user");
-    mkdirSync(directory, { recursive: true, mode: 0o700 });
-    const files = systemdFiles(config);
-    for (const [name, value] of Object.entries(files)) atomicWrite(join(directory, name), value, 0o600);
+    // A failed bootstrap may mean the label belongs to somebody else.
+    // Never boot out that label unless this call actually loaded the job.
+    command("launchctl", ["bootstrap", domain, join(directory, layout.files[0]!)]);
+    try {
+      command("launchctl", ["enable", `${domain}/${names.label}`]);
+      command("launchctl", ["print", `${domain}/${names.label}`]);
+    } catch (error) { unload(layout); throw error; }
+  } else {
     command("systemctl", ["--user", "daemon-reload"]);
-    command("systemctl", ["--user", "enable", "--now", names.path!, names.timer!]);
-    const pathStatus = command("systemctl", ["--user", "is-active", names.path!], true);
-    const timerStatus = command("systemctl", ["--user", "is-active", names.timer!], true);
-    const healthy = pathStatus.status === 0 && timerStatus.status === 0;
-    if (!healthy) throw new Error(`systemd path/timer failed to become active: path=${pathStatus.stdout.trim()} timer=${timerStatus.stdout.trim()}`);
-    receipt = { platform: "systemd", units: names, directory, loaded: true, healthy };
-  } else throw new Error(`managed scheduler is unsupported on ${system}`);
-  const value = { format: 2, owner: "business-wiki-oss", instance_id: instanceId(config), installed_at: utcNow(), ...receipt };
-  atomicWrite(receiptPath(config), `${JSON.stringify(value, null, 2)}\n`, 0o600);
-  return value;
+    try {
+      command("systemctl", ["--user", "enable", "--now", names.path!, names.timer!]);
+      for (const name of [names.path!, names.timer!]) command("systemctl", ["--user", "is-active", name]);
+    } catch (error) { unload(layout); throw error; }
+  }
+}
+
+export function installScheduler(config: BusinessWikiConfig): Record<string, unknown> {
+  const { layout, previous, contents } = schedulerState(config);
+  const { names, directory } = layout;
+  const files = schedulerFiles(config, layout);
+  const file_sha256 = Object.fromEntries(layout.files.map(name => [name, sha256(files[name]!) ]));
+  const details = layout.platform === "launchd"
+    ? { label: names.label, path: join(directory, layout.files[0]!) }
+    : { units: names, directory };
+  const receipt = { format: 3, owner: "business-wiki-oss", instance_id: instanceId(config), installed_at: utcNow(),
+    platform: layout.platform, ...details, file_sha256, loaded: true, healthy: true };
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const changed: string[] = [];
+  if (previous !== undefined) unload(layout);
+  let activated = false;
+  try {
+    for (const file of layout.files) {
+      replaceAsset(join(directory, file), files[file]!, contents.get(file));
+      changed.push(file);
+    }
+    // Keep ownership information available during an interrupted activation.
+    atomicWrite(receiptPath(config), JSON.stringify({ ...receipt, loaded: false, healthy: false }) + "\n");
+    activate(layout);
+    activated = true;
+    atomicWrite(receiptPath(config), JSON.stringify(receipt, null, 2) + "\n");
+    return receipt;
+  } catch (error) {
+    if (activated) unload(layout);
+    for (const name of changed.reverse()) {
+      const path = join(directory, name);
+      const before = contents.get(name);
+      if (managedText(path) !== files[name]) throw new Error("scheduler changed during recovery, preserving " + path, { cause: error });
+      if (before === undefined) rmSync(path);
+      else replaceAsset(path, before, files[name]);
+    }
+    if (previous !== undefined) {
+      atomicWrite(receiptPath(config), previous);
+      if (contents.size === layout.files.length) {
+        try { activate(layout); }
+        catch (restoreError) {
+          throw new Error("scheduler activation failed. Previous files preserved. Retry install after repairing the scheduler: " +
+            String(restoreError), { cause: error });
+        }
+      }
+    } else {
+      rmSync(receiptPath(config), { force: true });
+      if (layout.platform === "systemd") command("systemctl", ["--user", "daemon-reload"], true);
+    }
+    throw error;
+  }
 }
 
 /** The per-library installation record owns this choice. A missing service
@@ -255,39 +391,20 @@ function managedSchedulerStatus(config: BusinessWikiConfig): Record<string, unkn
 }
 
 export function uninstallScheduler(config: BusinessWikiConfig): Record<string, unknown> {
-  const names = schedulerNames(config);
-  const system = platform();
-  const removed: string[] = [];
-  // A manual install owns no host service. Only a matching installation
-  // receipt may remove jobs, even if another process happens to use this ID.
   const path = receiptPath(config);
-  if (!existsSync(path)) return { uninstalled: false, platform: manualScheduler(config) ? "manual" : system, removed, units: names };
-  const receipt = JSON.parse(readFileSync(path, "utf8")) as JsonObject;
-  if (receipt.owner !== "business-wiki-oss" || receipt.instance_id !== instanceId(config) ||
-      receipt.platform !== (system === "darwin" ? "launchd" : "systemd")) {
-    throw new Error("refusing to uninstall an unrelated scheduler");
+  const removed: string[] = [];
+  if (!lstatSync(path, { throwIfNoEntry: false })) {
+    return { uninstalled: false, platform: manualScheduler(config) ? "manual" : platform(), removed, units: schedulerNames(config) };
   }
-  if (system === "darwin") {
-    const domain = `gui/${process.getuid?.() ?? 0}`;
-    command("launchctl", ["bootout", `${domain}/${names.label}`], true);
-    const target = join(homedir(), "Library", "LaunchAgents", `${names.label}.plist`);
-    if (existsSync(target)) {
-      rmSync(target);
-      removed.push(target);
-    }
-  } else if (system === "linux") {
-    command("systemctl", ["--user", "disable", "--now", names.path!, names.timer!], true);
-    command("systemctl", ["--user", "stop", names.service!], true);
-    const directory = join(homedir(), ".config", "systemd", "user");
-    for (const name of [names.service!, names.path!, names.timer!]) {
-      const target = join(directory, name);
-      if (existsSync(target)) {
-        rmSync(target);
-        removed.push(target);
-      }
-    }
-    command("systemctl", ["--user", "daemon-reload"], true);
+  const { layout, contents } = schedulerState(config);
+  unload(layout);
+  for (const [name, owned] of contents) {
+    const target = join(layout.directory, name);
+    if (managedText(target) !== owned) throw new Error("scheduler file changed during uninstall: " + target);
+    rmSync(target);
+    removed.push(target);
   }
-  rmSync(receiptPath(config), { force: true });
-  return { uninstalled: true, platform: system, removed, units: names };
+  if (layout.platform === "systemd") command("systemctl", ["--user", "daemon-reload"]);
+  rmSync(path);
+  return { uninstalled: true, platform: platform(), removed, units: layout.names };
 }

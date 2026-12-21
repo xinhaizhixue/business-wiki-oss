@@ -26,6 +26,31 @@ test("a nested repository receives its real workspace and enclosing guide refere
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test("a deep checkout can use unspent task space for complete guide paths without displacing the task or exposing file bodies", () => {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "wiki-long-guides-")));
+  try {
+    const root = join(base, "a".repeat(106), "b".repeat(106));
+    const repo = join(root, "print room"), cwd = join(repo, "paper");
+    mkdirSync(cwd, { recursive: true });
+    const config = loadConfig(String(initializeWorkspace(root, { rootsMode: "none" }).brain_home));
+    const store = new Store(config, { readOnly: false });
+    store.initialize();
+    const paths = [root, repo, cwd].map(path => join(path, "AGENTS.md"));
+    for (const path of paths) writeFileSync(path, "EXCLUDED_GUIDE_BODY");
+    const options = { cwd, maxChars: 12_000, record: false };
+    const packet = buildBrief(store, "drying", options);
+    assert.deepEqual(packet.current_directory.guide_paths, paths);
+    for (const path of paths) assert.ok(packet.markdown.includes(JSON.stringify(path)));
+    assert.ok(packet.markdown.includes("Task applicability and dependencies"));
+    assert.ok(!packet.markdown.includes("EXCLUDED_GUIDE_BODY"));
+    assert.ok(packet.markdown.length <= options.maxChars);
+    const short = buildBrief(store, "drying", { ...options, maxChars: 4000 });
+    assert.ok(!short.markdown.includes("Current directory association"));
+    assert.ok(short.markdown.includes("Task applicability and dependencies"));
+    assert.ok(short.markdown.length <= 4000);
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
 test("guide routing does not follow external symlinks or traverse a cwd outside the registered workspace", () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "wiki-guide-boundary-")));
   const other = realpathSync(mkdtempSync(join(tmpdir(), "wiki-outside-guide-")));

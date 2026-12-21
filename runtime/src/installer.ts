@@ -24,8 +24,8 @@ import { providerCircuitStatus, providers } from "./agent.js";
 import { agentEnvironmentStatus, agentModelStatus, type AgentAdapter, validateAgentModel } from "./agent-settings.js";
 import { refreshInstance } from "./bootstrap.js";
 import type { BusinessWikiConfig } from "./contracts.js";
-import { activeInstances, instanceId, registerInstance, unregisterInstance } from "./registry.js";
-import { installScheduler, schedulerStatus, uninstallScheduler } from "./scheduler.js";
+import { activeInstances, instanceId, registeredInstance, registerInstance, unregisterInstance } from "./registry.js";
+import { assertSchedulerOwnership, installScheduler, schedulerStatus, uninstallScheduler } from "./scheduler.js";
 import { atomicWrite, refreshWakeSignal, sha256, stableJson, utcNow } from "./util.js";
 import { ExclusiveLease } from "./lease.js";
 import { Store } from "./store.js";
@@ -571,6 +571,7 @@ export async function installInstance(
     throw new Error("uninstall the managed scheduler before selecting --manual-scheduler. Workspace data will be retained.");
   }
   const requested = options.frontends ?? "auto";
+  if (options.scheduler !== "manual") assertSchedulerOwnership(config);
   const refresh = isOwnedRefresh(config, previousInstall, requested);
   const frontends = selectFrontends(config, requested, refresh);
   const priorDeferred = knownFrontends(previousInstall.deferred_frontends);
@@ -600,8 +601,16 @@ export async function installInstance(
       uninstallSkill(frontend);
     }
   }
+  const previousRegistration = registeredInstance(config._brain_home);
   const registration = await registerInstance(config, true);
-  const scheduler = options.scheduler === "manual" ? { platform: "manual", healthy: true, loaded: false } : installScheduler(config);
+  let scheduler: JsonObject;
+  try {
+    scheduler = options.scheduler === "manual" ? { platform: "manual", healthy: true, loaded: false } : installScheduler(config);
+  } catch (error) {
+    if (!previousRegistration) await unregisterInstance(config);
+    else if (!previousRegistration.active) await registerInstance(config, false);
+    throw error;
+  }
   const manifest = {
     format: 3,
     owner: "business-wiki-oss",
@@ -627,9 +636,9 @@ export async function installInstance(
 export async function uninstallInstance(config: BusinessWikiConfig): Promise<Record<string, unknown>> {
   const installation = readJsonDocument(join(config._brain_home, "state", "install.json"));
   const owned = installation.owner === DISTRIBUTION && installation.instance_id === instanceId(config);
+  const scheduler = uninstallScheduler(config);
   const desktop = owned && objectModel(installation.desktop).name
     ? configureClaudeDesktop(config, true) : { changed: false, reason: "desktop-not-managed" };
-  const scheduler = uninstallScheduler(config);
   const registration = await unregisterInstance(config);
   const requested = owned ? knownFrontends(installation.frontends) : [];
   const unused = unusedFrontends(requested, instanceId(config));
