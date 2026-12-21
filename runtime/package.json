@@ -1,0 +1,29 @@
+{
+  "name": "@business-wiki-oss/runtime",
+  "private": true,
+  "version": "0.9.16-rc.2",
+  "type": "module",
+  "engines": {
+    "node": ">=22.17"
+  },
+  "main": "dist/src/index.js",
+  "types": "dist/src/index.d.ts",
+  "bin": {
+    "business-wiki-oss-ts": "dist/src/cli.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node scripts/bundle.mjs",
+    "check": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node scripts/test.mjs"
+  },
+  "dependencies": {
+    "@hyzyla/pdfium": "^2.1.13",
+    "ajv": "^8.20.0",
+    "fast-xml-parser": "^5.11.0",
+    "jpeg-js": "^0.4.4",
+    "jszip": "^3.10.1",
+    "mammoth": "^1.12.1",
+    "pngjs": "^7.0.0",
+    "smol-toml": "1.9.1"
+  }
+}

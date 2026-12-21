@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="referrer" content="no-referrer" />
+    <title>我的飞书共享 · Business Wiki</title>
+    <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="/lark-sharing.css" />
+    <script type="module" crossorigin src="/lark-sharing.js"></script>
+  </head>
+  <body class="sharing-page">
+    <main class="sharing-shell">
+      <header class="page-heading"><div><span class="eyebrow">BUSINESS WIKI</span><h1 id="sharingTitle">我的飞书共享</h1><p id="sharingWorkspace">正在确认知识库…</p></div><button id="sharingRefresh" type="button" class="outline-button">刷新状态</button></header>
+      <section class="panel sharing-introduction"><h2 id="sharingIntroduction">把你选择的内容，变成大家能用的知识</h2><p id="sharingNotice">选中的内容会在后台采集、提炼，并进入共同知识库，供所有使用成员检索。</p><p id="sharingIntroDetail">Wiki 共享由你自愿选择。可以直接关闭本页跳过，不影响 Agent 处理原任务。打开本页或带入类别不代表已经授权。</p><p class="muted">凭据由原生 Lark CLI 管理，不会作为共享知识展示。关闭类别或解除接入会停止后续采集，已入库知识保留。</p></section>
+      <section id="sharingOnboarding" class="panel" hidden><h2>回复本次接入邀请</h2><p>点击“连接并授权”或“管理已有授权”，完成本人验证后，会向持有本次邀请链接的 Agent 反馈接入状态及四类共享选择。不会反馈姓名、账号、token 或文档内容。</p><p>已经在本页登录时，可以直接确认状态，无需重复授权。请只使用来自可信会话的邀请链接。</p><button id="sharingReportOnboarding" type="button" class="outline-button" disabled>确认并告知 Agent 接入状态</button><p id="sharingOnboardingStatus" role="status"></p></section>
+      <section class="panel sharing-account"><div class="panel-heading"><h2 id="sharingIdentityTitle">当前身份</h2><span id="sharingConnection" class="muted">尚未验证</span></div><strong id="sharingName">请用自己的飞书或 Lark 账号核实身份</strong><p id="sharingAccountDetail" class="muted">验证后只能管理自己的共享设置，不会切换知识库的检索范围。</p><details id="sharingScopeDetails" hidden><summary>查看待补充的原生权限</summary><p class="muted" id="sharingMissingScopes"></p></details><button id="sharingSignIn" type="button" class="outline-button">管理已有授权</button></section>
+      <form id="sharingForm" class="panel sharing-form">
+        <div class="panel-heading"><h2>选择共享类别</h2><span class="muted">四项分别设置</span></div>
+        <div class="sharing-options">
+          <label class="sharing-option"><input type="checkbox" name="private-chat" /><span><strong>私聊</strong><small>读取采集范围内的私聊消息，提炼可复用知识。</small></span></label>
+          <label class="sharing-option"><input type="checkbox" name="documents" /><span><strong>文档</strong><small>读取近期相关文档；仍受个人授权和原文访问权限限制。</small></span></label>
+          <label class="sharing-option"><input type="checkbox" name="group-chat" /><span><strong>群聊</strong><small>按知识库的群聊采集策略读取群消息。</small></span></label>
+          <label class="sharing-option"><input type="checkbox" name="meetings" /><span><strong>会议</strong><small>读取已结束会议的纪要、妙记等可访问资料。</small></span></label>
+        </div>
+        <label class="sharing-confirm"><input id="sharingConfirm" type="checkbox" /><span>我已了解：选中类别形成的知识会提供给本知识库所有使用成员搜索。</span></label>
+        <div class="sharing-actions"><button id="sharingConnect" type="button" class="primary-button">连接并授权</button><button id="sharingSave" type="submit" class="outline-button" disabled>保存共享设置</button><button id="sharingPause" type="button" class="outline-button" disabled>暂停采集</button><button id="sharingDisconnect" type="button" class="outline-button" disabled>解除 Wiki 接入</button></div>
+        <p class="muted">这些开关管理 Wiki 的后台采集，不改变 Agent 为你处理当前任务的权限。解除 Wiki 接入不会替你撤销同一应用在其他工具中的授权。</p>
+      </form>
+      <section id="sharingAuthorization" class="panel" hidden><h2 id="sharingAuthorizationTitle">完成本人授权</h2><p>请打开官方授权页或扫描二维码。授权完成后，本页会自动核对身份。</p><a id="sharingAuthorizationLink" class="primary-button" href="#" target="_blank" rel="noopener noreferrer">打开官方授权页 ↗</a><img id="sharingAuthorizationQr" alt="本人授权二维码" width="180" height="180" hidden /><p id="sharingAuthorizationStatus" class="muted">等待授权…</p></section>
+      <section id="sharingApplicationAccess" class="panel" hidden><h2 id="sharingApplicationAccessTitle">申请应用使用权限</h2><p id="sharingApplicationAccessDetail"></p><a id="sharingApplicationUseLink" class="outline-button" href="#" target="_blank" rel="noopener noreferrer">打开应用／申请使用 ↗</a><p>管理员批准后，返回本页重新授权。应用使用获批不等于 Wiki 已获资料授权，四类共享选择仍由你确认；等待审批不影响原任务。</p><button id="sharingRetryAuthorization" type="button" class="outline-button">已获准，重新授权</button></section>
+      <section class="panel"><div class="panel-heading"><h2>采集状态</h2><span id="sharingUpdated" class="muted">暂无记录</span></div><div id="sharingCollection" class="sharing-collection"><p class="muted">验证本人后可查看自己的采集状态。</p></div></section>
+      <p id="sharingMessage" role="status" aria-live="polite" class="sharing-message"></p>
+    </main>
+  </body>
+</html>

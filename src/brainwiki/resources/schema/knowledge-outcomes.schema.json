@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["outcomes"],
+  "properties": {
+    "outcomes": {
+      "type": "array",
+      "maxItems": 6,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["query_id", "status", "reason", "page_slugs", "evidence"],
+        "properties": {
+          "query_id": { "type": "string", "minLength": 1 },
+          "status": { "type": "string", "enum": ["helped", "adopted", "not_helped", "unknown"] },
+          "reason": { "type": "string", "minLength": 1, "maxLength": 1000 },
+          "page_slugs": { "type": "array", "maxItems": 30, "items": { "type": "string" } },
+          "evidence": {
+            "type": "array",
+            "maxItems": 12,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["kind", "page_slug", "record_id", "quote"],
+              "properties": {
+                "kind": { "type": "string", "enum": ["adoption", "verification", "contradiction"] },
+                "page_slug": { "type": "string" },
+                "record_id": { "type": "string" },
+                "quote": { "type": "string", "minLength": 12, "maxLength": 500 }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

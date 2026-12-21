@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "source_language": "typescript",
+  "runtime_dependencies": 0,
+  "inputs": {
+    "package.json": "f7860ce977d28c5a6da3147e60ad5b1765d090d1de7700693edf331d36da5b97",
+    "vite.config.ts": "5760d8750caf32cbbc6c8bce2cfe74a3a801d128257f62370ee88b5dd492af6d",
+    "index.html": "6497a334798335b01389137095a3842ae031951ff7014a3814debe2e55a297d6",
+    "docs.html": "8be2ce9b42effa25ffaa869f1b5f596068583dd91b9e05a7d1f4a68c7fcb3ecb",
+    "lark-sharing.html": "84b48c843b77b3a48dc28a2e9882276e4b62b9ab66107e998fbe53dd1fa3efce",
+    "src/app.ts": "f2eb4d05a055b2ff1f8c55e7daf3c5abf6c3e1964e2e108a4f1e176a61527b08",
+    "src/display.ts": "8c851687cf304304592b99bad8397e16a519e06bf938127a23e11ff9fc21f98b",
+    "src/docs.ts": "a3634413f2ad448d7e62332940741ca822ef1e49517e75ef00fbf54980fc6cc1",
+    "src/lark-progress.ts": "741c9b41891f06114c88259df178bac40317920fe58c89adea9865e42a09abe8",
+    "src/lark-sharing.ts": "f92aa98b6628f35a15da34917d65cf933aeb0f90ae0f5573b558e7c29741b03d",
+    "src/operations.ts": "a010a41185f390967e7962cd4331db571480aa2e4e50060c44302db7e52494d6",
+    "src/revisions.ts": "75152a7d50a7ea31b6cf45d637d527a21a22c6451675259af8957f3ff1b77200",
+    "src/search-results.ts": "2f96628d7781dae21d9cab846d226a358c9820d4dbd9cd716434e495350b3e2d",
+    "src/source-pages.ts": "46b85e056ef215a98658ce971c04d2926d0fe554b4b2ddc9c6c41414bf3bce3f",
+    "src/themed-select.ts": "2f203c240fcaa4c8b991a85547a6651c080ad2430452d2c1116bdc21df7f6817",
+    "src/view-data.ts": "5408fb6398e2fb42551f965aee46f85096ab42f6a74bac3cd2bb97909db187bf",
+    "src/workspace-session.ts": "fa3a864aaadc487bdc3c7270fb48e6441061e9a28cc9866e4a715dd574f93f56",
+    "public/lark-sharing.css": "4be2e5b2140d1bc9eb346c43b315077b0a8c5afa2dc7c0896e0fe9edde7f74b4",
+    "public/styles.css": "3d434d7277d2efb0d542d86d887f96f9ae37038f6c4e12accea5a55e36f2892b",
+    "public/docs.css": "79c9b85e14e6a3538a6e6b41c55161ce026d2216080d73a8f29fe2da4830002c"
+  },
+  "chunks": {
+    "app": [
+      "chunks/lark-progress-nbAvt6NV.js"
+    ],
+    "docs": [],
+    "lark-sharing": [
+      "chunks/lark-progress-nbAvt6NV.js"
+    ]
+  }
+}

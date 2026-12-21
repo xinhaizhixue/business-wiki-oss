@@ -1,0 +1,402 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { AgentInvocationFailure, AgentProvidersCoolingDown, AgentRunner, invalidAgentOutput } from "./agent.js";
+import { AgentBudgetExhausted } from "./agent-budget.js";
+import { agentInputPrompt, withinAgentInputBudget } from "./agent-output.js";
+import { indexSchedule, type IndexOptions } from "./applicability-schedule.js";
+import { contextActionHints, evidenceContextSubjects } from "./context-identity.js";
+import type { BusinessWikiConfig, KnowledgeApplicability, WikiPage, WikiProposal } from "./contracts.js";
+import { deferPage, progressData, recordDaily, resolvePage } from "./maintenance-progress.js";
+import { normalizeReview, bindApplicabilityEvidence } from "./normalization.js";
+import { Publisher } from "./publisher.js";
+import { citedPassages, passageExcerpt } from "./review-citations.js";
+import { evidenceSnapshot, evidenceStamp, references, reviewSegments } from "./segment-review.js";
+import { Store } from "./store.js";
+import { isUpdatePreempted } from "./update-intent.js";
+import { redactText, sha256, stableJson } from "./util.js";
+import { ValidationError, validateProposal, validateReview, validateWithSchema } from "./validation.js";
+
+export { contextIndexStatus, contextIndexDemand } from "./applicability-schedule.js";
+
+type IndexRequest = IndexOptions & {
+  cwd?: string;
+  runner?: AgentRunner;
+  maxPromptChars?: number;
+  resourceConfig?: BusinessWikiConfig;
+};
+type Json = Record<string, unknown>;
+const lane = "applicability";
+
+/** Earlier releases hashed the exact prompt, including the global action
+ * count. For a growing, incomplete catalog we can prove a small count-only
+ * change by reconstructing the old packet. Never accept a partial match. */
+function matchesLegacyScope(
+  saved: unknown,
+  encoded: string,
+  packet: { context_action_catalog: ReturnType<typeof contextActionHints>["coverage"] },
+  sourceHash: string,
+): boolean {
+  if (typeof saved !== "string" || !/^[a-f0-9]{64}$/.test(saved)) return false;
+  if (sha256(encoded + sourceHash) === saved) return true;
+  const catalog = packet.context_action_catalog;
+  if (catalog.complete) return false;
+  const body = JSON.stringify(packet);
+  const start = encoded.indexOf(body);
+  if (start < 0 || start !== encoded.lastIndexOf(body)) return false;
+  const prefix = encoded.slice(0, start);
+  const suffix = encoded.slice(start + body.length) + sourceHash;
+  // Bound one-time recovery work independently of the number of actions.
+  const limit = Math.max(catalog.supplied + 1, catalog.total - 32);
+  for (let total = catalog.total - 1; total >= limit; total--) {
+    const old = { ...packet, context_action_catalog: { ...catalog, total } };
+    if (sha256(prefix + JSON.stringify(old) + suffix) === saved) return true;
+  }
+  return false;
+}
+
+function scopedInput(store: Store, config: BusinessWikiConfig, pages: WikiPage[], maxChars: number, cwd?: string) {
+  const records = [
+    ...new Map(pages.flatMap((page) => evidenceSnapshot(store, page)).map((record) => [record.id, record])).values(),
+  ];
+  const refs = [...new Map(pages.flatMap(references).map((ref) => [stableJson(ref), ref])).values()];
+  const passages = citedPassages(records, refs);
+  if (!passages) return { reason: "missing-cited-evidence" as const };
+  const related = new Set(pages.flatMap((page) => page.links));
+  const linked = related.size ? store.contextSnapshot(related).pages : [];
+  const hints = contextActionHints(
+    store,
+    pages.map((page) => page.title + "\n" + page.body).join("\n"),
+    Math.min(6000, Math.floor(maxChars / 10)),
+  );
+  const subjects = evidenceContextSubjects(store.config, records, cwd);
+  const instructions = readFileSync(join(config._brain_home, "prompts", "applicability.md"), "utf8");
+  const budget = { maxChars, maxTokens: Math.ceil(maxChars * 0.35) };
+  const sourceHash = evidenceStamp(records);
+  // Trim the batch before considering a scope-only extraction. This draft can
+  // never be accepted until checked against the full page and all citations.
+  const sizes = pages.length > 1 ? [0] : [0, 1800, 720, 240];
+  for (const size of sizes) {
+    if (
+      passages.reduce((n, p) => n + (size ? Math.min(size, p.window.text.length) : p.window.text.length), 0) > maxChars
+    )
+      continue;
+    const windows = passages.map(({ source, window: w, refs }) => {
+      const text = size ? passageExcerpt(w.text, size) : w.text;
+      return {
+        id: source.id,
+        kind: source.kind,
+        title: source.title,
+        ref: w.ref,
+        ...(refs.length > 1 ? { additional_references: refs.slice(1) } : {}),
+        text,
+        offset: w.start,
+        truncated: w.partial || text.length < w.text.length,
+        observations: w.observation ? [w.observation] : size ? [] : (source.observations ?? []),
+      };
+    });
+    const packet = {
+      pages_to_index: !size
+        ? pages
+        : pages.map((page) => ({
+            slug: page.slug,
+            content_hash: page.content_hash,
+            title: page.title,
+            summary: page.summary,
+            page_type: page.page_type,
+            aliases: page.aliases,
+            validity_scope: page.validity_scope,
+            status: page.status,
+            retention_until: page.retention_until,
+            sources: page.sources,
+            body_excerpt: page.body.slice(0, size * 2),
+            body_length: page.body.length,
+            claims: page.claims.map((item) => ({ text: item.text, status: item.status })),
+          })),
+      related_pages: linked.map((page) =>
+        size
+          ? { slug: page.slug, title: page.title }
+          : { slug: page.slug, title: page.title, summary: page.summary, applicability: page.applicability ?? null },
+      ),
+      context_subjects: subjects,
+      context_actions: hints.actions,
+      context_action_catalog: hints.coverage,
+      evidence: windows,
+      ...(size
+        ? {
+            scope_only: true,
+            partial_input:
+              "Extract only demonstrable scope. Mark uncertain pages unresolved. Every candidate will undergo a full independent review.",
+          }
+        : {}),
+    };
+    const input = instructions + "\n\n<workspace_packet>\n" + JSON.stringify(packet) + "\n</workspace_packet>";
+    const encoded = agentInputPrompt(config, input, "applicability.schema.json");
+    if (!withinAgentInputBudget(encoded, budget)) continue;
+    // Resume only a single-page draft. Bind the full underlying material,
+    // even when changing naming suggestions make an excerpt shorter. The
+    // independent review still checks the actual candidate and every slice.
+    let cachedKey: string | undefined;
+    const key = () => cachedKey ??= "scope-v2:" + sha256(stableJson({
+      pages,
+      sourceHash,
+      kinds: records.map(({ id, kind }) => ({ id, kind })),
+      related: linked.map(({ slug, title, summary, applicability }) => ({ slug, title, summary, applicability })),
+      subjects,
+      budget,
+      contract: encoded.replace(input, () => instructions),
+    }));
+    return {
+      input, budget, sourceHash, packet, segmented: Boolean(size), key,
+      matches: (saved: unknown) => key() === saved || matchesLegacyScope(saved, encoded, packet, sourceHash),
+    };
+  }
+  return { reason: "candidate-exceeds-prompt-budget" as const };
+}
+
+function currentStamp(store: Store, pages: WikiPage[]) {
+  return evidenceStamp([
+    ...new Map(pages.flatMap((page) => evidenceSnapshot(store, page)).map((r) => [r.id, r])).values(),
+  ]);
+}
+
+/** Caller holds the ordinary worker lease. Foreground search records demand only. */
+export async function indexApplicability(store: Store, options: IndexRequest = {}): Promise<Json> {
+  if (store.readOnly && !options.preview)
+    throw new Error("context indexing requires a writable Store and worker lease");
+  const runner = options.runner ?? new AgentRunner(store.config);
+  const runtimeConfig = options.resourceConfig ?? runner.config ?? store.config;
+  const schedule = indexSchedule(store, options);
+  const maximum = Math.max(12000, Math.min(200000, options.maxPromptChars ?? 80000));
+  const selected = schedule.selected.map((row) => store.wikiPage(row.slug)).filter((p): p is WikiPage => Boolean(p));
+  const deferred: Array<{ slug: string; reason: string; retry_in_seconds: number }> = [];
+  const delay = (page: WikiPage, reason: string, detail: Json, seconds: number) => {
+    if (!options.preview) deferPage(store, lane, page, reason, detail, seconds, true);
+    deferred.push({ slug: page.slug, reason, retry_in_seconds: seconds });
+  };
+  const finish = (indexed: number, extra: Json = {}, failed = deferred.length): Json => {
+    if (!options.preview) {
+      schedule.finish(
+        selected.map((page) => page.slug),
+        indexed > 0 && !failed,
+        failed > 0,
+      );
+      recordDaily(store, lane, schedule.before, schedule.before - indexed, indexed, failed);
+    }
+    return {
+      indexed,
+      remaining: schedule.before - indexed,
+      remaining_in_selection: schedule.candidates - indexed,
+      attempted: selected.length,
+      batch_limit: schedule.limit,
+      deferred,
+      ...extra,
+    };
+  };
+  if (!selected.length) return finish(0, { reason: schedule.candidates ? "retry-pending" : "index-current" });
+  try {
+    let prepared = scopedInput(store, runtimeConfig, selected, maximum, options.cwd);
+    while (prepared.reason && selected.length > 1) {
+      selected.pop();
+      prepared = scopedInput(store, runtimeConfig, selected, maximum, options.cwd);
+    }
+    const first = selected[0]!;
+    if (prepared.reason) {
+      delay(first, prepared.reason, { maximum }, 21600);
+      return finish(0, { reason: prepared.reason });
+    }
+    const { input, packet, sourceHash, key } = prepared;
+    const pending = schedule.unresolved.get(first.slug);
+    const checkpoint =
+      !options.preview && selected.length === 1 && pending?.pageHash === first.content_hash
+        ? (progressData(store, lane, first.slug) as {
+            candidate?: KnowledgeApplicability;
+            candidateKey?: string;
+          } | null)
+        : null;
+    const resume = Boolean(
+      checkpoint?.candidate &&
+        ["in-progress", "run-budget", "review-unavailable", "invalid-audit-output", "needs-evidence"].includes(
+          pending?.reason ?? "",
+        ) && prepared.matches(checkpoint.candidateKey),
+    );
+    const validateResponse = (
+      raw: Record<string, unknown>,
+    ): { proposal: WikiProposal; unresolved: Array<{ slug: string; reason: string }> } => {
+      validateWithSchema(runtimeConfig, raw, "applicability.schema.json");
+      const values = raw.pages as Array<{ slug: string; content_hash: string; applicability: KnowledgeApplicability }>;
+      const unresolved = raw.unresolved as Array<{ slug: string; reason: string }>;
+      const originals = new Map(selected.map((page) => [page.slug, page]));
+      const seen = new Set<string>();
+      const pages = values.map((value) => {
+        const original = originals.get(value.slug);
+        if (!original || original.content_hash !== value.content_hash || seen.has(value.slug))
+          throw new ValidationError(["context index response differs from the selected immutable page snapshot"]);
+        seen.add(value.slug);
+        const { content_hash: _hash, created_at: _created, updated_at: _updated, ...fields } = original;
+        const applicability = bindApplicabilityEvidence(original.sources, value.applicability);
+        for (const [key, prior] of Object.entries(original.applicability ?? {})) {
+          if (stableJson(prior) !== stableJson(applicability[key as keyof KnowledgeApplicability]))
+            throw new ValidationError(["context index may not replace explicit existing applicability fields"]);
+        }
+        return { ...fields, applicability };
+      });
+      for (const entry of unresolved) {
+        if (!originals.has(entry.slug) || seen.has(entry.slug))
+          throw new ValidationError(["context index unresolved entry is unknown or duplicated"]);
+        seen.add(entry.slug);
+      }
+      if (seen.size !== selected.length)
+        throw new ValidationError(["context index response silently omitted a selected page"]);
+      const proposal: WikiProposal = {
+        decision: pages.length ? "publish" : "noop",
+        risk: "medium",
+        reason: "Evidence-reviewed task applicability indexing",
+        pages,
+        issues: [],
+      };
+      validateProposal(runtimeConfig, store, proposal);
+      return { proposal, unresolved };
+    };
+    const raw = resume
+      ? {
+          pages: [{ slug: first.slug, content_hash: first.content_hash, applicability: checkpoint!.candidate }],
+          unresolved: [],
+        }
+      : await runner.run("extractor", input, "applicability.schema.json", {
+          sensitive: true,
+          inputBudget: prepared.budget,
+          validate: (value) => {
+            validateResponse(value);
+          },
+        });
+    const { proposal, unresolved } = validateResponse(raw);
+    const pages = proposal.pages;
+    for (const row of unresolved) {
+      delay(
+        selected.find((p) => p.slug === row.slug)!,
+        "needs-evidence",
+        { finding: redactText(row.reason).slice(0, 800) },
+        21600,
+      );
+    }
+    let segments;
+    if (pages.length) {
+      const instructions = readFileSync(join(runtimeConfig._brain_home, "prompts", "skeptic.md"), "utf8");
+      const reviewInput =
+        instructions +
+        "\n\nOnly applicability metadata changes. Check scope, exceptions, exclusions, authorization boundaries and prerequisites against the original evidence. Require exact page sources. State the affected slug and specific missing evidence or conflict on rejection.\n" +
+        JSON.stringify({ ...packet, proposal });
+      const budget = { maxChars: maximum * 2, maxTokens: Math.ceil(maximum * 0.7) };
+      if (
+        resume || prepared.segmented ||
+        !withinAgentInputBudget(agentInputPrompt(runtimeConfig, reviewInput, "review.schema.json"), budget)
+      ) {
+        if (selected.length > 1) {
+          for (const page of selected.filter((p) => pages.some((change) => change.slug === p.slug)))
+            delay(page, "review-needs-split", { maximum }, 60);
+          return finish(0, { reason: "review-needs-split", unresolved });
+        }
+        segments = await reviewSegments(store, runner, first, lane, prepared.budget, options.preview ? 24 : 2, {
+          candidate: pages[0]!.applicability!,
+          candidateKey: key(),
+          preview: Boolean(options.preview),
+          resourceConfig: runtimeConfig,
+        });
+        if (!segments.complete) {
+          deferred.push({
+            slug: first.slug,
+            reason: segments.reason,
+            retry_in_seconds: segments.retry_in_seconds,
+          });
+          return finish(
+            0,
+            { reason: segments.reason, segments, unresolved },
+            ["run-budget", "in-progress", "snapshot-changed"].includes(segments.reason) ||
+              (segments.reason === "needs-evidence" && !segments.retry_in_seconds)
+              ? 0
+              : 1,
+          );
+        }
+      } else {
+        const rawReview = await runner.run("skeptic", reviewInput, "review.schema.json", {
+          inputBudget: budget,
+          sensitive: true,
+          fresh: true,
+          validate: (value) => validateReview(runtimeConfig, normalizeReview(value)),
+        });
+        const review = normalizeReview(rawReview);
+        validateReview(runtimeConfig, review);
+        if (
+          review.verdict !== "accept" ||
+          review.conflicts.length ||
+          review.unsupported_claims.length ||
+          review.required_actions.length
+        ) {
+          const reason =
+            review.verdict === "dispute" || review.conflicts.length
+              ? "conflict"
+              : review.unsupported_claims.length
+                ? "needs-evidence"
+                : "review-not-accepted";
+          for (const page of selected.filter((p) => pages.some((change) => change.slug === p.slug)))
+            delay(
+              page,
+              reason,
+              {
+                verdict: review.verdict,
+                finding: redactText(review.reason).slice(0, 800),
+                details: redactText(
+                  stableJson([review.unsupported_claims, review.conflicts, review.required_actions]),
+                ).slice(0, 1500),
+              },
+              selected.length > 1 ? 120 : 21600,
+            );
+          return finish(0, { reason: "review-not-accepted", review, unresolved });
+        }
+      }
+    }
+    if (
+      selected.some((page) => store.wikiPage(page.slug)?.content_hash !== page.content_hash) ||
+      currentStamp(store, selected) !== sourceHash
+    )
+      throw new Error("context index generation changed during review; retry against current evidence");
+    const summary = {
+      unresolved,
+      segments,
+      pages: pages.map((page) => ({ slug: page.slug, applicability: page.applicability })),
+    };
+    if (options.preview) return finish(0, { preview: true, would_index: pages.length, ...summary });
+    const result = pages.length
+      ? new Publisher(store.config, store).publish(proposal, "task applicability index")
+      : { published: false };
+    const confirmed = pages.filter(
+      (page) => stableJson(store.wikiPage(page.slug)?.applicability) === stableJson(page.applicability),
+    );
+    for (const page of confirmed) resolvePage(store, lane, page.slug);
+    if (confirmed.length !== pages.length) throw new Error("published applicability did not match reviewed fields");
+    return finish(confirmed.length, { ...result, source_content_preserved: true, ...summary });
+  } catch (error) {
+    if (options.preview || isUpdatePreempted(error)) throw error;
+    const retry =
+      error instanceof AgentProvidersCoolingDown || error instanceof AgentInvocationFailure ? error.retryAt : null;
+    const seconds = retry ? Math.max(60, Math.ceil((Date.parse(retry) - Date.now()) / 1000)) : 300;
+    const reason =
+      error instanceof AgentBudgetExhausted
+        ? "run-budget"
+        : invalidAgentOutput(error)
+          ? "validation-rejected"
+          : "index-unavailable";
+    for (const page of selected) {
+      if (!deferred.some((row) => row.slug === page.slug))
+        delay(
+          page,
+          reason,
+          { error: redactText(error instanceof Error ? error.message : String(error)).slice(0, 500) },
+          seconds,
+        );
+    }
+    finish(0, {}, reason === "run-budget" ? 0 : deferred.length);
+    throw error;
+  }
+}

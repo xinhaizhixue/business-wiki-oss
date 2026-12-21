@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0b1020" />
+    <link rel="icon" type="image/svg+xml" sizes="any" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByb2xlPSJpbWciIGFyaWEtbGFiZWxsZWRieT0idGl0bGUiPgogIDx0aXRsZSBpZD0idGl0bGUiPkJ1c2luZXNzIFdpa2k8L3RpdGxlPgogIDxkZWZzPgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJzdXJmYWNlIiB4MT0iOCIgeTE9IjYiIHgyPSI1OCIgeTI9IjYwIiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+CiAgICAgIDxzdG9wIHN0b3AtY29sb3I9IiM1OTU5YjgiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIwLjUyIiBzdG9wLWNvbG9yPSIjMjMyNjUzIi8+CiAgICAgIDxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzExMWEyZSIvPgogICAgPC9saW5lYXJHcmFkaWVudD4KICAgIDxyYWRpYWxHcmFkaWVudCBpZD0iZ2xvdyIgY3g9IjAiIGN5PSIwIiByPSIxIiBncmFkaWVudFRyYW5zZm9ybT0idHJhbnNsYXRlKDI1IDE5KSByb3RhdGUoNDgpIHNjYWxlKDM4KSIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiPgogICAgICA8c3RvcCBzdG9wLWNvbG9yPSIjOWI5Y2ZmIiBzdG9wLW9wYWNpdHk9IjAuNDIiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjNWI1Y2NjIiBzdG9wLW9wYWNpdHk9IjAiLz4KICAgIDwvcmFkaWFsR3JhZGllbnQ+CiAgPC9kZWZzPgogIDxyZWN0IHg9IjIiIHk9IjIiIHdpZHRoPSI2MCIgaGVpZ2h0PSI2MCIgcng9IjE4IiBmaWxsPSJ1cmwoI3N1cmZhY2UpIiBzdHJva2U9IiM5MjkzZmYiIHN0cm9rZS1vcGFjaXR5PSIwLjU4IiBzdHJva2Utd2lkdGg9IjIiLz4KICA8cmVjdCB4PSIzIiB5PSIzIiB3aWR0aD0iNTgiIGhlaWdodD0iNTgiIHJ4PSIxNyIgZmlsbD0idXJsKCNnbG93KSIvPgogIDxyZWN0IHg9IjE3IiB5PSIyOCIgd2lkdGg9IjMwIiBoZWlnaHQ9IjgiIHJ4PSI0IiBmaWxsPSIjYWFhOGZmIiB0cmFuc2Zvcm09InJvdGF0ZSgtMzYgMzIgMzIpIi8+CiAgPHJlY3QgeD0iMTciIHk9IjI4IiB3aWR0aD0iMzAiIGhlaWdodD0iOCIgcng9IjQiIGZpbGw9IiM2ZWQ5ZTYiIHRyYW5zZm9ybT0icm90YXRlKDM2IDMyIDMyKSIvPgogIDxjaXJjbGUgY3g9IjMyIiBjeT0iMzIiIHI9IjUiIGZpbGw9IiNmZmYiLz4KPC9zdmc+Cg==" />
+    <title>Business Wiki · 知识驾驶舱</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <svg class="svg-sprite" aria-hidden="true">
+      <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.7" cy="10.7" r="6.4"/><path d="m16 16 5 5"/></symbol>
+      <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 5.5v16M8 7h8M8 11h8"/></symbol>
+      <symbol id="i-code" viewBox="0 0 24 24"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M14 4l-4 16"/></symbol>
+      <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3 2"/></symbol>
+      <symbol id="i-map" viewBox="0 0 24 24"><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15"/></symbol>
+      <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M3 12h4l2.2-6 4 12 2.3-6H21"/><circle cx="12" cy="12" r="9"/></symbol>
+      <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h13M13 6l6 6-6 6"/></symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.5-4L3 10M3 5v5h5M4 13a8 8 0 0 0 14.5 4L21 14m0 5v-5h-5"/></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+      <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/></symbol>
+      <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2.8 2.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2h-4V21a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1L4.2 17l.1-.1a1.7 1.7 0 0 0 .3-1.9A1.7 1.7 0 0 0 3 14H2.8v-4H3a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9L4.2 7 7 4.2l.1.1a1.7 1.7 0 0 0 1.9.3A1.7 1.7 0 0 0 10 3V2.8h4V3a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1L19.8 7l-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.2v4H21a1.7 1.7 0 0 0-1.6 1Z"/></symbol>
+    </svg>
+
+    <div class="app-shell">
+      <aside class="sidebar" aria-label="主导航">
+        <div class="brand">
+          <div class="brand-mark"><span></span><span></span><span></span></div>
+          <div>
+            <strong>Business Wiki</strong>
+            <small>个人知识库</small>
+          </div>
+        </div>
+        <div class="workspace-select-shell">
+          <button class="workspace-switcher" id="workspaceSwitcher" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="workspaceMenu">
+            <span class="workspace-dot"></span>
+            <span class="workspace-copy"><small>当前知识库</small><strong id="workspaceName">加载中…</strong></span>
+            <span class="workspace-caret" aria-hidden="true">⌄</span>
+          </button>
+          <div class="workspace-menu" id="workspaceMenu" role="listbox" aria-label="切换 Business Wiki 工作区" hidden></div>
+        </div>
+        <nav class="nav-groups">
+          <div class="nav-group">
+            <small class="nav-label">浏览</small>
+            <button class="nav-item active" aria-current="page" data-view="home"><svg><use href="#i-grid"/></svg><span>知识首页</span><em>⌘1</em></button>
+            <button class="nav-item" data-view="search"><svg><use href="#i-search"/></svg><span>全局搜索</span><em>⌘K</em></button>
+            <button class="nav-item" data-view="library"><svg><use href="#i-book"/></svg><span>我的知识</span></button>
+            <button class="nav-item" data-view="projects"><svg><use href="#i-code"/></svg><span>项目与代码</span></button>
+          </div>
+          <div class="nav-group">
+            <small class="nav-label">理解</small>
+            <button class="nav-item" data-view="value"><svg><use href="#i-pulse"/></svg><span>知识价值</span></button>
+            <button class="nav-item" data-view="timeline"><svg><use href="#i-clock"/></svg><span>时间线</span></button>
+            <button class="nav-item" data-view="map"><svg><use href="#i-map"/></svg><span>知识地图</span></button>
+          </div>
+          <div class="nav-group">
+            <small class="nav-label">系统</small>
+            <button class="nav-item" data-view="health"><svg><use href="#i-pulse"/></svg><span>AI 工作状态</span><span id="healthDot" class="nav-status"></span></button>
+            <button class="nav-item" data-view="manage"><svg><use href="#i-settings"/></svg><span>管理与设置</span></button>
+            <button class="nav-item" data-view="exchange"><svg><use href="#i-external"/></svg><span>导入与导出</span></button>
+          </div>
+        </nav>
+        <div class="sidebar-bottom">
+          <div class="privacy-note"><span class="lock-mark">⌁</span><div><strong>本地优先</strong><small id="libraryPrivacy">仅使用已配置的资料来源</small></div></div>
+          <div class="sidebar-version" id="versionLabel">Business Wiki</div>
+        </div>
+      </aside>
+
+      <main class="main-content">
+        <header class="topbar">
+          <div class="breadcrumb"><span id="breadcrumbRoot">知识首页</span><span class="crumb-separator">/</span><strong id="breadcrumbCurrent">总览</strong></div>
+          <div class="topbar-actions">
+            <form class="global-search" id="globalSearchForm" role="search">
+              <svg><use href="#i-search"/></svg>
+              <input id="globalSearchInput" type="search" aria-label="全局搜索" placeholder="搜索知识、项目、操作记录…" autocomplete="off" />
+              <kbd>⌘ K</kbd>
+            </form>
+            <a class="docs-link" href="/docs.html" aria-label="打开 Business Wiki 产品与技术文档">
+              <svg aria-hidden="true"><use href="#i-book"/></svg>
+              <span>文档</span>
+            </a>
+            <button class="icon-button" id="refreshButton" title="刷新数据" aria-label="刷新数据"><svg><use href="#i-refresh"/></svg></button>
+            <div class="avatar" title="本地工作区">你</div>
+          </div>
+        </header>
+
+        <div class="loading-bar" id="loadingBar"><span></span></div>
+        <div class="toast" id="toast" role="status" aria-live="polite"></div>
+        <div id="workspaceIssue" class="workspace-issue" hidden role="alert"><span id="workspaceIssueMessage"></span><button type="button" class="outline-button" id="retryWorkspace">重新加载</button></div>
+        <div class="update-notice" id="updateNotice" role="status" hidden></div>
+
+        <section class="view-panel active" data-view-panel="home">
+          <div class="hero hero-home">
+            <div class="hero-copy">
+              <div class="eyebrow"><span class="sparkle">✦</span> 当前知识库</div>
+              <h1 id="homeWorkspace">正在读取…</h1>
+              <p class="home-meta"><span id="homeUpdated"></span><span id="homeProvider"></span></p>
+              <form class="hero-search" id="heroSearchForm">
+                <svg><use href="#i-search"/></svg>
+                <input id="heroSearchInput" type="search" aria-label="搜索本库" placeholder="输入问题、项目或关键词" autocomplete="off" />
+                <button type="submit">搜索 <svg><use href="#i-arrow"/></svg></button>
+              </form>
+              <div class="search-hints"><button class="hero-add" data-view-target="manage">＋ 添加资料</button><button data-query="问题排查">问题排查</button><button data-query="方案决策">方案决策</button><button data-query="操作步骤">操作步骤</button></div>
+            </div>
+            <div class="hero-art" aria-hidden="true">
+              <div class="orbit orbit-one"></div><div class="orbit orbit-two"></div><div class="orbit orbit-three"></div>
+              <div class="core-node"><span>WIKI</span><small>你的知识</small></div>
+              <div class="satellite sat-a"><b>代码</b></div>
+              <div class="satellite sat-b"><b>决策</b></div>
+              <div class="satellite sat-c"><b>记录</b></div>
+              <div class="satellite sat-d"><b>文档</b></div>
+              <div class="beam beam-a"></div><div class="beam beam-b"></div><div class="beam beam-c"></div>
+            </div>
+          </div>
+
+          <button type="button" class="home-alert" id="homeAlert" data-view-target="health" hidden>
+            <span class="health-marker" aria-hidden="true"></span><span><strong id="homeAlertTitle"></strong><small id="homeAlertDetail"></small></span><span class="alert-go">查看进度 ↗</span>
+          </button>
+          <div class="metrics-grid" id="metricsGrid">
+            <article class="metric-card accent-indigo" data-metric-target="library" role="button" tabindex="0" aria-label="打开我的知识"><div class="metric-icon">✦</div><div><span>知识页</span><strong data-metric="pages">—</strong><small>已发布，含待确认内容</small></div><i>↗</i></article>
+            <article class="metric-card accent-cyan" data-metric-target="search" role="button" tabindex="0" aria-label="搜索背后的证据"><div class="metric-icon">◌</div><div><span>原始资料</span><strong data-metric="sources">—</strong><small>文档、图片与记录</small></div><i>↗</i></article>
+            <article class="metric-card accent-amber" data-metric-target="health" role="button" tabindex="0" aria-label="查看自动整理状态"><div class="metric-icon">◒</div><div><span>待整理</span><strong data-metric="pending">—</strong><small>排队中与处理中</small></div><i>↗</i></article>
+            <article class="metric-card accent-rose" data-metric-target="library" role="button" tabindex="0" aria-label="浏览已整理结论"><div class="metric-icon">⌁</div><div><span>知识结论</span><strong data-metric="claims">—</strong><small>含待核实与争议结论</small></div><i>↗</i></article>
+          </div>
+
+          <div class="section-heading"><div><span class="eyebrow">RECENTLY LEARNED</span><h2>最近更新</h2></div><button class="text-button" data-view-target="library">查看全部 <svg><use href="#i-arrow"/></svg></button></div>
+          <div class="content-grid two-thirds"><div class="knowledge-list" id="recentPages"></div><aside class="side-stack"><article class="panel insight-panel"><div class="panel-heading"><div><span class="eyebrow">BACKGROUND</span><h3>后台概况</h3></div><span class="signal-pulse"></span></div><div id="signalContent" class="signal-content"><div class="skeleton line"></div><div class="skeleton line short"></div></div><div class="signal-foot"><span id="signalTime">正在读取</span><button data-view-target="health">查看状态 <svg><use href="#i-arrow"/></svg></button></div></article><article class="panel category-panel"><div class="panel-heading"><h3>知识构成</h3><span class="muted">按类型</span></div><div id="categoryBars" class="category-bars"></div></article></aside></div>
+
+          <div class="section-heading compact"><div><span class="eyebrow">ACTIVITY</span><h2>最近发生了什么</h2></div><button class="text-button" data-view-target="timeline">打开时间线 <svg><use href="#i-arrow"/></svg></button></div>
+          <div class="panel timeline-preview" id="timelinePreview"></div>
+
+          <div class="section-heading compact"><div><span class="eyebrow">AT A GLANCE</span><h2>知识地图</h2></div><button class="text-button" data-view-target="map">展开地图 <svg><use href="#i-arrow"/></svg></button></div>
+          <div class="panel graph-preview"><div id="graphPreview" class="graph-canvas small"></div><div class="graph-caption"><div class="legend"><span><i class="legend-dot indigo"></i>知识页</span><span><i class="legend-dot cyan"></i>关联</span><span><i class="legend-dot amber"></i>最近更新</span></div><p>只展示知识之间的近邻关系，避免让一张“毛线团”代替真正的理解。</p></div></div>
+        </section>
+
+        <section class="view-panel" data-view-panel="search">
+          <div class="page-heading"><div><span class="eyebrow">SEARCH YOUR MEMORY</span><h1>全局搜索</h1><p>查看匹配的结论、使用条件与原始依据。</p></div><div class="result-count" id="resultCount" role="status"></div></div>
+          <form class="large-search" id="searchViewForm"><svg><use href="#i-search"/></svg><input id="searchViewInput" type="search" aria-label="搜索问题" placeholder="问题、项目名或操作…" /><button type="submit">搜索</button></form>
+          <form class="scope-filters" id="searchFilters" aria-label="筛选条件">
+            <label>项目<input name="project" id="searchProject" placeholder="名称或项目 ID" autocomplete="off"></label>
+            <label>环境<input name="environment" id="searchEnvironment" placeholder="例如 staging" autocomplete="off"></label>
+            <label>版本<input name="version" id="searchVersion" placeholder="例如 v3.2" autocomplete="off"></label>
+            <label>每类最多<input name="limit" id="searchLimit" type="number" value="10" min="1" max="30"></label>
+            <button class="outline-button" type="submit">应用</button><button class="text-button" type="reset">清除</button>
+          </form>
+          <div id="searchNotice" class="search-notice" hidden role="status"></div>
+          <div class="search-layout"><div><div class="subheading"><h2>知识结论</h2><span id="pageResultCount" class="muted"></span></div><div id="searchPages" class="result-list"></div><div id="searchContext" class="search-context"></div></div><aside class="panel evidence-search-panel"><div class="panel-heading"><h3>证据来源</h3><span class="muted">可追溯</span></div><div id="searchSources" class="source-list"></div></aside></div>
+          <div class="search-feedback panel" id="searchFeedback" hidden><div><strong>这次检索帮到你了吗？</strong><span>反馈会用于真实问题回归评测，不会直接改写知识。</span></div><div class="feedback-actions"><button type="button" data-feedback="useful">有用</button><button type="button" data-feedback="unhelpful">没用</button><button type="button" data-feedback="outdated">已过时</button><button type="button" data-feedback="incorrect">不正确</button></div></div>
+        </section>
+
+        <section class="view-panel" data-view-panel="value">
+          <div class="page-heading"><div><span class="eyebrow">KNOWLEDGE ROI</span><h1>知识价值</h1><p>查看知识是否被采用、是否帮到任务，以及具体判断依据。</p></div><div class="timeline-presets" id="valueRange"><button class="filter-chip" data-value-days="7">7 天</button><button class="filter-chip active" data-value-days="30">30 天</button><button class="filter-chip" data-value-days="90">90 天</button></div></div>
+          <div id="valueMetrics" class="project-summary-grid"></div>
+          <section class="panel"><div class="panel-heading"><h3>自动效果评估</h3><span class="muted">采用、结果与依据</span></div><div id="valueOutcomes" class="value-list"></div></section>
+          <section class="panel trace-audit-panel"><div class="panel-heading"><div><span class="eyebrow">RETRIEVAL RECEIPTS</span><h3>最近查询</h3><span class="muted">回看每次调用实际带入的知识页、来源和任务上下文</span></div><span class="badge">仅显示已记录</span></div><p class="trace-audit-note">这是检索回执，不是回答正确性的证明。使用 <code>--no-record</code> 的只读调用不会出现在这里，需要回到对应的 Codex 任务日志确认。</p><div id="valueTraces" class="trace-audit-list"></div></section>
+          <div class="value-columns"><section class="panel"><div class="panel-heading"><h3>最常召回的知识</h3><span class="muted">检索选中次数</span></div><div id="valueTopPages" class="value-list"></div></section><section class="panel"><div class="panel-heading"><h3>需要检查的检索</h3><span class="muted">零召回与明确负反馈</span></div><div id="valueMisses" class="value-list"></div></section></div>
+          <section class="panel"><div class="panel-heading"><h3>待核查的对话纠正</h3><span class="muted">自动信号，不计入有用率</span></div><div id="valueCorrections" class="value-list"></div></section>
+          <div class="value-columns"><section class="panel"><div class="panel-heading"><h3>近期知识简报</h3><span class="muted">变化、复用与风险</span></div><div id="valueDigest" class="value-digest"></div></section><section class="panel"><div class="panel-heading"><h3>可复用操作手册</h3><span class="muted">历史操作与结果</span></div><div id="valueRunbooks" class="value-list"></div></section></div>
+          <section class="panel"><div class="panel-heading"><h3>知识新鲜度</h3><span class="muted">代码证据变化后自动复核</span></div><div id="valueFreshness" class="value-list"></div></section>
+        </section>
+
+        <section class="view-panel" data-view-panel="library">
+          <div class="page-heading"><div><span class="eyebrow">YOUR KNOWLEDGE</span><h1>我的知识</h1><p>这里是编译后的“可复用结论”，不是原始文件堆。</p></div><div class="library-total" id="libraryTotal">—</div></div>
+          <div class="filter-row" id="libraryFilters"><button class="filter-chip active" data-type="">全部</button></div>
+          <div id="libraryGrid" class="library-grid"></div>
+          <div id="libraryLoadSentinel" class="library-load-zone">
+            <div id="libraryHint" class="timeline-hint"></div>
+            <button class="outline-button" id="libraryLoadMore" disabled>加载更多知识</button>
+          </div>
+        </section>
+
+        <section class="view-panel" data-view-panel="projects">
+          <div class="page-heading"><div><span class="eyebrow">PROJECT CONTEXT</span><h1>项目与代码</h1><p>把跨仓关系、接口约定和发布经验，放在同一个上下文里理解。</p></div></div>
+          <div class="project-hero panel"><div class="project-icon">&lt;/&gt;</div><div><span class="eyebrow">WORKSPACE</span><h2 id="projectWorkspaceName">当前工作区</h2><p id="projectWorkspaceRoot">读取本地仓库关系…</p></div><button class="outline-button" data-view-target="map">查看关系图 <svg><use href="#i-arrow"/></svg></button></div>
+          <div id="projectSummary" class="project-summary-grid"></div>
+          <div class="panel repository-panel"><div class="panel-heading"><div><h3>工作区仓库</h3><span class="muted">只读读取当前目录的 Git 快照</span></div><span id="repositoryCount" class="muted"></span></div><div id="repositoryList" class="repository-list"></div></div>
+          <div class="project-columns"><div class="panel project-principles"><div class="panel-heading"><h3>为什么这些知识有用</h3></div><div class="principle"><span>01</span><div><strong>回答前先看上下文</strong><p>把仓库、分支、环境和历史决策一起带入，不再只对着一段代码猜。</p></div></div><div class="principle"><span>02</span><div><strong>结论一定能追溯</strong><p>每个结论都保留原始文档、对话或操作记录，方便确认“为什么”。</p></div></div><div class="principle"><span>03</span><div><strong>变化会留下历史</strong><p>新的事实不会覆盖旧证据，而是形成后继关系和时间范围。</p></div></div></div><div class="panel project-types"><div class="panel-heading"><h3>项目知识分布</h3></div><div id="projectTypeList"></div></div></div>
+        </section>
+
+        <section class="view-panel" data-view-panel="timeline">
+          <div class="page-heading"><div><span class="eyebrow">MEMORY IN MOTION</span><h1>时间线</h1><p>按时间查看知识更新、资料处理进度和等待原因。</p></div><span id="timelineRange" class="timeline-range muted">正在读取时间范围…</span></div>
+          <div class="timeline-filter panel">
+            <div class="timeline-presets" role="group" aria-label="快捷时间范围">
+              <button class="filter-chip active" type="button" data-timeline-days="all">全部</button>
+              <button class="filter-chip" type="button" data-timeline-days="0">今天</button>
+              <button class="filter-chip" type="button" data-timeline-days="7">近 7 天</button>
+              <button class="filter-chip" type="button" data-timeline-days="30">近 30 天</button>
+            </div>
+            <form id="timelineFilterForm" class="timeline-date-form">
+              <label>从 <input id="timelineFrom" type="date" aria-label="开始日期" /></label>
+              <label>至 <input id="timelineTo" type="date" aria-label="结束日期" /></label>
+              <button class="outline-button" type="submit">应用范围</button>
+              <button class="text-button" id="timelineClear" type="button">清除</button>
+            </form>
+          </div>
+          <aside class="timeline-status-guide" id="timelineRecheckGuide">
+            <strong id="timelineRecheckTitle">自动重试状态</strong>
+            <span id="timelineRecheckSummary" aria-live="polite">正在读取下一次重试与复查时间…</span>
+            <button type="button" class="filter-chip" aria-pressed="false" id="timelineWaiting" aria-controls="timelineFull">只看等待中</button>
+          </aside>
+          <div class="timeline-shell">
+            <div class="timeline-rail"></div>
+            <div id="timelineFull" class="timeline-full"></div>
+            <div id="timelineLoadSentinel" class="timeline-load-zone">
+              <div id="timelineHint" class="timeline-hint"></div>
+              <button class="outline-button" id="timelineLoadMore" disabled>加载更早记录</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="view-panel" data-view-panel="map">
+          <div class="page-heading"><div><span class="eyebrow">CONTEXT MAP</span><h1>知识地图</h1><p>点开一个知识页，看看它和哪些项目、决策、操作记录相连。</p></div><div class="map-tools"><button class="outline-button" id="mapZoomOut" aria-label="缩小地图">−</button><button class="outline-button" id="mapZoomIn" aria-label="放大地图">＋</button><button class="outline-button" id="mapReset">重置视图</button></div></div>
+          <div class="panel full-graph"><div id="graphFull" class="graph-canvas"></div><div class="graph-help"><span>拖动空白处移动</span><span>滚轮或按钮缩放</span><span>点击节点查看知识</span><span>线条代表“有依据的关联”</span></div></div>
+        </section>
+
+        <section class="view-panel" data-view-panel="health">
+          <div class="page-heading"><div><span class="eyebrow">AUTONOMOUS OPERATIONS</span><h1>AI 工作状态</h1><p>查看后台工具、巡检进度和待处理的资料。</p></div><button class="outline-button" id="healthRefresh"><svg><use href="#i-refresh"/></svg>重新检查</button></div>
+          <div id="healthOverview" class="health-overview"></div><div id="operationFacts" class="operation-facts"></div><div class="health-columns"><div class="panel"><div class="panel-heading"><h3>来源同步</h3><span class="muted">飞书与本地记录</span></div><div id="streamHealth" class="stream-list"></div></div><div class="panel"><div class="panel-heading"><h3>编译与发布</h3><span class="muted">质量门禁</span></div><div id="checkHealth" class="check-list"></div></div></div>
+        </section>
+
+        <section class="view-panel" data-view-panel="exchange">
+          <div class="page-heading"><div><span class="eyebrow">PORTABLE KNOWLEDGE</span><h1>导入与导出</h1><p>把知识安全地备份、迁到另一台机器，或交给另一个工作区继续整理。</p></div><span class="exchange-format">.bwk · 证据优先</span></div>
+          <div class="exchange-principles panel">
+            <div class="exchange-principle"><span>01</span><div><strong>不会覆盖旧知识</strong><p>导入只增加证据；当前知识页仍由后台 Worker 重新判断和发布。</p></div></div>
+            <div class="exchange-principle"><span>02</span><div><strong>重复内容自动去重</strong><p>相同内容和相同事件使用不可变 ID，反复导入不会越积越多。</p></div></div>
+            <div class="exchange-principle"><span>03</span><div><strong>矛盾先保留再审理</strong><p>同一来源的新版本不会吞掉旧版；后台会判断后继、历史范围或冲突。</p></div></div>
+          </div>
+          <div class="exchange-grid">
+            <article class="panel exchange-card">
+              <div class="exchange-card-head"><div class="exchange-card-icon">↓</div><div><span class="eyebrow">EXPORT</span><h2>导出知识库</h2></div></div>
+              <p id="exportWarning">导出将包含原始资料和对话事件，可能含有私密信息。</p>
+              <div id="exchangeCounts" class="exchange-counts"><span>正在统计…</span></div>
+              <div class="exchange-actions">
+                <button class="primary-button" id="exportDownload" type="button">下载 .bwk 文件</button>
+                <button class="outline-button" id="exportClipboard" type="button">生成复制文本</button>
+              </div>
+              <div id="exportClipboardPanel" class="clipboard-panel" hidden>
+                <div><strong>可复制知识包</strong><button class="text-button" id="copyExportText" type="button">复制全部</button></div>
+                <textarea id="exportClipboardText" readonly aria-label="可复制知识包"></textarea>
+                <small>文本太长时请改用 .bwk 文件；两种形式承载的是同一份包。</small>
+              </div>
+            </article>
+            <article class="panel exchange-card">
+              <div class="exchange-card-head"><div class="exchange-card-icon accent">↑</div><div><span class="eyebrow">IMPORT</span><h2>导入知识库</h2></div></div>
+              <p>先选择文件或粘贴文本。系统只做只读预览；你确认计划后才会真正写入并排队。</p>
+              <label class="package-drop" for="importPackageFile"><strong>选择 .bwk 文件</strong><span id="importFileName">点击选择，或把文件拖到这里</span><input id="importPackageFile" type="file" accept=".bwk,application/vnd.business-wiki.package+zip,application/octet-stream" /></label>
+              <div class="exchange-or"><span>或者</span></div>
+              <label class="package-paste"><span>粘贴以 BUSINESS-WIKI-PACKAGE-V1: 开头的文本</span><textarea id="importPackageText" placeholder="在这里粘贴完整的可复制知识包…"></textarea></label>
+              <div class="exchange-actions">
+                <button class="primary-button" id="importPreviewButton" type="button">预览导入计划</button>
+                <button class="text-button" id="importClearButton" type="button">清空</button>
+              </div>
+            </article>
+          </div>
+          <article class="panel import-plan" id="importPlan">
+            <div class="import-plan-empty"><strong>还没有导入计划</strong><p>选择文件或粘贴文本后，先点“预览导入计划”。这里会告诉你新增、重复、版本差异和冲突分别有多少。</p></div>
+          </article>
+        </section>
+
+        <section class="view-panel" data-view-panel="manage">
+          <div class="page-heading"><div><span class="eyebrow">CONTROL CENTER</span><h1>管理与设置</h1><p>添加资料、查看上传情况，管理后台工具和采集授权。</p></div><button class="outline-button" id="manageRefresh"><svg><use href="#i-refresh"/></svg>刷新状态</button></div>
+          <div class="manage-grid manage-daily">
+            <section class="panel manage-card">
+              <div class="panel-heading"><div><h3>添加知识</h3><span class="muted">文字、图片、PDF 和 Office 文件都会进入同一证据队列</span></div></div>
+              <form id="addKnowledgeForm" class="manage-form"><label class="manage-field"><span>标题</span><input id="addKnowledgeTitle" maxlength="300" placeholder="这条知识叫什么" required /></label><label class="manage-field"><span>类型</span><select id="addKnowledgeKind"><option value="note">笔记</option><option value="operation-record">操作记录</option><option value="document">文档</option><option value="reference">参考资料</option><option value="learning-note">学习笔记</option></select></label><label class="manage-field full"><span>正文</span><textarea id="addKnowledgeText" placeholder="粘贴需要长期保存、后续可复用的完整内容…" required></textarea></label><button class="primary-button" type="submit">保存并排队</button></form>
+              <p class="submission-receipt" id="addKnowledgeReceipt" role="status"></p>
+              <div class="manage-divider"><span>或上传文件</span></div>
+              <form id="addKnowledgeFileForm" class="manage-form compact"><label class="manage-file"><input id="addKnowledgeFile" type="file" accept=".md,.txt,.json,.html,.htm,.pdf,.docx,.pptx,.xlsx,.png,.jpg,.jpeg,.webp,.gif" /><span id="addKnowledgeFileName">选择文档、图片或 PDF</span></label><label class="manage-field"><span>可选标题</span><input id="addKnowledgeFileTitle" maxlength="300" placeholder="默认使用文件名" /></label><button class="outline-button" type="submit">上传并排队</button></form>
+            </section>
+
+            <section class="panel manage-card">
+              <div class="panel-heading"><div><h3>采集与编译</h3><span class="muted">动作异步触发，不会让页面等完整编译</span></div></div>
+              <div class="manage-action-row"><div><strong>飞书增量采集</strong><small id="manageLarkStatus">正在读取…</small></div><button class="outline-button" id="toggleLark" type="button">切换状态</button></div>
+              <div class="manage-action-row"><div><strong>我的飞书共享</strong><small>分别选择私聊、文档、群聊和会议；选中内容形成全员可搜索的共享知识。</small></div><a class="outline-button" id="manageLarkSharing" href="/lark-sharing.html" target="_blank" rel="noopener noreferrer">管理本人授权 ↗</a></div>
+              <div class="manage-action-row"><div><strong id="manageInitialLarkName">初始授权账号</strong><small id="manageInitialLarkStatus">正在读取已有授权…</small></div><a class="outline-button" id="manageInitialLarkSharing" href="/lark-sharing.html?mode=initial" target="_blank" rel="noopener noreferrer">管理初始账号 ↗</a></div>
+              <div class="manage-action-row"><div><strong>立即开始整理</strong><small id="manageWorkerMode">唤醒受管 Worker；已有 Worker 时排到下一轮</small></div><button class="primary-button" id="wakeWorker" type="button">启动编译</button></div>
+            </section>
+
+          </div>
+          <div id="manageSummary" class="manage-summary-grid"></div>
+          <p id="frontendState" class="manage-help" role="status" hidden></p>
+
+          <div class="manage-grid">
+            <section class="panel manage-card manage-agent-card">
+              <div class="panel-heading"><div><h3>编译 Agent 与模型</h3><span class="muted">只影响后台整理，前台仍可使用已配置的工具</span></div></div>
+              <div class="agent-provider-setting"><label class="manage-field"><span>后台编译 Agent</span><select id="manageAgentProvider"><option value="auto">自动选择可用工具</option><option value="traex">固定使用 TraeX</option><option value="codex">固定使用 Codex</option><option value="claude">固定使用 Claude Code</option></select></label>
+              <button class="outline-button" id="saveAgentProvider" type="button">保存选择</button></div>
+              <p id="agentPolicy" aria-live="polite" class="manage-help"></p>
+              <div class="model-settings" id="modelSettings">
+                <article class="model-setting" data-model-adapter="traex"><div><strong>TraeX 模型</strong><small id="traexModelCurrent">正在读取…</small></div><label><span>策略</span><select id="traexModelMode"><option value="inherit">继承 TraeX 当前模型</option><option value="explicit">指定模型</option></select></label><label><span>模型 ID</span><input id="traexModelInput" list="traexModelOptions" placeholder="例如 Sample-Reasoning" /><datalist id="traexModelOptions"></datalist></label><button class="outline-button" type="button" data-save-model="traex">保存 TraeX 模型</button></article>
+                <article class="model-setting" data-model-adapter="codex"><div><strong>Codex 模型</strong><small id="codexModelCurrent">正在读取…</small></div><label><span>策略</span><select id="codexModelMode"><option value="inherit">继承 Codex 用户默认</option><option value="explicit">指定模型</option></select></label><label><span>模型 ID</span><input id="codexModelInput" list="codexModelOptions" placeholder="例如 sample-reasoning" /><datalist id="codexModelOptions"></datalist></label><button class="outline-button" type="button" data-save-model="codex">保存 Codex 模型</button></article>
+                <article class="model-setting" data-model-adapter="claude"><div><strong>Claude 模型</strong><small id="claudeModelCurrent">正在读取…</small></div><label><span>策略</span><select id="claudeModelMode"><option value="inherit">继承 Claude 用户默认</option><option value="explicit">指定模型</option></select></label><label><span>模型 ID</span><input id="claudeModelInput" list="claudeModelOptions" placeholder="例如 sonnet" /><datalist id="claudeModelOptions"></datalist></label><button class="outline-button" type="button" data-save-model="claude">保存 Claude 模型</button></article>
+              </div>
+            </section>
+
+            <section class="panel manage-card manage-reliability-card">
+              <div class="panel-heading"><div><h3>Agent 可靠性</h3><span class="muted">区分实际失败批次与被同一批次影响的知识条数</span></div></div>
+              <div id="agentReliability" class="agent-reliability"><span class="muted">正在读取最近运行情况…</span></div>
+            </section>
+
+            <section class="panel manage-card manage-storage-card">
+              <div class="panel-heading"><div><h3>存储与容量</h3><span class="muted">热数据保持有界，旧 Generation 只保留有限回滚窗口</span></div><a href="/docs.html#operations">了解存储策略 ↗</a></div>
+              <div id="storageFootprint" class="op-note" aria-live="polite"></div>
+              <div id="storageCapacity" class="storage-capacity"><span class="muted">正在读取数据库与历史版本状态…</span></div>
+            </section>
+
+            <details class="panel manage-card manage-environment-card"><summary>高级设置 · 启动环境与变量</summary>
+              <div class="panel-heading"><div><h3>编译 Agent 启动环境</h3><span class="muted">为所有 Agent、TraeX、Codex 或 Claude 配置变量，也可在启动前运行一个受控环境解析器</span></div><label class="manage-field environment-scope"><span>配置作用域</span><select id="agentEnvironmentScope"><option value="common">公共环境</option><option value="traex">仅 TraeX</option><option value="codex">仅 Codex</option><option value="claude">仅 Claude</option></select></label></div>
+              <div class="environment-grid">
+                <div class="environment-column">
+                  <div class="subsection-heading"><div><strong>静态环境变量</strong><small id="agentEnvironmentVariableSummary">值保存在当前实例，支持查看和复制</small></div><button class="text-button" id="clearEnvironmentScope" type="button">清空静态变量</button></div>
+                  <div id="agentEnvironmentVariables" class="environment-variable-list"><span class="muted">尚未配置变量。</span></div>
+                  <form id="agentEnvironmentVariableForm" class="manage-form environment-variable-form">
+                    <div id="agentEnvironmentDraftRows" class="environment-variable-draft-list"></div>
+                    <div class="environment-variable-actions">
+                      <button class="outline-button" id="addEnvironmentVariableRow" type="button">＋ 添加一行</button>
+                      <span class="muted" id="agentEnvironmentDraftSummary">可一次添加或更新多条；同名变量会覆盖旧值，其他变量保持不变。</span>
+                      <button class="primary-button" type="submit">保存全部变量</button>
+                    </div>
+                  </form>
+                </div>
+                <div class="environment-column">
+                  <div class="subsection-heading"><div><strong>启动前环境解析器</strong><small id="agentEnvironmentResolverStatus">未配置</small></div><button class="text-button" id="clearEnvironmentResolver" type="button">移除解析器</button></div>
+                  <form id="agentEnvironmentResolverForm" class="manage-form environment-resolver-form">
+                    <label class="manage-field full"><span>可执行文件绝对路径</span><input id="agentEnvironmentResolverExecutable" placeholder="/absolute/path/to/get-agent-environment" required /></label>
+                    <label class="manage-field full"><span>参数（每行一个，不经过 Shell）</span><textarea id="agentEnvironmentResolverArgs" placeholder="--profile&#10;business-wiki-oss"></textarea></label>
+                    <label class="manage-field"><span>超时（秒）</span><input id="agentEnvironmentResolverTimeout" type="number" min="1" max="30" value="5" /></label>
+                    <button class="outline-button" type="submit">保存解析器</button>
+                  </form>
+                </div>
+              </div>
+              <div class="environment-test-row"><p class="manage-help">解析器必须由当前用户拥有、可执行且不可被组/其他用户写入；stdout 只能返回 <code>{"version":1,"environment":{...}}</code>。局域网 HTTP 页面不适合录入密码或 Token，敏感值优先由本机解析器提供。</p><div><button class="outline-button" id="testTraexEnvironment" type="button">测试 TraeX 环境</button><button class="outline-button" id="testCodexEnvironment" type="button">测试 Codex 环境</button><button class="outline-button" id="testClaudeEnvironment" type="button">测试 Claude 环境</button></div></div>
+              <div class="environment-runtime-grid">
+                <article class="environment-runtime-card" id="traexEnvironmentResolution"><strong>TraeX 最近解析</strong><span class="muted">尚无记录</span></article>
+                <article class="environment-runtime-card" id="codexEnvironmentResolution"><strong>Codex 最近解析</strong><span class="muted">尚无记录</span></article>
+                <article class="environment-runtime-card" id="claudeEnvironmentResolution"><strong>Claude 最近解析</strong><span class="muted">尚无记录</span></article>
+              </div>
+            </details>
+
+            <details class="panel manage-card danger-zone"><summary>高级操作 · 预览与删除资料</summary>
+              <div class="panel-heading"><div><h3>删除一条原始知识</h3><span class="muted">必须先预览；已被任一发布 Generation 引用时会拒绝删除</span></div></div>
+              <form id="deleteSourceForm" class="manage-form compact"><label class="manage-field full"><span>Source ID</span><input id="deleteSourceId" placeholder="src-xxxxxxxxxxxxxxxxxxxxxxxx" pattern="src-[0-9a-f]{24}" required /></label><button class="outline-button danger" type="submit">预览删除影响</button></form>
+              <div id="deleteSourcePlan" class="delete-plan"><span>尚未预览任何 Source。</span></div>
+            </details>
+          </div>
+
+          <section class="panel manage-cli-map"><div class="panel-heading"><div><h3>更多 CLI 能力</h3><span class="muted">高级诊断、联邦、存储分层和评测继续保留 CLI，避免把高风险操作简化成一次误触</span></div><a href="/docs.html#cli">查看完整命令 ↗</a></div><div class="manage-cli-tags"><code>status / doctor</code><code>retry / reprocess</code><code>storage</code><code>federate</code><code>connector</code><code>eval</code><code>update / rollback</code></div></section>
+        </section>
+      </main>
+    </div>
+
+    <div class="drawer-backdrop" id="drawerBackdrop"></div>
+    <aside class="detail-drawer" id="detailDrawer" inert role="dialog" aria-modal="true" aria-label="知识详情" aria-hidden="true">
+      <div class="drawer-head">
+        <div>
+          <span class="eyebrow">KNOWLEDGE DETAIL</span>
+          <span id="drawerTitleHint" hidden>标题可滚动</span>
+          <h2 id="drawerTitle"><span id="drawerTitleText">知识详情</span></h2>
+        </div>
+        <button class="icon-button" id="drawerClose" aria-label="关闭"><svg><use href="#i-close"/></svg></button>
+      </div>
+      <div id="drawerContent" class="drawer-content"></div>
+    </aside>
+    <script type="module" src="/src/app.ts"></script>
+  </body>
+</html>

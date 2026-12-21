@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "segment",
+    "checked",
+    "verdict",
+    "summary"
+  ],
+  "properties": {
+    "segment": {
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 1
+    },
+    "checked": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "maxItems": 256,
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "verdict": {
+      "type": "string",
+      "enum": [
+        "clear",
+        "concern",
+        "needs_evidence"
+      ]
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 600
+    }
+  }
+}

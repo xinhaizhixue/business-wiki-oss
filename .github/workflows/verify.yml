@@ -1,0 +1,75 @@
+name: Verify the distribution
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    env:
+      BUSINESS_WIKI_OSS_UPDATE_NOTIFY: '0'
+      npm_config_registry: https://registry.npmjs.org/
+      npm_config_audit: 'false'
+      npm_config_fund: 'false'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '22.17.0'
+          package-manager-cache: false
+      - name: Validate the exact commit and pack a reviewed archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm run verify:release -- --revision "$GITHUB_SHA" --output-dir "$RUNNER_TEMP/receipt" --step-timeout-seconds 1200
+          npm run check
+          git diff --exit-code
+      - name: Exercise two independent libraries over HTTPS
+        shell: bash
+        run: node scripts/rehearse-federation.mjs --tarball "$RUNNER_TEMP"/receipt/*.tgz
+      - name: Scan repository history and the actual package
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools="$(mktemp -d)"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz \
+            --output "$tools/gitleaks.tar.gz"
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $tools/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf "$tools/gitleaks.tar.gz" -C "$tools" gitleaks
+          "$tools/gitleaks" git . --redact=100 --ignore-gitleaks-allow --log-opts="--all --full-history"
+          unpack="$(mktemp -d)"
+          tar -xzf "$RUNNER_TEMP"/receipt/*.tgz -C "$unpack"
+          "$tools/gitleaks" dir "$unpack" --redact=100 --ignore-gitleaks-allow
+          node "$unpack/package/examples/night-garden/run.mjs"
+      - name: Test the browser with synthetic workspaces
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx --no-install playwright install --with-deps chromium
+          npm run test:browser -- "$RUNNER_TEMP/browser"
+      - name: Rehearse installation, interrupted updates and rollback
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if node -e "process.exit(/-rc\\.([2-9]|[1-9][0-9]+)$/.test(require('./package.json').version) ? 0 : 1)"; then
+            node scripts/rehearse-upgrades.mjs "$RUNNER_TEMP"/receipt/*.tgz --with-git
+          else
+            echo "For a stable release or first candidate, run the release checklist with the previous verified archive."
+          fi

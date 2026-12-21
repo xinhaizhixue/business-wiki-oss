@@ -1,0 +1,71 @@
+{
+  "name": "business-wiki-oss",
+  "description": "Local-first autonomous evidence-backed Wiki for AI agents",
+  "private": false,
+  "version": "0.9.16-rc.2",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "business-wiki-oss": "bin/business-wiki-oss.mjs"
+  },
+  "files": [
+    "src/brainwiki/resources/",
+    "bin/",
+    "scripts/repair-global-install.mjs",
+    "README.md",
+    "ROADMAP.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "docs/",
+    "README.zh-CN.md",
+    "THIRD_PARTY_NOTICES.md",
+    "SECURITY.md",
+    "CONTRIBUTING.md",
+    "examples/"
+  ],
+  "workspaces": [
+    "runtime",
+    "ui"
+  ],
+  "engines": {
+    "node": ">=22.17"
+  },
+  "scripts": {
+    "build": "node scripts/verify-versions.mjs && npm --prefix runtime run build && npm --prefix ui run build",
+    "check": "node scripts/verify-versions.mjs && npm --prefix runtime run check && npm --prefix ui run check",
+    "test": "npm --prefix runtime run test",
+    "verify:generated": "node scripts/verify-generated.mjs",
+    "verify": "npm --prefix ui run check && npm run build && node runtime/scripts/test.mjs && node scripts/verify-generated.mjs --built && npm run verify:notices && npm run verify:distribution && npm run demo",
+    "test:browser": "node scripts/browser-smoke.mjs",
+    "test:prompts": "node scripts/compare-roles.mjs",
+    "verify:release": "node scripts/verify-release.mjs",
+    "prepublishOnly": "npm run verify",
+    "verify:versions": "node scripts/verify-versions.mjs",
+    "notices": "node scripts/third-party-notices.mjs --write",
+    "verify:notices": "node scripts/third-party-notices.mjs",
+    "demo": "node examples/night-garden/run.mjs",
+    "verify:distribution": "node scripts/verify-distribution.mjs"
+  },
+  "devDependencies": {
+    "@hyzyla/pdfium": "^2.1.13",
+    "@types/node": "^24.0.0",
+    "@types/pngjs": "^6.0.5",
+    "ajv": "^8.20.0",
+    "esbuild": "^0.28.0",
+    "fast-xml-parser": "^5.11.0",
+    "jpeg-js": "^0.4.4",
+    "jszip": "^3.10.1",
+    "mammoth": "^1.12.1",
+    "pdf-lib": "^1.17.1",
+    "playwright": "1.66.1",
+    "pngjs": "^7.0.0",
+    "smol-toml": "1.9.1",
+    "typescript": "^5.9.0",
+    "vite": "^7.0.0"
+  },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org",
+    "tag": "next",
+    "access": "public"
+  }
+}

@@ -1,0 +1,192 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Business Wiki Lark collector page",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "stream",
+    "window",
+    "complete",
+    "candidates_seen",
+    "items"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "stream": {
+      "enum": [
+        "docs.opened",
+        "im.group",
+        "im.p2p",
+        "vc.ended"
+      ]
+    },
+    "window": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "start",
+        "end"
+      ],
+      "properties": {
+        "start": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "end": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "cursor": {
+      "type": "null"
+    },
+    "complete": {
+      "type": "boolean"
+    },
+    "next_cursor": {
+      "type": "null"
+    },
+    "error_category": {
+      "enum": [
+        "auth",
+        "permission",
+        "rate-limit",
+        "transient",
+        "parse",
+        "budget",
+        "validation",
+        "path",
+        "ingest",
+        "configuration",
+        "unknown",
+        null
+      ]
+    },
+    "candidates_seen": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100000
+    },
+    "items": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "external_id",
+          "revision",
+          "title",
+          "content",
+          "observed_at",
+          "kind",
+          "content_format",
+          "relevance_reason",
+          "redact_terms"
+        ],
+        "properties": {
+          "external_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "revision": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "content": {
+            "type": "string",
+            "maxLength": 2000000
+          },
+          "observed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "kind": {
+            "enum": [
+              "document",
+              "chat-record",
+              "meeting-record",
+              "operation-record",
+              "business-note"
+            ]
+          },
+          "content_format": {
+            "enum": [
+              "markdown",
+              "plain",
+              "xml",
+              "transcript"
+            ]
+          },
+          "relevance_reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "business_tags": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "string",
+              "maxLength": 60
+            }
+          },
+          "redact_terms": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 100
+            }
+          },
+          "attachments": {
+            "type": "array",
+            "maxItems": 0,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "path",
+                "title",
+                "media_type",
+                "contains_personal_data"
+              ],
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1024
+                },
+                "title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 300
+                },
+                "media_type": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "contains_personal_data": {
+                  "const": false
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

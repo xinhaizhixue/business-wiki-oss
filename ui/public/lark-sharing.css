@@ -1,0 +1,26 @@
+.sharing-page { display: block; height: auto; min-height: 100vh; overflow: auto; }
+.sharing-shell { max-width: 960px; margin: 0 auto; padding: 42px 24px 56px; display: grid; gap: 20px; }
+.sharing-shell .panel { padding: 24px; }
+.sharing-shell h1 { margin-bottom: 8px; }
+.sharing-shell h2 { margin: 0 0 14px; font-size: 18px; }
+.sharing-shell p { line-height: 1.75; }
+.sharing-shell button, .sharing-shell a.primary-button { min-height: 42px; }
+.sharing-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.sharing-option { display: flex; align-items: flex-start; gap: 12px; padding: 18px; border: 1px solid var(--border, #303442); border-radius: 12px; cursor: pointer; }
+.sharing-option input, .sharing-confirm input { width: 18px; height: 18px; flex-shrink: 0; margin-top: 3px; accent-color: var(--accent, #8b9cff); }
+.sharing-option strong, .sharing-option small { display: block; }
+.sharing-option small { margin-top: 7px; line-height: 1.7; color: var(--muted, #969cac); }
+.sharing-confirm { display: flex; gap: 12px; align-items: flex-start; margin: 22px 0; line-height: 1.7; }
+.sharing-actions { display: flex; gap: 12px; flex-wrap: wrap; }
+.sharing-account > strong { font-size: 19px; }
+.sharing-collection { display: grid; gap: 10px; }
+.sharing-collection article { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 7px 16px; padding: 10px 0; border-bottom: 1px solid var(--border, #303442); }
+.sharing-collection article span:nth-child(2) { text-align: right; }
+.sharing-collection small { grid-column: 1 / -1; color: var(--muted, #969cac); line-height: 1.65; }
+.sharing-collection summary { cursor: pointer; }
+.sharing-message { min-height: 28px; margin: 0; }
+.sharing-message.error { color: #df8f8f; }
+#sharingAuthorizationQr { display: block; margin-top: 18px; border-radius: 8px; background: white; }
+#sharingAuthorizationQr[hidden] { display: none; }
+@media (max-width: 640px) { .sharing-shell { padding: 24px 16px; } .sharing-shell .page-heading { align-items: flex-start; gap: 16px; } .sharing-options { grid-template-columns: 1fr; } .sharing-shell .panel { padding: 18px; } }
+.sharing-page [hidden] { display: none !important; }

@@ -1,0 +1,33 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.coverage
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.venv/
+node_modules/
+build/
+dist/
+.DS_Store
+.env
+.env.*
+
+# A repository checkout may also be used as a test workspace. Never commit
+# per-workspace evidence, databases, logs, generations, or pseudonym keys.
+.business-wiki/
+.business-wiki-oss/
+*.sqlite
+*.sqlite-*
+*.log
+*.tgz
+*.pfx
+*.kdbx
+.npmrc
+*.token
+*.db
+*.db-shm
+*.db-wal
+*.key
+*.pem
+*.p12

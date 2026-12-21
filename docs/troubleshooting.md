@@ -1,0 +1,37 @@
+# Troubleshooting · 常见问题
+
+## I have a source ID but no knowledge page
+
+Check `search --json --no-record` and `context source` first. Inspect the queue and coverage in `status`. A manual scheduler needs an explicit `work --receipt`. Review any model error, cooldown, unresolved issue or rejected proposal. A completed review can legitimately decline to publish. Verify the page and its sources before concluding that compilation succeeded.
+
+资料入库、模型编译、复核和发布是不同步骤。先查原文，再看“AI 工作状态”里的积压、冷却和失败原因。不要用反复重试覆盖授权或模型配置问题。
+
+## Which workspace did I open?
+
+Run `instances` and compare `workspace_root` with the intended directory. Use `--registered-cwd "$PWD" status` before the command. An initialized directory can use `--brain-home "$PWD/.business-wiki-oss" status` directly. A bound or foreign installation must remain separate. Use a reviewed export if you need to move knowledge.
+
+连接了错误的实例时请先停止写入。显式选择器要放在命令前。刚初始化还未注册时，使用 `--brain-home` 直接打开本地实例。
+
+## The Agent is missing or uses another model
+
+Check the actual executable and version in the same environment that runs the Worker. A graphical application and a user service may have different paths. Inspect `agent`, `agent env status` and the active native profile. Pin a provider before a real probe. Check the failed role and exact provider in `probe-models`, even if some roles work. Keep endpoints and credentials out of issue reports. See [Agents](agents.md).
+
+后台进程可能找不到交互终端的命令或代理。请核对适配器、前后台环境、原生授权和实际模型。自定义 Codex 服务优先使用 `env_key` 或 `env_http_headers`。服务配置不受支持时请修正选路后再探测。
+
+## Hooks or scheduling are inactive
+
+Check that `install` was requested in that workspace and inspect its receipt. Review native Hook trust, restart the Agent and submit a new synthetic event. On Linux, check the recorded user timer and path units with `systemctl --user status`. On macOS inspect the recorded launchd label in the logged-in user's session. Do not remove unrelated jobs. For hosts without a user service manager select [manual scheduling](installation.md#select-integrations).
+
+安装 npm 包和 `init` 不会自动注册 Hook 或调度任务。人工调度请亲自执行 `work --receipt`，并检查是否产生了预期的证据与知识。
+
+## Browser, network or authorization errors
+
+Use `ui --host 127.0.0.1` and the printed port. If `--strict-port` failed, choose another port. A non-loopback listener requires its own current access link. Keep it private. A stale cookie or a token for a different distribution must fail. For Feishu or Lark check the brand, native profile, selected account, granted scopes, application approval and resource permissions independently. Reauthorize only the affected member. See [Feishu and Lark](lark.md).
+
+端口冲突时查看启动输出中的实际端口。跨设备请优先通过受保护的隧道访问。飞书缺权限时，核对品牌、应用、本人授权范围和资源可见性，保留其他成员的独立授权。
+
+## Upgrade or recovery failed
+
+Stop competing updates. Preserve the original receipt, rollback directory, configuration and evidence. Use [the recovery sequence](manual-upgrade.md). A missing default feed on an unconfirmed candidate is intentional. Validate the channel owner before overriding the registry. A database backup and a program rollback serve different purposes.
+
+更新中断时请保留恢复现场，先检查事务状态。不要直接删锁、改写注册表或删除知识库。报告问题时只提供版本、平台、命令形状和经过脱敏的错误类别。

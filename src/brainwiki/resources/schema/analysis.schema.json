@@ -1,0 +1,129 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "summary",
+    "risk",
+    "durable_items",
+    "existing_pages_to_update",
+    "contradictions",
+    "ignored_material"
+  ],
+  "properties": {
+    "summary": {
+      "type": "string",
+      "maxLength": 3000
+    },
+    "risk": {
+      "type": "string",
+      "enum": [
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    "durable_items": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "title",
+          "finding",
+          "evidence"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "finding": {
+            "type": "string",
+            "maxLength": 3000
+          },
+          "memory_scope": {
+            "type": "string",
+            "enum": [
+              "workspace",
+              "personal",
+              "learning",
+              "experience",
+              "reference",
+              "project"
+            ]
+          },
+          "retention": {
+            "type": "string",
+            "enum": [
+              "durable",
+              "ephemeral"
+            ]
+          },
+          "retention_until": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "evidence": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 12,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "source_id",
+                "locator"
+              ],
+              "properties": {
+              "source_id": {
+                "type": "string",
+                "maxLength": 160
+              },
+              "observation_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160
+              },
+              "locator": {
+                  "type": "string",
+                  "maxLength": 1000
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "existing_pages_to_update": {
+      "type": "array",
+      "maxItems": 30,
+      "items": {
+        "type": "string",
+        "maxLength": 80
+      }
+    },
+    "contradictions": {
+      "type": "array",
+      "maxItems": 30,
+      "items": {
+        "type": "string",
+        "maxLength": 3000
+      }
+    },
+    "ignored_material": {
+      "type": "array",
+      "maxItems": 30,
+      "items": {
+        "type": "string",
+        "maxLength": 1000
+      }
+    }
+  }
+}

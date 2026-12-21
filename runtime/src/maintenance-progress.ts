@@ -1,0 +1,177 @@
+import type { Store } from "./store.js";
+import { stableJson, utcNow } from "./util.js";
+
+export type Lane = "semantic" | "deep" | "applicability";
+export interface Progress<T = Record<string, unknown>> {
+  slug: string;
+  pageHash: string;
+  reason: string;
+  firstAt: string;
+  updatedAt: string;
+  retryAt: string | null;
+  attempts: number;
+  data: T;
+}
+
+export function firstIsolation(row: Pick<Progress, "reason" | "attempts">): boolean {
+  return row.reason === "isolated-single-page" && row.attempts === 1;
+}
+
+/** Compact metadata for scheduling. Only the selected page needs its receipt bodies. */
+export function backlog(store: Store, kind: Lane): Map<string, Omit<Progress, "data">> {
+  const db = store.connect();
+  try {
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='maintenance_progress'").get()) return new Map();
+    const rows = db
+      .prepare(
+        `SELECT slug,page_hash,reason,first_at,updated_at,retry_at,attempts FROM maintenance_progress
+      WHERE kind=? ORDER BY updated_at,first_at,slug`,
+      )
+      .all(kind);
+    return new Map(
+      rows.map((r) => [
+        String(r.slug),
+        {
+          slug: String(r.slug),
+          pageHash: String(r.page_hash),
+          firstAt: String(r.first_at),
+          updatedAt: String(r.updated_at),
+          retryAt: r.retry_at ? String(r.retry_at) : null,
+          attempts: Number(r.attempts),
+          reason: String(r.reason),
+        },
+      ]),
+    );
+  } finally {
+    store.release(db);
+  }
+}
+
+export function progressData(store: Store, kind: Lane, slug: string): unknown {
+  const db = store.connect();
+  try {
+    const row = db.prepare("SELECT progress_json FROM maintenance_progress WHERE kind=? AND slug=?").get(kind, slug);
+    if (!row) return null;
+    try {
+      return JSON.parse(String(row.progress_json));
+    } catch {
+      return null;
+    }
+  } finally {
+    store.release(db);
+  }
+}
+
+export function deferPage(
+  store: Store,
+  kind: Lane,
+  page: { slug: string; content_hash?: string },
+  reason: string,
+  data: unknown = {},
+  retryAfterSeconds = 0,
+  failed = false,
+): void {
+  const db = store.connect();
+  try {
+    const now = new Date().toISOString();
+    db.prepare(
+      `INSERT INTO maintenance_progress(kind,slug,page_hash,reason,first_at,updated_at,retry_at,attempts,progress_json) VALUES(?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(kind,slug) DO UPDATE SET page_hash=excluded.page_hash,reason=excluded.reason,
+      updated_at=excluded.updated_at,retry_at=excluded.retry_at,
+      attempts=CASE WHEN page_hash=excluded.page_hash THEN attempts+excluded.attempts ELSE excluded.attempts END,
+      progress_json=excluded.progress_json`,
+    ).run(
+      kind,
+      page.slug,
+      page.content_hash ?? "",
+      reason,
+      now,
+      now,
+      retryAfterSeconds > 0 ? new Date(Date.now() + retryAfterSeconds * 1000).toISOString() : null,
+      Number(failed),
+      stableJson(data),
+    );
+  } finally {
+    store.release(db);
+  }
+}
+
+export function resolvePage(store: Store, kind: Lane, slug: string): void {
+  const db = store.connect();
+  try {
+    db.prepare("DELETE FROM maintenance_progress WHERE kind=? AND slug=?").run(kind, slug);
+  } finally {
+    store.release(db);
+  }
+}
+
+export function progressSummary(store: Store, kind: Lane): Record<string, unknown> {
+  const queue = [...backlog(store, kind).values()];
+  const reasons = new Map<string, number>();
+  for (const value of queue) reasons.set(value.reason, (reasons.get(value.reason) ?? 0) + 1);
+  const oldest = queue.reduce<string | null>((at, row) => (!at || row.firstAt < at ? row.firstAt : at), null);
+  const preview = queue.slice(0, 12);
+  // Keep the first isolated failure visible even in a large backlog.
+  const isolated = kind !== "applicability" && queue.find(firstIsolation);
+  if (isolated && !preview.includes(isolated)) preview[preview.length - 1] = isolated;
+  const db = store.connect();
+  try {
+    const days = db.prepare("SELECT 1 FROM sqlite_master WHERE name='maintenance_daily'").get()
+      ? db
+          .prepare(
+            "SELECT day,first_pending,last_pending,added,completed,failed FROM maintenance_daily WHERE kind=? ORDER BY day DESC LIMIT 8",
+          )
+          .all(kind)
+      : [];
+    return {
+      pending: queue.length,
+      oldest_at: oldest,
+      reasons: Object.fromEntries(reasons),
+      next: preview.map(({ slug, reason, firstAt, retryAt, attempts, pageHash }) => {
+        const data = progressData(store, kind, slug) as Record<string, unknown> | null;
+        return {
+          slug,
+          reason,
+          first_at: firstAt,
+          retry_at: retryAt,
+          attempts,
+          page_hash: pageHash,
+          completed: Array.isArray(data?.passed) ? data.passed.length : null,
+          awaiting_evidence: Array.isArray(data?.held) ? data.held.length : 0,
+          total: data?.total ?? null,
+          segment: data?.segment ?? null,
+          finding: typeof data?.finding === "string" ? data.finding : null,
+        };
+      }),
+      days,
+    };
+  } finally {
+    store.release(db);
+  }
+}
+
+/** Daily observed changes. Count an item added then completed between samples
+ * explicitly. Never present this as a history for days with no observations. */
+export function recordDaily(
+  store: Store,
+  kind: Lane,
+  before: number,
+  after: number,
+  completed: number,
+  failed: number,
+): void {
+  const db = store.connect();
+  try {
+    const last = db
+      .prepare("SELECT last_pending FROM maintenance_daily WHERE kind=? ORDER BY day DESC LIMIT 1")
+      .get(kind);
+    const added = Math.max(0, before - Number(last?.last_pending ?? before)) + Math.max(0, after - before + completed);
+    db.prepare(
+      `INSERT INTO maintenance_daily(kind,day,first_pending,last_pending,added,completed,failed) VALUES(?,?,?,?,?,?,?)
+      ON CONFLICT(kind,day) DO UPDATE SET last_pending=excluded.last_pending,added=added+excluded.added,
+      completed=completed+excluded.completed,failed=failed+excluded.failed`,
+    ).run(kind, utcNow().slice(0, 10), before, after, added, completed, failed);
+  } finally {
+    store.release(db);
+  }
+}

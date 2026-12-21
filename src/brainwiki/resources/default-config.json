@@ -1,0 +1,329 @@
+{
+  "version": 2,
+  "distribution": "business-wiki-oss",
+  "config_migrations": {
+    "traex_default_models_v1": true
+  },
+  "workspace_root": "..",
+  "workspace": {
+    "id": "workspace",
+    "name": "Workspace",
+    "purpose": "Durable, evidence-backed knowledge for this workspace."
+  },
+  "roots": [],
+  "root_management": {
+    "mode": "auto"
+  },
+  "repositories": [],
+  "connectors": {
+    "lark": {
+      "enabled": false
+    },
+    "plugins": []
+  },
+  "capture": {
+    "enabled_events": [
+      "UserPromptSubmit",
+      "Stop",
+      "SessionEnd"
+    ],
+    "idle_seconds": 30,
+    "min_batch_events": 6,
+    "max_wait_seconds": 300,
+    "max_batch_bytes": 98304,
+    "max_event_bytes": 524288
+  },
+  "worker": {
+    "max_attempts": 5,
+    "base_retry_seconds": 60,
+    "failure_recheck_minutes": 30,
+    "decision_recheck_hours": 6,
+    "recheck_release_limit": 4,
+    "requeue_on_agent_recovery": true,
+    "recovery_requeue_limit": 4,
+    "max_sources_per_run": 4,
+    "max_events_per_run": 20,
+    "max_events_per_compile": 4,
+    "agent_timeout_seconds": 600,
+    "provider_schema_cooldown_seconds": 3600,
+    "max_run_seconds": 7200,
+    "max_agent_calls_per_run": 96,
+    "adaptive_review": true,
+    "max_compile_evidence_chars": 50000,
+    "compile_context_chars": 20000,
+    "max_ingestion_rounds_per_run": 4
+  },
+  "health": {
+    "structural_interval_hours": 24,
+    "semantic_interval_days": 7,
+    "deep_interval_days": 30,
+    "batch_interval_hours": 1,
+    "segments_per_run": 2,
+    "max_prompt_chars": 700000,
+    "max_prompt_tokens": 150000,
+    "semantic_prompt_chars": 260000,
+    "semantic_prompt_tokens": 60000,
+    "deep_prompt_chars": 380000,
+    "deep_prompt_tokens": 90000,
+    "stale_processing_minutes": 60
+  },
+  "retrieval": {
+    "default_limit": 5,
+    "max_page_chars": 12000,
+    "capture_queries": true,
+    "hybrid_graph": true,
+    "semantic_enabled": true,
+    "semantic_model": "business-wiki-oss-local-semantic-v1",
+    "semantic_candidate_limit": 800,
+    "synonyms": {},
+    "applicability_backfill_batch": 2,
+    "applicability_backfill_interval_hours": 1
+  },
+  "knowledge_value": {
+    "automatic_assessment": true,
+    "batch_size": 2
+  },
+  "multimedia": {
+    "max_pdf_pages": 24,
+    "max_visual_assets_per_batch": 32
+  },
+  "discovery": {
+    "enabled": true,
+    "max_sources_scanned": 200,
+    "max_references_per_run": 32,
+    "max_file_bytes": 2000000
+  },
+  "lark_collector": {
+    "initial_lookback_hours": 72,
+    "overlap_hours": 6,
+    "message_overlap_minutes": 30,
+    "meeting_overlap_hours": 24,
+    "settle_minutes": 10,
+    "meeting_settle_minutes": 60,
+    "max_window_hours": 168,
+    "message_max_window_hours": 6,
+    "min_window_minutes": 15,
+    "message_min_window_minutes": 1,
+    "max_batch_bytes": 8000000,
+    "max_items_per_batch": 50,
+    "max_item_chars": 2000000,
+    "max_attachments_per_item": 0,
+    "max_attachment_bytes": 10000000,
+    "stale_after_hours": 18,
+    "failure_alert_threshold": 2,
+    "alert_cooldown_hours": 12,
+    "inaccessible_retry_hours": 24,
+    "inaccessible_expiry_days": 30,
+    "max_inaccessible_replay_windows": 64,
+    "max_inaccessible_replays_per_stream": 1,
+    "inaccessible_alert_threshold": 3,
+    "lark_cli_executable": "lark-cli",
+    "command_timeout_seconds": 60,
+    "max_docs_pages": 5,
+    "max_message_pages_per_query": 40,
+    "max_meeting_pages": 5,
+    "max_docs_candidates": 12,
+    "max_message_candidates": 30,
+    "max_meeting_candidates": 12,
+    "max_candidate_chars": 160000,
+    "max_message_candidate_chars": 16000,
+    "max_candidate_packet_chars": 600000,
+    "max_windows_per_stream": 2,
+    "max_run_seconds": 1200,
+    "automatic_interval_hours": 2,
+    "group_chat_mode": "unmuted",
+    "group_chat_allowlist": [],
+    "group_chat_query_batch_size": 100,
+    "max_group_chat_pages": 100,
+    "message_queries": [
+      ""
+    ],
+    "sensitive_terms": [
+      "薪酬",
+      "薪资",
+      "工资",
+      "绩效校准",
+      "晋升校准",
+      "人事处分",
+      "身份证",
+      "银行卡",
+      "医疗记录",
+      "家庭住址"
+    ],
+    "control_markers": [
+      "[BUSINESS-WIKI-COLLECTOR-CONTROL]"
+    ]
+  },
+  "retention": {
+    "agent_log_files": 200,
+    "runtime_log_max_bytes": 2097152,
+    "runtime_log_keep_bytes": 524288,
+    "hook_error_max_bytes": 262144,
+    "hook_error_keep_bytes": 65536
+  },
+  "storage": {
+    "auto_tiering": true,
+    "tier_interval_hours": 24,
+    "auto_history_compaction": true,
+    "generation_history_limit": 50,
+    "generation_history_max_bytes": 2147483648,
+    "auto_history_compaction_max_rows": 1000000,
+    "warm_after_days": 30,
+    "cold_after_days": 120,
+    "physical_archive": false,
+    "minimum_archive_bytes": 4096
+  },
+  "update": {
+    "database_snapshot_copy_limit_bytes": 4294967296
+  },
+  "federation": {
+    "team_id": "",
+    "member_id": "",
+    "member_roles": [
+      "member"
+    ],
+    "trusted_publishers": [],
+    "remotes": []
+  },
+  "agent": {
+    "provider": "auto",
+    "models": {
+      "traex": {
+        "mode": "inherit"
+      },
+      "codex": {
+        "mode": "inherit"
+      },
+      "claude": {
+        "mode": "inherit"
+      }
+    }
+  },
+  "traex": {
+    "executable": "traex",
+    "output_validation_retries": 1,
+    "required_environment": {
+      "BUSINESS_WIKI_OSS_BRAIN_INTERNAL": "1"
+    },
+    "disallowed_tools": [
+      "Bash",
+      "Read",
+      "Grep",
+      "Glob",
+      "Edit",
+      "Write",
+      "WebSearch",
+      "WebFetch",
+      "Skill"
+    ],
+    "roles": {
+      "extractor": {
+        "capability": "fast",
+        "reasoning_effort": "medium",
+        "large_prompt_chars": 30000,
+        "large_context_preferred_models": [],
+        "preferred_models": []
+      },
+      "investigator": {
+        "capability": "code",
+        "reasoning_effort": "high",
+        "preferred_models": []
+      },
+      "skeptic": {
+        "capability": "independent-review",
+        "reasoning_effort": "high",
+        "preferred_models": []
+      },
+      "adjudicator": {
+        "capability": "reasoning",
+        "reasoning_effort": "high",
+        "preferred_models": []
+      },
+      "vision": {
+        "capability": "vision",
+        "reasoning_effort": "high",
+        "preferred_models": []
+      },
+      "lark-selector": {
+        "capability": "privacy-selection",
+        "reasoning_effort": "medium",
+        "preferred_models": []
+      },
+      "doctor": {
+        "capability": "reasoning",
+        "reasoning_effort": "high",
+        "preferred_models": []
+      }
+    }
+  },
+  "codex": {
+    "executable": "codex",
+    "required_environment": {
+      "BUSINESS_WIKI_OSS_BRAIN_INTERNAL": "1"
+    },
+    "roles": {
+      "extractor": {
+        "capability": "fast",
+        "reasoning_effort": "medium",
+        "large_prompt_chars": 30000,
+        "preferred_models": []
+      },
+      "investigator": {
+        "capability": "evidence-analysis",
+        "reasoning_effort": "high",
+        "preferred_models": []
+      },
+      "skeptic": {
+        "capability": "independent-review",
+        "reasoning_effort": "high",
+        "preferred_models": []
+      },
+      "adjudicator": {
+        "capability": "reasoning",
+        "reasoning_effort": "high",
+        "preferred_models": []
+      },
+      "vision": {
+        "capability": "vision",
+        "reasoning_effort": "high",
+        "preferred_models": []
+      },
+      "lark-selector": {
+        "capability": "privacy-selection",
+        "reasoning_effort": "medium",
+        "preferred_models": []
+      },
+      "doctor": {
+        "capability": "reasoning",
+        "reasoning_effort": "high",
+        "preferred_models": []
+      }
+    }
+  },
+  "claude": {
+    "executable": "claude",
+    "roles": {
+      "extractor": {
+        "preferred_models": []
+      },
+      "investigator": {
+        "preferred_models": []
+      },
+      "skeptic": {
+        "preferred_models": []
+      },
+      "adjudicator": {
+        "preferred_models": []
+      },
+      "vision": {
+        "preferred_models": []
+      },
+      "lark-selector": {
+        "preferred_models": []
+      },
+      "doctor": {
+        "preferred_models": []
+      }
+    }
+  }
+}

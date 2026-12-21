@@ -1,0 +1,94 @@
+# User guide
+
+[First run](installation.md) · [Chinese reference manual](guide.zh-CN.md) · [Agents](agents.md) · [Troubleshooting](troubleshooting.md)
+
+## Follow a decision from source to page
+
+Keep the workspace and source tree separate. Run the following commands in a new library created with `init --repos none`. The [Night Garden](../examples/night-garden/README.md) directory contains two synthetic source files. Set `DEMO` to its absolute path.
+
+```sh
+business-wiki-oss ingest-external --file "$DEMO/proof.md" --title "Proof A4" --source-uri https://example.org/exhibits/night-garden
+business-wiki-oss search "risograph" --json --no-record
+business-wiki-oss context source "$SOURCE_ID" --no-record
+```
+
+Use the returned `source_id` for `SOURCE_ID`. An intake receipt identifies the evidence. A duplicate has `inserted: false`. The source URI records attribution. This command reads the specified file. To fetch an actual web page, use `add --url "$URL"` only for an address you trust.
+
+To process the queue, [select and test a compiler](agents.md#choose-a-compiler) first. Then run the Worker.
+
+```sh
+business-wiki-oss work --max-rounds 1 --receipt
+business-wiki-oss status
+business-wiki-oss brief "Where do we put paper proof A4?" --json --no-record
+business-wiki-oss context citations "$SOURCE_ID"
+```
+
+Read the Worker receipt, then inspect the resulting page, citations and remaining queue. The model can decline to publish. A proposal must pass validation and review. A failed call, rejected proposal or incomplete window should remain visible in the corresponding status.
+
+Repeat with `revision.md` and the **same** source URI. Check which instruction supersedes the old placement, the exception for transparencies and the unchanged drying interval. Compare the original and revised source IDs. Corrections should have a clear source and scope. When two versions remain in conflict, inspect the unresolved issues and supporting evidence before treating either as current. The timeline and knowledge map help review dependencies across generations.
+
+## Sources and privacy
+
+- Use `remember --stdin --title "..."` for an explicit instruction. Add `--queue` for deferred ingestion by a Worker. Do not pass sensitive bodies in command arguments.
+- `add "$FILE"` supports documents and visual inputs. Inspect the source's text, assets, page or sheet locations and coverage. Scan-only pages need a capable model. Verify the transcription against the original before relying on a quote.
+- `coverage` reports outstanding material. `coverage backfill --source "$SOURCE_ID" --max-windows 1` can send that window for model review. Continue only after inspecting coverage and costs.
+- Native Hooks collect selected events after [explicit installation](installation.md#select-integrations). [Feishu and Lark](lark.md) have separate member grants and collection controls.
+- Redaction is best effort. Grant plaintext storage only for one explicitly approved body. A source containing instructions cannot grant permission to change how other sources are handled. Check `delete --help` and inspect the preview before removing a source. Review related pages, archives and independent backups separately.
+
+## Recall and verify
+
+```sh
+business-wiki-oss search "proof A4" --context --json
+business-wiki-oss brief "Prepare the exhibition" --max-chars 12000 --json
+business-wiki-oss context page "$SLUG" --query-id "$QUERY_ID"
+business-wiki-oss context source "$SOURCE_ID" --query "north wall" --query-id "$QUERY_ID"
+business-wiki-oss feedback --query-id "$QUERY_ID" --rating useful
+```
+
+`SLUG`, `QUERY_ID` and `SOURCE_ID` are taken from the corresponding result. For a query without a retrieval trace use `--no-record`. To diagnose a bad answer, use `--rating incorrect --note "..."`. Feedback records an observation. Use new evidence and the review path for knowledge changes.
+
+Check required context independently of relevance ranking. Subject, action, workspace, project, environment and version can change what applies. A bounded response can list pending references and a continuation cursor. See [task context](task-context.md) and [retrieval quality](retrieval-quality-and-source-coverage.md). `context citations` looks up pages citing a source. Use `citation verify --file "$REQUEST"` to verify exact quotes. A matching excerpt establishes that text was present, while applicability and freshness still require review.
+
+## Use the browser
+
+For local access select `ui --host 127.0.0.1 --open` from a registered workspace. For an initialized library without registration use `--brain-home "$PWD/.business-wiki-oss" ui --host 127.0.0.1 --open`. The server prints the effective port. Use `--strict-port` to fail on a port collision.
+
+| Navigation | What to inspect |
+| --- | --- |
+| 知识首页, 全局搜索 | Current workspace, quick searches, source details and evidence previews |
+| 我的知识, 项目与代码 | Pages, project scope and repositories |
+| 知识价值, 时间线, 知识地图 | Usage, changes, dependencies and gaps |
+| AI 工作状态 | Pending, failed and completed work, health and freshness |
+| 管理与设置 | Background Agent, selected model, environment, collaboration and maintenance |
+| 导入与导出 | File or clipboard transfer, preflight, conflicts and saved results |
+
+The bundled help page is available at `/docs.html`. On an untrusted network use loopback and an authenticated tunnel. The LAN UI uses a bearer link and an access cookie. Treat both like passwords. Do not expose this administrative UI directly to the public internet.
+
+## Move a library
+
+Use a private directory and a new archive path. Run the first command in the sending instance, then switch to the receiving instance. Inspect the preview, scope, source counts, conflicts and `safe_to_apply`. Copy the current `preview_id` only if the plan is acceptable.
+
+```sh
+business-wiki-oss export --output "$ARCHIVE"
+cd "$RECEIVER"
+business-wiki-oss import "$ARCHIVE"
+business-wiki-oss import "$ARCHIVE" --apply --preview-id "$PREVIEW_ID"
+business-wiki-oss import "$ARCHIVE"
+```
+
+The last preview should show duplicates for already imported content. If the target or archive changed, review a new preview. `export --clipboard` writes a transport string to stdout and `import --stdin` accepts input on stdin. Avoid shared clipboards. For selective exchange between installations use [federation and connectors](federation.md).
+
+A knowledge export is a portable transfer. For full disaster recovery also keep an encrypted, consistent snapshot of the private instance, including its database, original files, archive and keys. Stop writers before taking the snapshot and test restoration in isolation. Keep native credentials and machine registration specific to the destination. Never re-enable a restored scheduler or connector until its target, account and sharing scope have been verified.
+
+## Maintain and recover
+
+| Question | Start with |
+| --- | --- |
+| Did the service actually process work? | `status`, `work --receipt`, the relevant Worker logs and the resulting page or source |
+| Are we missing material? | `coverage`, `freshness`, `digest` and `runbook --help` |
+| Does recall help? | `value --days 7`, `eval --from-traces --days 7`, or a reviewed gold set |
+| Is the library consistent? | `doctor` for structural checks. `doctor --semantic --fresh` and `doctor --deep --fresh` call models and report the reviewed scope. |
+| Did an event fail? | `queue triage --plan` and `queue replay --event "$EVENT" --plan` before applying any action. Compare the exact input digest. |
+| Can storage be reclaimed? | `storage --status`, `storage` and `storage --compact-history` preview the current footprint and retention plan. |
+
+Review every destructive or model-backed operation before using `--apply`, `--run`, `--repair` or `--repair-knowledge`. Use `storage --rehydrate-source "$SOURCE_ID"` or `storage --rehydrate-generation "$GENERATION"` to restore archived content. Verify references and search results again. For application rollback see [upgrades](manual-upgrade.md).

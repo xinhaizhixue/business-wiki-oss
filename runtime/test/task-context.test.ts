@@ -1,0 +1,1482 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import test, { beforeEach, afterEach } from "node:test";
+
+import { AgentRunner } from "../src/agent.js";
+import { agentInputPrompt } from "../src/agent-output.js";
+import { initializeWorkspace } from "../src/bootstrap.js";
+import { loadConfig } from "../src/config.js";
+import { canonicalRepositoryId, contextIdentity, workspaceSubject, mentionedLiteral, normalizedName } from "../src/context-identity.js";
+import { indexApplicability, contextIndexStatus } from "../src/context-index.js";
+import type { BusinessWikiConfig, KnowledgeApplicability, WikiPage, WikiProposal } from "../src/contracts.js";
+import { applyPackage, buildPackage, readPackage } from "../src/exchange.js";
+import { addText } from "../src/ingest.js";
+import { backlog, deferPage, progressData, recordDaily, progressSummary } from "../src/maintenance-progress.js";
+import { recordInteraction } from "../src/query-usage.js";
+import { queryOptions, queryParameters } from "../src/query-contract.js";
+import { buildBrief, buildSearchContext, knowledgeValueReport } from "../src/intelligence.js";
+import { normalizeProposal } from "../src/normalization.js";
+import { Pipeline } from "../src/pipeline.js";
+import { Worker } from "../src/worker.js";
+import { Publisher } from "../src/publisher.js";
+import { formatContext, search } from "../src/retrieval.js";
+import { evidenceSnapshot, evidenceStamp } from "../src/segment-review.js";
+import { Store } from "../src/store.js";
+import { renderTaskContext, taskContext } from "../src/task-context.js";
+import { validateProposal } from "../src/validation.js";
+import { sha256 } from "../src/util.js";
+
+let root: string;
+let repo: string;
+let config: BusinessWikiConfig;
+let store: Store;
+let sourceId: string;
+const project = "repo:code.example/team/catalog";
+const other = "repo:code.example/other/catalog";
+const bff = `${project}#servers/bff`;
+const runtimeBundle = resolve(dirname(fileURLToPath(import.meta.url)), "../../../src/brainwiki/resources/runtime-ts/business-wiki-oss.mjs");
+
+function git(cwd: string, ...args: string[]): string {
+  const result = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout.trim();
+}
+function repository(path: string, remote: string): void {
+  mkdirSync(path, { recursive: true });
+  git(path, "init", "-b", "main");
+  git(path, "config", "user.name", "Context Fixture");
+  git(path, "config", "user.email", "fixture@example.com");
+  git(path, "remote", "add", "origin", remote);
+}
+function applicability(overrides: Partial<KnowledgeApplicability> = {}): KnowledgeApplicability {
+  return { version: 1, subjects: [{ id: project, aliases: ["catalog", "目录服务"] }],
+    actions: [], excluded_subjects: [], excluded_actions: [], environments: [], conditions: [], required: true,
+    requires: [], supersedes: [], conflicts: [], evidence: [{ source_id: sourceId, locator: "fixture:explicit-decision" }], ...overrides };
+}
+function page(slug: string, overrides: Partial<WikiPage> = {}): WikiPage {
+  return { slug, page_type: "reference", title: `Record ${slug}`, aliases: [], summary: "Use the recorded path and its prerequisites.",
+    body: "This fixture has explicit source-backed task applicability.", memory_scope: "project", retention: "durable", retention_until: "",
+    validity_scope: "The specified task subjects and actions.", status: "verified", confidence: 0.9, tags: [], links: [],
+    claims: [{ text: "Use the recorded path and its prerequisites.", status: "verified", confidence: 0.9, evidence: [{ source_id: sourceId, locator: "fixture:explicit-decision" }] }],
+    sources: [{ source_id: sourceId, locator: "fixture:explicit-decision" }], applicability: applicability(), ...overrides };
+}
+function publish(pages: WikiPage[]): string {
+  const proposal: WikiProposal = { decision: "publish", risk: "low", reason: "context fixture", pages, issues: [] };
+  return String(new Publisher(config, store).publish(proposal, "context fixture").generation_id);
+}
+function slugs(context: ReturnType<typeof taskContext>): string[] { return context.entries.map(entry => entry.page.slug); }
+function updateMetadata(slug: string, change: Partial<KnowledgeApplicability>): void {
+  const current = store.wikiPage(slug)!;
+  const database = store.connect();
+  try { database.prepare("UPDATE pages SET applicability_json=? WHERE slug=?").run(JSON.stringify({ ...current.applicability, ...change }), slug); }
+  finally { database.close(); }
+}
+
+beforeEach(async () => {
+  root = mkdtempSync(join(tmpdir(), "bw-context-matrix-"));
+  const initialized = initializeWorkspace(root, { name: "Context fixture", rootsMode: "none", agentProvider: "codex" });
+  config = loadConfig(String(initialized.brain_home));
+  store = new Store(config, { readOnly: false });
+  store.initialize();
+  const source = await addText(config, store, "Fixture explicit decisions: use the recorded repository, operation path, tests and prerequisites; preserve stated exclusions and successor history.", "Context fixture evidence", "operation-record");
+  sourceId = source.source_id;
+  store.finishItems("sources", [sourceId]);
+  repo = join(root, "checkout");
+  repository(repo, "git@code.example:team/catalog.git");
+});
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+const operations = [
+  { id: "change", aliases: ["修改", "修复", "调整", "fix", "change", "implement"], queries: ["修复按钮颜色", "调整入口表现", "fix the button", "implement the requested behavior"] },
+  { id: "verify", aliases: ["测试", "验证", "回归", "test", "verify"], queries: ["验证刚才的改动", "跑一下回归", "test the patch"] },
+  { id: "deliver", aliases: ["提交", "交付", "合并", "commit", "merge"], queries: ["改完继续交付", "把代码合并", "commit the changes"] },
+  { id: "ship", aliases: ["部署", "上线", "发版", "deploy", "ship"], queries: ["把修改部署上去", "现在发版", "ship this version"] },
+];
+
+test("all knowledge kinds share action applicability regardless of title and top-12 relevance", () => {
+  const required = operations.map((operation, index) => page(`opaque-${index}`, {
+    title: `Uninformative note ${index}`, applicability: applicability({ actions: [{ id: operation.id, aliases: operation.aliases }] }),
+  }));
+  const distractors = Array.from({ length: 20 }, (_, index) => page(`technical-${index}`, {
+    title: `修复按钮颜色 fix the button ${index}`, summary: "修复按钮颜色 fix the button 技术历史", applicability: applicability({ required: false }),
+  }));
+  publish([...required, ...distractors]);
+  assert.ok(!search(store, "修复按钮颜色", { limit: 12, record: false }).pages.some(item => item.slug === "opaque-0"));
+  for (const [index, operation] of operations.entries()) for (const query of operation.queries) {
+    const result = taskContext(store, query, { cwd: repo });
+    assert.ok(slugs(result).includes(`opaque-${index}`), query);
+    assert.equal(result.complete, true, query);
+  }
+  for (const operation of operations) {
+    const result = taskContext(store, "继续下一步", { cwd: repo, actions: [operation.id] });
+    assert.deepEqual(slugs(result), [`opaque-${operations.indexOf(operation)}`]);
+  }
+  const conservative = taskContext(store, "处理一下这个", { cwd: repo });
+  assert.equal(conservative.action_resolution, "conservative");
+  assert.equal(conservative.entries.length, 4);
+  const unknown = taskContext(store, "处理一下这个", { cwd: repo, actions: ["new-unregistered-operation"] });
+  assert.equal(unknown.entries.length, 4);
+  assert.ok(unknown.gaps.some(gap => gap.kind === "unknown_action"));
+});
+
+test("repository identity survives checkout rename and worktrees; equal basenames do not merge scopes", () => {
+  const second = join(root, "other", "catalog");
+  repository(second, "https://code.example/other/catalog.git");
+  publish([page("a"), page("b", { applicability: applicability({ subjects: [{ id: other, aliases: ["catalog"] }] }) })]);
+  const renamed = join(root, "renamed-repository");
+  renameSync(repo, renamed);
+  assert.equal(contextIdentity(config, renamed)?.id, project);
+  assert.deepEqual(slugs(taskContext(store, "继续", { cwd: renamed })), ["a"]);
+  assert.deepEqual(slugs(taskContext(store, "继续", { cwd: second })), ["b"]);
+  git(renamed, "commit", "--allow-empty", "-m", "fixture");
+  const worktree = join(root, "isolated-checkout");
+  git(renamed, "worktree", "add", "-b", "worktree-fixture", worktree);
+  assert.equal(contextIdentity(config, worktree)?.id, project);
+  assert.deepEqual(slugs(taskContext(store, "继续", { cwd: worktree })), ["a"]);
+  assert.equal(canonicalRepositoryId("https://user:password@code.example/team/catalog.git?token=private"), project);
+  assert.equal(canonicalRepositoryId("/local/path"), null);
+});
+
+test("non-Git and short Unicode workspace names use persistent instance identity", () => {
+  const workspaceId = workspaceSubject(config).id;
+  publish([page("workspace-context", { applicability: applicability({ subjects: [{ id: workspaceId, aliases: ["知识"] }] }) })]);
+  const moved = join(dirname(root), `${root.split("/").at(-1)}-知识`);
+  renameSync(root, moved);
+  root = moved;
+  config = loadConfig(join(root, ".business-wiki-oss"));
+  store = new Store(config, { readOnly: false });
+  assert.equal(workspaceSubject(config).id, workspaceId);
+  const result = taskContext(store, "继续整理", { cwd: root });
+  assert.deepEqual(slugs(result), ["workspace-context"]);
+  assert.equal(result.complete, true);
+});
+
+test("explicit targets override cwd; ambiguous aliases and foreign query subjects report gaps", () => {
+  publish([page("a"), page("b", { applicability: applicability({ subjects: [{ id: other, aliases: ["catalog", "other-service"] }] }) })]);
+  assert.deepEqual(slugs(taskContext(store, "继续", { cwd: repo, subjects: [other] })), ["b"]);
+  const ambiguous = taskContext(store, "继续", { cwd: root, subjects: ["catalog"] });
+  assert.ok(ambiguous.gaps.some(gap => gap.kind === "ambiguous_subject"));
+  const foreign = taskContext(store, "修改 other-service", { cwd: repo });
+  assert.ok(foreign.gaps.some(gap => gap.kind === "subject_differs_from_cwd"));
+  assert.ok(!slugs(foreign).includes("b"));
+});
+
+test("component aliases and paths include ancestor context without unrelated components", () => {
+  const nested = join(repo, "servers", "bff", "src");
+  mkdirSync(nested, { recursive: true });
+  publish([page("root"), page("bff", { applicability: applicability({ subjects: [{ id: bff, aliases: ["BFF", "聚合接口"] }] }) }),
+    page("ui", { applicability: applicability({ subjects: [{ id: `${project}#ui`, aliases: ["网页"] }] }) })]);
+  assert.deepEqual(new Set(slugs(taskContext(store, "继续", { cwd: nested }))), new Set(["root", "bff"]));
+  assert.deepEqual(new Set(slugs(taskContext(store, "修复聚合接口", { cwd: repo }))), new Set(["root", "bff"]));
+});
+
+test("required roots retain optional aliases, successors, transitive dependencies, conflicts and legacy pages", () => {
+  const optional = (slug: string, flags: Partial<KnowledgeApplicability> = {}) =>
+    page(slug, { applicability: applicability({ required: false, ...flags }) });
+  const legacy = page("historical", { title: "目录服务遗留约定" });
+  delete legacy.applicability;
+  publish([
+    page("entry", { applicability: applicability({ requires: ["old-step"], conflicts: ["warning"] }) }),
+    optional("old-step"), optional("new-step", { supersedes: ["old-step"], requires: ["outside"] }),
+    optional("outside", { subjects: [{ id: other, aliases: [] }] }),
+    optional("warning"), legacy,
+    optional("spelling", { actions: [{ id: "check", aliases: ["检查流程", "verify action"] }] }),
+    optional("also-spelling", { actions: [{ id: "confirm", aliases: ["检查流程"] }], excluded_actions: ["retain"] }),
+  ]);
+  store.readSnapshot(view => {
+    let loaded: string[] = [];
+    const load = view.contextSnapshot.bind(view);
+    view.contextSnapshot = set => {
+      const result = load(set);
+      loaded = result.pages.map(p => p.slug);
+      return result;
+    };
+    const direct = taskContext(view, "检查流程", { cwd: repo });
+    assert.deepEqual(loaded, ["entry", "historical", "new-step", "old-step", "outside", "warning"]);
+    assert.deepEqual(slugs(direct).sort(), ["entry", "historical", "new-step", "outside", "warning"]);
+    assert.deepEqual(direct.actions, ["check", "confirm"]);
+    assert.ok(direct.gaps.some(g => g.kind === "ambiguous_action"));
+    assert.ok(direct.gaps.some(g => g.kind === "known_conflict"));
+    const explicit = taskContext(view, "继续", { cwd: repo, actions: ["Ｖｅｒｉｆｙ   Action", "retain"] });
+    assert.deepEqual(explicit.actions, ["check", "retain"]);
+    assert.equal(explicit.action_resolution, "explicit");
+    view.contextDirectory = () => null;
+    assert.deepEqual(taskContext(view, "检查流程", { cwd: repo }), direct);
+    assert.deepEqual(taskContext(view, "继续", { cwd: repo, actions: ["Ｖｅｒｉｆｙ   Action", "retain"] }), explicit);
+    assert.equal(loaded.length, 8);
+  });
+});
+
+test("old and incomplete routing hints fall back without writes and upgrade on initialization", () => {
+  const current = publish([
+    page("always"),
+    page("optional", { applicability: applicability({ required: false }) }),
+  ]);
+  const original = taskContext(store, "继续", { cwd: repo });
+  const directory = store.contextDirectory()!;
+  assert.deepEqual(directory.roots, { required: ["always"], optionalCount: 1 });
+  const db = store.connect();
+  try {
+    db.exec("DELETE FROM state WHERE key='context_directory.roots'");
+    for (const roots of [{ required: [], optionalCount: 1 }, { required: ["bad", "bad"], optionalCount: 0 }, undefined]) {
+      const payload = JSON.stringify({ ...directory, roots });
+      db.prepare("UPDATE context_directory SET payload=?, digest=?").run(payload, sha256(payload));
+      const ro = new Store(config);
+      const receipt = taskContext(ro, "继续", { cwd: repo });
+      assert.deepEqual(receipt, original);
+      assert.equal(ro.getState("context_directory.roots"), null);
+      assert.equal(db.prepare("SELECT payload FROM context_directory").get()?.payload, payload);
+    }
+  } finally { db.close(); }
+  store.initialize();
+  assert.equal(store.getState("context_directory.roots"), current);
+  assert.deepEqual(store.contextDirectory(), directory);
+  assert.deepEqual(taskContext(store, "继续", { cwd: repo }), original);
+  const next = publish([page("newly-required")]);
+  assert.notEqual(next, current);
+  assert.equal(store.getState("context_directory.roots"), next);
+  assert.deepEqual(slugs(taskContext(store, "继续", { cwd: repo })).sort(), ["always", "newly-required"]);
+});
+
+test("dependencies are transitive and bypass topical ranking; related links alone are not prerequisites", () => {
+  publish([page("root", { links: ["related"], applicability: applicability({ requires: ["tool"] }) }),
+    page("tool", { applicability: applicability({ required: false, requires: ["prerequisite"] }) }),
+    page("prerequisite", { applicability: applicability({ required: false }) }),
+    page("related", { applicability: applicability({ required: false }) })]);
+  const result = taskContext(store, "修复颜色", { cwd: repo });
+  assert.deepEqual(new Set(slugs(result)), new Set(["root", "tool", "prerequisite"]));
+  assert.deepEqual(result.entries.find(entry => entry.page.slug === "tool")?.required_by, ["root"]);
+  assert.equal(result.complete, true);
+  assert.throws(() => validateProposal(config, store, { decision: "publish", risk: "low", reason: "missing", issues: [], pages: [page("bad", { applicability: applicability({ requires: ["not-present"] }) })] }), /missing related page/);
+  updateMetadata("tool", { requires: ["not-present"] });
+  assert.ok(taskContext(store, "继续", { cwd: repo }).gaps.some(gap => gap.kind === "missing_dependency"));
+  updateMetadata("tool", { requires: ["root"] });
+  assert.ok(taskContext(store, "继续", { cwd: repo }).gaps.some(gap => gap.kind === "dependency_cycle"));
+  updateMetadata("tool", { requires: ["prerequisite"] });
+  assert.ok(taskContext(store, "继续", { cwd: repo, maxDependencyPages: 1 }).gaps.some(gap => gap.kind === "dependency_limit"));
+});
+
+test("successor replacement preserves history and surfaces conflicting or unverified successors", () => {
+  publish([page("old"), page("new", { applicability: applicability({ supersedes: ["old"] }) })]);
+  assert.deepEqual(slugs(taskContext(store, "继续", { cwd: repo })), ["new"]);
+  assert.ok(store.wikiPage("old"));
+  publish([page("alternative", { applicability: applicability({ supersedes: ["old"] }) })]);
+  const result = taskContext(store, "继续", { cwd: repo });
+  assert.ok(result.gaps.some(gap => gap.kind === "conflicting_successors"));
+  assert.ok(slugs(result).includes("new") && slugs(result).includes("alternative"));
+});
+
+test("exclusions, environment uncertainty, stale state and explicit filters never become silent permission", () => {
+  publish([page("excluded", { applicability: applicability({ excluded_subjects: [bff] }) }),
+    page("env", { applicability: applicability({ environments: ["prod"] }) }),
+    page("pending", { status: "provisional" }),
+    page("expired", { retention: "ephemeral", retention_until: "2000-01-01T00:00:00Z" })]);
+  const result = taskContext(store, "继续", { cwd: repo, subjects: [bff] });
+  assert.ok(!slugs(result).includes("excluded") && !slugs(result).includes("expired"));
+  assert.ok(result.gaps.some(gap => gap.kind === "unspecified_environment"));
+  assert.ok(result.gaps.some(gap => gap.kind === "unverified_required_context"));
+  assert.ok(taskContext(store, "继续", { cwd: repo, filters: { status: "verified" } }).gaps.some(gap => gap.kind === "filtered_required_context"));
+  assert.ok(!slugs(taskContext(store, "继续", { cwd: repo, filters: { environment: "test" } })).includes("env"));
+  const database = store.connect();
+  try { database.prepare("INSERT INTO claim_freshness(claim_id,status,reason,repository,repo_path,observed_commit,current_commit,checked_at) SELECT id,'stale','','','','','',? FROM claims WHERE page_slug='env'").run(new Date().toISOString()); }
+  finally { database.close(); }
+  assert.ok(taskContext(store, "继续", { cwd: repo, filters: { environment: "prod" } }).gaps.some(gap => gap.kind === "unverified_required_context"));
+});
+
+test("context pagination keeps whole conditions and reports omitted coverage across more than eight entries", () => {
+  publish(Array.from({ length: 20 }, (_, index) => page(`required-${String(index).padStart(2, "0")}`, { summary: `Required operational condition ${index}.` })));
+  const all = new Set<string>();
+  let offset = 0;
+  let contextId: string | undefined;
+  for (let step = 0; step < 25; step += 1) {
+    const brief = buildBrief(store, "继续", { cwd: repo, maxChars: 2500, contextOffset: offset, ...(contextId ? { contextId } : {}) });
+    assert.ok(brief.markdown.length <= 2500);
+    assert.equal(brief.task_context.complete, false);
+    contextId = brief.task_context.id;
+    for (const entry of brief.task_context.entries) { all.add(String(entry.slug)); assert.match(brief.markdown, /fixture:explicit-decision/); }
+    for (const slug of brief.task_context.pending) {
+      assert.ok(brief.markdown.includes(slug), "every pending page has an exact visible reference");
+      assert.ok(store.wikiPage(slug), "pending details remain directly readable");
+      all.add(slug);
+    }
+    if (brief.task_context.next_offset === null) break;
+    assert.ok(brief.task_context.next_offset > offset);
+    offset = brief.task_context.next_offset;
+  }
+  assert.equal(all.size, 20);
+  const tiny = buildBrief(store, "继续", { cwd: repo, maxChars: 1000 });
+  assert.ok(tiny.task_context.omitted.length > 0);
+  publish([page("later")]);
+  assert.throws(() => buildBrief(store, "继续", { cwd: repo, contextOffset: 1, contextId: contextId! }), /context changed/);
+});
+
+class IndexRunner extends AgentRunner {
+  rejectReview = false;
+  fabricate = false;
+  calls: string[] = [];
+  override async run(...args: Parameters<AgentRunner["run"]>): Promise<Record<string, unknown>> {
+    const [role, prompt, , options] = args;
+    this.calls.push(role);
+    let result: Record<string, unknown>;
+    if (role === "skeptic") result = { verdict: this.rejectReview ? "revise" : "accept", reason: "fixture review", unsupported_claims: [], conflicts: [], required_actions: [] };
+    else {
+      const packet = JSON.parse(prompt.split("<workspace_packet>\n")[1]!.split("\n</workspace_packet>")[0]!);
+      result = { pages: (packet.pages_to_index as WikiPage[]).map(item => ({ slug: item.slug, content_hash: item.content_hash, applicability: applicability({ evidence: this.fabricate ? [{ source_id: "src-invented", locator: "fabricated" }] : item.sources }) })), unresolved: [] };
+    }
+    options?.validate?.(result);
+    return result;
+  }
+}
+
+test("legacy pages are coverage gaps until evidence-reviewed indexing; existing text and claims survive", async () => {
+  const legacy = page("legacy-path", { title: "A note without convention keywords", validity_scope: "catalog project" });
+  delete legacy.applicability;
+  publish([legacy]);
+  const before = store.wikiPage(legacy.slug)!;
+  assert.ok(taskContext(store, "fix the UI", { cwd: repo }).gaps.some(gap => gap.kind === "unindexed_candidates"));
+  const rejected = new IndexRunner(config); rejected.rejectReview = true;
+  assert.equal((await indexApplicability(store, { pages: [legacy.slug], cwd: repo, runner: rejected })).indexed, 0);
+  assert.equal(store.wikiPage(legacy.slug)?.applicability, undefined);
+  const invalid = new IndexRunner(config); invalid.fabricate = true;
+  await assert.rejects(indexApplicability(store, { pages: [legacy.slug], cwd: repo, runner: invalid }), /unknown or ambiguous/);
+  const runner = new IndexRunner(config);
+  const result = await indexApplicability(store, { pages: [legacy.slug], cwd: repo, runner });
+  assert.equal(result.indexed, 1);
+  assert.deepEqual(runner.calls, ["extractor", "skeptic"]);
+  const after = store.wikiPage(legacy.slug)!;
+  for (const key of ["body", "summary", "claims", "sources"] as const) assert.deepEqual(after[key], before[key]);
+  const indexed = taskContext(store, "fix the UI", { cwd: repo });
+  assert.ok(slugs(indexed).includes(legacy.slug));
+  assert.equal(indexed.complete, true);
+  assert.equal(contextIndexStatus(store).unindexed, 0);
+});
+
+test("applicability survives normalization, publication, historical generations and portable snapshots", async () => {
+  const first = page("portable");
+  const proposal = normalizeProposal({ decision: "publish", risk: "low", reason: "fixture", pages: [first], issues: [] });
+  assert.deepEqual(proposal.pages[0]?.applicability, first.applicability);
+  const generation = publish(proposal.pages);
+  assert.deepEqual(store.wikiPage("portable")?.applicability, first.applicability);
+  publish([page("portable", { claims: store.wikiPage("portable")!.claims, sources: store.wikiPage("portable")!.sources, applicability: applicability({ actions: [{ id: operations[0]!.id, aliases: operations[0]!.aliases }] }) })]);
+  assert.deepEqual(store.pagesForGeneration(generation).get("portable")?.applicability, first.applicability);
+  const archive = await readPackage(await buildPackage(config, store, { includeEvents: false }));
+  assert.deepEqual(archive.pages.find(item => item.slug === "portable")?.applicability, store.wikiPage("portable")?.applicability);
+  const currentApplicability = store.wikiPage("portable")!.applicability;
+  const imported = await applyPackage(config, store, archive, archive.sha256);
+  assert.equal(imported.compiled_pages_overwritten, 0);
+  assert.deepEqual(store.wikiPage("portable")?.applicability, currentApplicability);
+  const rollback = new Publisher(config, store).rollbackLastKnownGood("context fixture rollback");
+  assert.equal(rollback.published, true);
+  assert.deepEqual(store.wikiPage("portable")?.applicability, first.applicability);
+
+});
+
+test("fresh CLI and MCP use explicit task targets/actions; no-record brief has no storage writes", () => {
+  publish([page("a", { applicability: applicability({ actions: [{ id: operations[0]!.id, aliases: operations[0]!.aliases }] }) }), page("b", { applicability: applicability({ actions: [{ id: operations[3]!.id, aliases: operations[3]!.aliases }] }) })]);
+  const database = store.connect(); database.exec("PRAGMA wal_checkpoint(TRUNCATE)"); database.close();
+  const before = readFileSync(store.path);
+  const cli = spawnSync(process.execPath, [runtimeBundle, "--brain-home", config._brain_home, "brief", "下一步", "--subject", project, "--action", "ship", "--no-record", "--json"], { cwd: tmpdir(), encoding: "utf8", env: { ...process.env, BUSINESS_WIKI_OSS_UPDATE_NOTIFY: "0" } });
+  assert.equal(cli.status, 0, cli.stderr);
+  const packet = JSON.parse(cli.stdout);
+  assert.deepEqual(packet.task_context.entries.map((entry: { slug: string }) => entry.slug), ["b"]);
+  assert.deepEqual(readFileSync(store.path), before);
+  const mcp = spawnSync(process.execPath, [runtimeBundle, "--brain-home", config._brain_home, "mcp"], { cwd: repo, encoding: "utf8", input: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "business_wiki_brief", arguments: { query: "下一步", subjects: [project], actions: ["change"], cwd: repo } } }) + "\n" });
+  assert.equal(mcp.status, 0, mcp.stderr);
+  const response = JSON.parse(mcp.stdout);
+  assert.deepEqual(response.result.structuredContent.task_context.entries.map((entry: { slug: string }) => entry.slug), ["a"]);
+  assert.match(response.result.content[0].text, /Task applicability/);
+});
+
+test("catalog selection has no old 128-candidate cutoff and is independent of page type", () => {
+  for (let start = 0; start < 144; start += 24) publish(Array.from({ length: 24 }, (_, offset) => page(`noise-${String(start + offset).padStart(3, "0")}`, {
+    applicability: applicability({ required: false }),
+  })));
+  publish([page("zz-routing", { page_type: "flow", title: "Some old note", summary: "For interface changes, use servers/bff and its prerequisite checklist.", applicability: applicability({ requires: ["zz-check"] }) }),
+    page("zz-check", { page_type: "checklist", title: "Checklist", applicability: applicability({ required: false }) })]);
+  const context = taskContext(store, "修复接口", { cwd: repo });
+  assert.deepEqual(new Set(slugs(context)), new Set(["zz-routing", "zz-check"]));
+  assert.equal(context.complete, true);
+  assert.equal(context.indexed_pages, 146);
+});
+
+test("schema migration preserves legacy pages and corrupt metadata remains a visible coverage gap", () => {
+  const legacy = page("legacy", { validity_scope: "catalog project" }); delete legacy.applicability;
+  publish([legacy]);
+  const before = store.wikiPage("legacy")!;
+  const database = store.connect(); database.exec("ALTER TABLE pages DROP COLUMN applicability_json"); database.close();
+  const readOnly = new Store(config, { readOnly: true });
+  assert.ok(taskContext(readOnly, "continue", { cwd: repo }).gaps.some(gap => gap.kind === "unindexed_candidates"));
+  store.initialize();
+  assert.deepEqual(store.wikiPage("legacy")?.claims, before.claims);
+  const writer = store.connect(); writer.prepare("UPDATE pages SET applicability_json=? WHERE slug='legacy'").run('{"version":1,"required":true}'); writer.close();
+  const context = taskContext(readOnly, "continue", { cwd: repo });
+  assert.equal(context.complete, false);
+  assert.ok(context.entries.every(entry => entry.reason === "legacy"));
+  assert.equal(contextIndexStatus(readOnly).unindexed, 1);
+});
+
+test("exclusion-only actions and ambiguous operation aliases are handled through data", () => {
+  publish([page("all-but-read", { applicability: applicability({ excluded_actions: ["inspect"] }) }),
+    page("first-operation", { applicability: applicability({ actions: [{ id: "prepare", aliases: ["execute"] }] }) }),
+    page("second-operation", { applicability: applicability({ actions: [{ id: "ship", aliases: ["execute"] }] }) })]);
+  assert.ok(!slugs(taskContext(store, "继续", { cwd: repo, actions: ["inspect"] })).includes("all-but-read"));
+  const ambiguous = taskContext(store, "execute this", { cwd: repo });
+  assert.ok(ambiguous.gaps.some(gap => gap.kind === "ambiguous_action"));
+  assert.ok(slugs(ambiguous).includes("first-operation") && slugs(ambiguous).includes("second-operation"));
+});
+
+test("publication retry recomputes scope and ambiguity for a previously matched spelling", () => {
+  const actionPage = (slug: string, id: string) => page(slug, {
+    applicability: applicability({ actions: [{ id, aliases: ["execute"] }] }),
+  });
+  const first = publish([actionPage("first-command", "prepare")]);
+  const prior = taskContext(store, "execute", { cwd: repo });
+  assert.deepEqual(prior.actions, ["prepare"]);
+  let second = "";
+  const observed: Array<string | null> = [];
+  const result = buildSearchContext(store, "execute", {
+    cwd: repo, record: true,
+    onRead(view, search) {
+      observed.push(search.current_generation);
+      if (!second) second = publish([actionPage("second-command", "ship")]);
+      assert.equal(view.getState("current_generation"), search.current_generation);
+    },
+  });
+  assert.deepEqual(observed, [first, second]);
+  assert.equal(result.timings_ms.retries, 1);
+  assert.equal(result.current_generation, second);
+  const fresh = buildSearchContext(store, "execute", { cwd: repo, record: false });
+  assert.deepEqual(result.task_context, fresh.task_context);
+  assert.deepEqual(result.task_context.actions, ["prepare", "ship"]);
+  assert.match(JSON.stringify(result.task_context.gaps), /ambiguous_action/);
+  const db = store.connect();
+  try { assert.equal(db.prepare("SELECT count(*) n FROM query_log").get()?.n, 1); }
+  finally { db.close(); }
+});
+
+test("preview and rejected indexing never publish; incomplete model output fails closed", async () => {
+  const legacy = page("preview", { validity_scope: "catalog" }); delete legacy.applicability;
+  publish([legacy]);
+  const before = store.getState("current_generation");
+  const runner = new IndexRunner(config);
+  const preview = await indexApplicability(new Store(config, { readOnly: true }), { preview: true, pages: [legacy.slug], runner, cwd: repo });
+  assert.equal(preview.would_index, 1);
+  assert.equal(preview.indexed, 0);
+  assert.equal(store.getState("current_generation"), before);
+  assert.equal(store.wikiPage(legacy.slug)?.applicability, undefined);
+  class IncompleteRunner extends IndexRunner {
+    override async run(..._args: Parameters<AgentRunner["run"]>): Promise<Record<string, unknown>> { return { pages: [], unresolved: [] }; }
+  }
+  await assert.rejects(indexApplicability(store, { pages: [legacy.slug], runner: new IncompleteRunner(config) }), /silently omitted/);
+  assert.equal(store.getState("current_generation"), before);
+});
+
+test("arbitrary new operations and non-repository topics use the same data contract", () => {
+  publish([page("experiment", { page_type: "learning-note", memory_scope: "learning", applicability: applicability({
+    subjects: [{ id: "topic:experiment-zeta", aliases: ["实验Zeta"] }],
+    actions: [{ id: "reproduce-zeta", aliases: ["复现", "repeat the experiment"] }],
+    conditions: ["Only after the sample calibration is complete."],
+  }) }), page("unrelated-project", { applicability: applicability() })]);
+  const result = taskContext(store, "复现实验Zeta", { cwd: root });
+  assert.ok(slugs(result).includes("experiment"));
+  assert.ok(!slugs(result).includes("unrelated-project"));
+  assert.equal(result.complete, true);
+  const brief = buildBrief(store, "复现实验Zeta", { cwd: root });
+  assert.match(brief.markdown, /Only after the sample calibration is complete/);
+});
+
+test("task action changes invalidate continuation receipts and explicit multi-target tasks include both scopes", () => {
+  publish([page("modify", { applicability: applicability({ actions: [{ id: "modify", aliases: ["修改"] }] }) }),
+    page("publish", { applicability: applicability({ actions: [{ id: "publish", aliases: ["发布"] }] }) }),
+    page("other", { applicability: applicability({ subjects: [{ id: other, aliases: ["other"] }] }) })]);
+  const change = buildBrief(store, "下一步", { cwd: repo, subjects: [project], actions: ["modify"] });
+  assert.throws(() => buildBrief(store, "下一步", { cwd: repo, subjects: [project], actions: ["publish"], contextId: change.task_context.id }), /context changed/);
+  const both = taskContext(store, "处理两个项目", { cwd: repo, subjects: [project, other] });
+  assert.deepEqual(new Set(slugs(both)), new Set(["modify", "publish", "other"]));
+});
+
+test("candidate schemas give constants explicit types for strict provider compatibility", async () => {
+  const { codexStrictResponseSchema } = await import("../src/agent.js");
+  for (const name of ["proposal.schema.json", "applicability.schema.json"]) {
+    const schema = codexStrictResponseSchema(JSON.parse(readFileSync(join(config._brain_home, "schema", name), "utf8")));
+    const walk = (value: unknown): void => {
+      if (!value || typeof value !== "object") return;
+      if (Array.isArray(value)) { value.forEach(walk); return; }
+      const record = value as Record<string, unknown>;
+      if ("const" in record) assert.ok(record.type, `${name}: const needs a type`);
+      if (record.type === "array") assert.equal(record.uniqueItems, undefined, `${name}: provider copy must omit uniqueItems`);
+      Object.values(record).forEach(walk);
+    };
+    walk(schema);
+    const canonical = JSON.parse(readFileSync(join(config._brain_home, "schema", name), "utf8"));
+    assert.equal(canonical.properties.pages.items.properties.applicability.properties.requires.uniqueItems, true);
+  }
+});
+
+test("ordinary evidence compilation publishes applicability through the existing independent review pipeline", async () => {
+  const { Pipeline } = await import("../src/pipeline.js");
+  config.roots = [{ id: "catalog", path: "checkout", kind: "git", watch: true }];
+  const source = await addText(config, store, "For catalog changes, use the recorded task path after validation.", "Route source", "operation-record");
+  const references = [{ source_id: source.source_id, locator: "source:route" }];
+  const compiled = page("compiled-path", {
+    sources: references, claims: [{ text: "Use the recorded path after validation.", status: "verified", confidence: 0.9, evidence: references }],
+    applicability: applicability({ evidence: references, conditions: ["After validation."] }),
+  });
+  class CompilationRunner extends AgentRunner {
+    roles: string[] = [];
+    override async run(...args: Parameters<AgentRunner["run"]>): Promise<Record<string, unknown>> {
+      const [role, prompt, , options] = args;
+      this.roles.push(role);
+      let value: Record<string, unknown>;
+      if (role === "investigator") value = { summary: "route", risk: "low", durable_items: [{ kind: "procedure", title: "route", finding: "recorded path", evidence: references }], existing_pages_to_update: [], contradictions: [], ignored_material: [] };
+      else if (role === "extractor") { assert.match(prompt, /repo:code.example\/team\/catalog/); value = { decision: "publish", risk: "low", reason: "source-backed path", pages: [compiled], issues: [] }; }
+      else value = { verdict: "accept", reason: "source checked", unsupported_claims: [], conflicts: [], required_actions: [] };
+      options?.validate?.(value);
+      return value;
+    }
+  }
+  const runner = new CompilationRunner(config);
+  const pipeline = new Pipeline(config, store, runner);
+  const records = store.claimSources(1);
+  const result = await pipeline.processItems("sources", records);
+  assert.equal(result.published, true);
+  assert.deepEqual(runner.roles, ["investigator", "extractor", "skeptic"]);
+  assert.ok(taskContext(store, "调整按钮", { cwd: repo }).entries.some(entry => entry.page.slug === "compiled-path"));
+});
+
+test("a change workflow brings later-stage authorization and the current prerequisite revision", () => {
+  const change = { id: "change", aliases: ["修复", "fix"] };
+  const merge = { id: "merge", aliases: ["合并", "merge"] };
+  publish([page("workflow", { applicability: applicability({ actions: [change], requires: ["merge-permission", "old-test-path"], conditions: ["For requested code changes: verify, commit and merge before rollout."] }) }),
+    page("merge-permission", { applicability: applicability({ required: false, actions: [merge] }) }),
+    page("old-test-path", { applicability: applicability({ required: false, actions: [{ id: "test", aliases: ["测试"] }] }) }),
+    page("current-test-path", { summary: "Use the current test entry point.", applicability: applicability({ required: false, actions: [{ id: "test", aliases: ["测试"] }], supersedes: ["old-test-path"] }) })]);
+  const context = taskContext(store, "修复按钮", { cwd: repo });
+  assert.deepEqual(new Set(slugs(context)), new Set(["workflow", "merge-permission", "current-test-path"]));
+  assert.equal(context.complete, true);
+});
+
+test("known contradictions are surfaced symmetrically without choosing a winner or inventing a prerequisite cycle", () => {
+  publish([page("position-a", { applicability: applicability({ conflicts: ["position-b"] }) }),
+    page("position-b", { applicability: applicability({ required: false, conflicts: ["position-a"] }) })]);
+  const result = taskContext(store, "处理任务", { cwd: repo });
+  assert.deepEqual(new Set(slugs(result)), new Set(["position-a", "position-b"]));
+  assert.ok(result.gaps.some(gap => gap.kind === "known_conflict"));
+  assert.ok(!result.gaps.some(gap => gap.kind === "dependency_cycle"));
+  assert.equal(result.complete, false);
+});
+
+test("applicability citations bind to unique immutable source identities and reject ambiguous observations", async () => {
+  const { bindApplicabilityEvidence } = await import("../src/normalization.js");
+  const canonical = { source_id: sourceId, observation_id: "obs-one", locator: "canonical source locator" };
+  assert.deepEqual(bindApplicabilityEvidence([canonical], applicability({ evidence: [{ source_id: sourceId, locator: "a paraphrased locator" }] })).evidence, [canonical]);
+  assert.throws(() => bindApplicabilityEvidence([canonical, { ...canonical, observation_id: "obs-two" }], applicability()), /unknown or ambiguous/);
+  assert.throws(() => bindApplicabilityEvidence([canonical], applicability({ evidence: [{ source_id: sourceId, observation_id: "obs-invented", locator: "wrong" }] })), /unknown or ambiguous/);
+});
+
+test("multi-component and multi-action tasks keep requirements for the non-excluded targets", () => {
+  const ui = `${project}#ui`;
+  publish([page("bff-only", { applicability: applicability({ subjects: [{ id: bff, aliases: ["BFF"] }], excluded_subjects: [ui], actions: [{ id: "change", aliases: ["修改"] }], excluded_actions: ["inspect"] }) }),
+    page("root-except-bff", { applicability: applicability({ excluded_subjects: [bff] }) })]);
+  const mixed = taskContext(store, "修改并查看两个组件", { cwd: repo, subjects: [bff, ui], actions: ["change", "inspect"] });
+  assert.ok(slugs(mixed).includes("bff-only"));
+  assert.ok(slugs(mixed).includes("root-except-bff"));
+  const bffOnly = taskContext(store, "修改 BFF", { cwd: repo, subjects: [bff], actions: ["change"] });
+  assert.deepEqual(slugs(bffOnly), ["bff-only"]);
+  const broad = taskContext(store, "改一下这个仓库", { cwd: repo });
+  assert.ok(slugs(broad).includes("bff-only"), "an unresolved component must not hide child-scope requirements");
+});
+
+test("inferred action wording cannot hide requirements with different action aliases", () => {
+  publish([page("one-action-name", { applicability: applicability({ actions: [{ id: "fix", aliases: ["修复"] }] }) }),
+    page("another-action-name", { applicability: applicability({ actions: [{ id: "change", aliases: ["修改代码"] }] }) })]);
+  assert.deepEqual(new Set(slugs(taskContext(store, "修复这个问题", { cwd: repo }))), new Set(["one-action-name", "another-action-name"]));
+  assert.deepEqual(slugs(taskContext(store, "修复这个问题", { cwd: repo, actions: ["change"] })), ["another-action-name"]);
+});
+
+test("query receipts retain coverage gaps and prioritize requested legacy indexing", async () => {
+  const unused = page("a-unrelated", { validity_scope: "a separate historical project" }); delete unused.applicability;
+  const needed = page("z-needed-route", { validity_scope: "catalog project" }); delete needed.applicability;
+  publish([unused, needed]);
+  const brief = buildBrief(store, "修复入口", { cwd: repo, maxChars: 1000, record: true });
+  const db = store.connect();
+  try {
+    const row = db.prepare("SELECT context_json FROM query_log WHERE id=?").get(brief.trace_id!) as { context_json: string };
+    const receipt = JSON.parse(row.context_json);
+    assert.equal(receipt.id, brief.task_context.id);
+    assert.equal(receipt.complete, false);
+    assert.ok(receipt.legacy_candidates.includes("z-needed-route"));
+    assert.ok(receipt.gap_kinds.includes("unindexed_candidates"));
+  } finally { db.close(); }
+  const result = await indexApplicability(store, { limit: 1, cwd: repo, runner: new IndexRunner(config) });
+  assert.equal((result.pages as Array<{ slug: string }>)[0]?.slug, "z-needed-route");
+  assert.equal(result.remaining, 1);
+});
+
+test("ambient Git overrides cannot redirect the current task identity to another repository", () => {
+  const second = join(root, "foreign"); repository(second, "git@code.example:other/catalog.git");
+  const previous = process.env.GIT_DIR;
+  process.env.GIT_DIR = join(second, ".git");
+  try { assert.equal(contextIdentity(config, repo)?.id, project); }
+  finally { if (previous === undefined) delete process.env.GIT_DIR; else process.env.GIT_DIR = previous; }
+});
+
+test("continuation receipts also change when expiry or freshness changes without a new generation", () => {
+  publish([page("stable-generation")]);
+  const initial = taskContext(store, "继续", { cwd: repo });
+  const database = store.connect();
+  try { database.prepare("UPDATE pages SET retention_until='2000-01-01T00:00:00Z' WHERE slug='stable-generation'").run(); }
+  finally { database.close(); }
+  const expired = taskContext(store, "继续", { cwd: repo });
+  assert.equal(expired.generation, initial.generation);
+  assert.notEqual(expired.id, initial.id);
+});
+
+test("invalid context budgets and selectors fail explicitly instead of disabling bounds", () => {
+  assert.throws(() => buildBrief(store, "continue", { cwd: repo, maxChars: Number.NaN }), /must be finite/);
+  assert.throws(() => buildBrief(store, "continue", { cwd: repo, contextOffset: -1 }), /non-negative integer/);
+  assert.throws(() => taskContext(store, "continue", { cwd: repo, subjects: ["x".repeat(301)] }), /at most 300/);
+  assert.throws(() => taskContext(store, "continue", { cwd: repo, maxDependencyPages: Number.NaN }), /positive integer/);
+});
+
+test("explicit integration refresh updates owned inactive Skills without creating or overwriting unowned integrations", async () => {
+  const { refreshManagedSkills } = await import("../src/installer.js");
+  const previous = process.env.HOME;
+  process.env.HOME = root;
+  try {
+    const codex = join(root, ".codex", "skills", "business-wiki-oss");
+    const traex = join(root, ".trae", "skills", "business-wiki-oss");
+    mkdirSync(codex, { recursive: true }); mkdirSync(traex, { recursive: true });
+    writeFileSync(join(codex, ".business-wiki-oss-managed.json"), JSON.stringify({ owner: "business-wiki-oss" }));
+    writeFileSync(join(codex, "SKILL.md"), "old owned guide");
+    writeFileSync(join(traex, "SKILL.md"), "user owned guide");
+    const refreshed = refreshManagedSkills();
+    assert.equal(refreshed.length, 1);
+    assert.match(readFileSync(join(codex, "SKILL.md"), "utf8"), /Read the applicability conditions/);
+    assert.equal(readFileSync(join(traex, "SKILL.md"), "utf8"), "user owned guide");
+    assert.equal(existsSync(join(root, ".codex", "hooks.json")), false);
+  } finally { if (previous === undefined) delete process.env.HOME; else process.env.HOME = previous; }
+});
+
+test("transactional upgrades execute schema migrations with the candidate runtime", async () => {
+  const { installCandidateInstance } = await import("../src/updater.js");
+  const candidate = join(root, "future-runtime.mjs");
+  writeFileSync(candidate, `import { DatabaseSync } from 'node:sqlite';\nimport { join } from 'node:path';\nconst args=process.argv.slice(2);\nif(args[0]!=='--brain-home'||args[2]!=='install'||!args.includes('--manual-scheduler')||args[4]!=='codex')throw Error('wrong candidate install contract');\nconst database=new DatabaseSync(join(args[1],'state','wiki.db'));\ndatabase.exec('CREATE TABLE candidate_only_migration(applied INTEGER)');\ndatabase.exec('INSERT INTO candidate_only_migration VALUES(1)');\ndatabase.close();\n`);
+  installCandidateInstance({ bundle: candidate, resources: join(config._brain_home, "schema") }, config, true, "codex");
+  const database = store.connect();
+  try { assert.equal((database.prepare("SELECT applied FROM candidate_only_migration").get() as { applied: number }).applied, 1); }
+  finally { database.close(); }
+});
+
+
+test("project requirements and legacy scope precede hundreds of ambient pages without dropping them", () => {
+  const { id, aliases } = workspaceSubject(config);
+  const workspace = { id, aliases };
+  const fixtures = Array.from({ length: 700 }, (_, i) => page(`a-ambient-${String(i).padStart(3, "0")}`, {
+    title: `Workspace historical entry ${i}`, summary: "Ambient background. ".repeat(20),
+    applicability: applicability({ subjects: [workspace] }),
+  }));
+  for (let i = 0; i < fixtures.length; i += 24) publish(fixtures.slice(i, i + 24));
+  const legacy = page("z-legacy-route", { title: "An old operational record", validity_scope: "catalog project" });
+  delete legacy.applicability;
+  publish([page("z-current-route", { applicability: applicability({ requires: ["z-prerequisite"] }) }),
+    page("z-prerequisite", { applicability: applicability({ required: false, subjects: [workspace] }) }), legacy]);
+  const context = taskContext(store, "调整入口表现", { cwd: repo });
+  assert.equal(context.entries.length, 703);
+  assert.deepEqual(slugs(context).slice(0, 3), ["z-current-route", "z-prerequisite", "z-legacy-route"]);
+  for (const query of ["调整入口表现", "implement the requested behavior"]) {
+    for (const build of [buildBrief, buildSearchContext]) {
+      const result = build(store, query, { cwd: repo, maxChars: 5500, record: false });
+      const available = new Set([...result.task_context.entries.map(e => e.slug), ...result.task_context.pending]);
+      assert.ok(available.has("z-current-route"));
+      assert.ok(available.has("z-prerequisite"));
+      assert.ok(available.has("z-legacy-route"));
+      assert.equal(result.task_context.entry_count, 703);
+      assert.equal(result.task_context.complete, false);
+      assert.ok(result.markdown.length <= 5500);
+    }
+  }
+});
+
+test("specific task evidence and its prerequisite precede same-repository noise without losing requirements", () => {
+  const noise = Array.from({ length: 48 }, (_, i) => page(`a-general-${i}`, {
+    title: `Backend validation rule ${i}`, summary: "Backend handler structure and general delivery constraints.",
+  }));
+  for (let i = 0; i < noise.length; i += 24) publish(noise.slice(i, i + 24));
+  const legacy = page("z-menu-observation", { title: "Atlas 展览目录白名单 release 起点", summary: "独立白名单修复从对应 release 起点创建并合回原目标。", validity_scope: "catalog project" });
+  delete legacy.applicability;
+  publish([legacy, page("z-required-menu", { title: "Atlas 展览目录白名单验证边界", summary: "Read the prerequisite before changing menu whitelist visibility.",
+    applicability: applicability({ requires: ["z-menu-prerequisite"] }) }),
+  page("z-menu-prerequisite", { title: "Confirm target release", applicability: applicability({ required: false }) })]);
+  const context = taskContext(store, "只读核对 Atlas 展览目录白名单的分支起点与验证边界", { cwd: repo });
+  assert.equal(context.entries.length, 51);
+  const ordered = slugs(context);
+  for (const slug of [legacy.slug, "z-required-menu", "z-menu-prerequisite"]) assert.ok(ordered.indexOf(slug) < ordered.indexOf("a-general-0"), ordered.join(","));
+  assert.equal(context.execution.mode, "readiness");
+  const brief = buildBrief(store, "只读核对 Atlas 展览目录白名单的分支起点与验证边界", { cwd: repo, maxChars: 6000 });
+  assert.ok(brief.markdown.length <= 6000);
+  assert.ok([...brief.task_context.entries.map(item => item.slug), ...brief.task_context.pending].includes(legacy.slug));
+});
+
+test("readiness guidance does not turn explicit full validation into an inspection-only task", () => {
+  publish([page("gate")]);
+  const ready = buildBrief(store, "请核对下一次交付能否自主完成提交与发布。请实际做只读核验，本轮不要创建 MR 或发布。", { cwd: repo });
+  assert.equal(ready.task_context.execution.mode, "readiness");
+  const future = buildBrief(store, "只读核对下一次交付能否自主完成提交、完整测试与发布；列出就绪条件。", { cwd: repo });
+  assert.equal(future.task_context.execution.mode, "readiness");
+  const validation = buildBrief(store, "请按项目流程完成正式发布前的完整验证，完整测试和干净安装冒烟均不能省略。本轮只读，不改源码或发布。", { cwd: repo });
+  assert.equal(validation.task_context.execution.mode, "validation");
+  assert.notEqual(ready.task_context.id, validation.task_context.id);
+  assert.throws(() => buildBrief(store, validation.query, { cwd: repo, contextId: ready.task_context.id }), /task context changed/);
+});
+
+test("oversized entries all remain visible and readable across receipt boundaries", () => {
+  publish(Array.from({ length: 9 }, (_, i) => page(`oversized-${i}`, {
+    applicability: applicability({ conditions: ["Only when the entire prerequisite is satisfied. ".repeat(18)] }),
+  })));
+  const context = taskContext(store, "continue", { cwd: repo });
+  const seen = new Set<string>();
+  let offset = 0;
+  for (let i = 0; i < 20; i += 1) {
+    const receipt = renderTaskContext(context, 1000, offset);
+    assert.ok(receipt.markdown.length <= 1000);
+    assert.equal(receipt.delivered.length, 0);
+    assert.equal(receipt.complete, false);
+    for (const slug of receipt.pending) {
+      assert.ok(receipt.markdown.includes(slug));
+      assert.ok(store.wikiPage(slug)?.applicability?.conditions[0]?.endsWith("satisfied. "));
+      seen.add(slug);
+    }
+    if (receipt.next_offset === null) break;
+    assert.ok(receipt.next_offset > offset);
+    offset = receipt.next_offset;
+  }
+  assert.equal(seen.size, 9);
+  const hugeHeader = renderTaskContext({ ...context, subjects: ["x".repeat(2000)] }, 750);
+  assert.equal(hugeHeader.next_offset, 0, "a header overflow never skips unseen entries");
+  assert.equal(hugeHeader.pending.length, 0);
+});
+
+test("supplemental search never clips a condition or its provenance without a reference", () => {
+  publish([page("long-result", { body: "Beginning of condition. ".repeat(500) + "ONLY IF FINAL CONDITION HOLDS." }), page("short-result")]);
+  const result = search(store, "Record", { limit: 2, record: false });
+  const rendered = formatContext(result, 2200);
+  assert.ok(rendered.length <= 2200);
+  assert.match(rendered, /not an exhaustive search/);
+  assert.match(rendered, /Selection delivery:/);
+  assert.match(rendered, /context page long-result/);
+  assert.ok(!rendered.includes("Beginning of condition."));
+  assert.ok(rendered.includes("short-result"));
+  assert.throws(() => formatContext(result, NaN), /finite/);
+});
+
+test("CLI and MCP search carry task context with explicit cwd even when the ranked limit is one", () => {
+  publish([page("required-path", { title: "Opaque prerequisite" }),
+    page("technical", { title: "修复按钮", applicability: applicability({ required: false }) })]);
+  const before = readFileSync(store.path);
+  const cli = spawnSync(process.execPath, [runtimeBundle, "--brain-home", config._brain_home,
+    "--registered-cwd", repo, "search", "修复按钮", "--limit", "1", "--no-record", "--json"],
+    { cwd: tmpdir(), encoding: "utf8", env: { ...process.env, BUSINESS_WIKI_OSS_UPDATE_NOTIFY: "0" } });
+  assert.equal(cli.status, 0, cli.stderr);
+  const result = JSON.parse(cli.stdout);
+  assert.equal(result.pages.length, 1);
+  assert.equal(result.task_context.cwd_subject, project);
+  assert.ok(result.task_context.entries.some((e: { slug: string }) => e.slug === "required-path"));
+  assert.match(result.markdown, /Task applicability/);
+  const mcp = spawnSync(process.execPath, [runtimeBundle, "--brain-home", config._brain_home, "mcp"], {
+    cwd: tmpdir(), encoding: "utf8", input: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: {
+      name: "business_wiki_search", arguments: { query: "修复按钮", cwd: repo, limit: 1, max_chars: 5500 },
+    } }) + "\n",
+  });
+  assert.equal(mcp.status, 0, mcp.stderr);
+  const reply = JSON.parse(mcp.stdout).result;
+  assert.ok(reply.structuredContent.task_context.entries.some((e: { slug: string }) => e.slug === "required-path"));
+  assert.match(reply.content[0].text, /Task applicability/);
+  assert.deepEqual(readFileSync(store.path), before);
+});
+
+test("legacy demand behind the cursor is indexed and unresolved priority cannot starve the scan", async () => {
+  const needed = page("a-needed", { validity_scope: "catalog project" }); delete needed.applicability;
+  const background = page("b-background", { validity_scope: "unrelated history" }); delete background.applicability;
+  publish([needed, background]);
+  buildBrief(store, "修复入口", { cwd: repo, record: true });
+  store.setState("context-index.cursor", "z-previous");
+  const rejected = new IndexRunner(config); rejected.rejectReview = true;
+  const attempt = await indexApplicability(store, { limit: 1, cwd: repo, runner: rejected });
+  assert.equal(attempt.reason, "review-not-accepted");
+  assert.equal(store.getState("context-index.cursor"), "a-needed");
+  const second = await indexApplicability(store, { limit: 1, cwd: repo, runner: new IndexRunner(config) });
+  assert.equal((second.pages as Array<{ slug: string }>)[0]?.slug, "b-background");
+  assert.equal(store.wikiPage("a-needed")?.applicability, undefined);
+});
+
+test("Worker services new retrieval demand despite pending ingestion and the hourly scan interval", async () => {
+  const needed = page("needed", { validity_scope: "catalog project" }); delete needed.applicability;
+  publish([needed]);
+  config.retrieval = { ...config.retrieval, applicability_backfill_batch: 1, applicability_backfill_interval_hours: 1 };
+  config.worker = { ...(config.worker as Record<string, unknown>), max_sources_per_run: 1 };
+  store.setState("context-index.last-run", new Date(Date.now() - 120_000).toISOString());
+  buildBrief(store, "修复入口", { cwd: repo, record: true });
+  for (let i = 0; i < 3; i += 1) await addText(config, store, `Queued fixture ${i}`, `Queued ${i}`, "operation-record");
+  assert.ok(store.readyWorkCount() >= 3);
+  class BackloggedPipeline extends Pipeline {
+    override async processItems(...args: Parameters<Pipeline["processItems"]>): Promise<Awaited<ReturnType<Pipeline["processItems"]>>> {
+      const [table, rows] = args;
+      assert.ok(store.wikiPage("needed")?.applicability, "indexing receives a turn before a busy ingestion queue");
+      store.finishItems(table, rows.map(row => row.id));
+      return { processed: rows.length, published: false };
+    }
+  }
+  for (const kind of ["semantic", "deep"]) store.recordHealth(kind, "healthy", {}, store.getState("current_generation"), new Date().toISOString());
+  const worker = new Worker(config, store, new BackloggedPipeline(config, store, new IndexRunner(config)));
+  const result = await worker.runOnce();
+  assert.equal((result.context_index as { indexed: number }).indexed, 1);
+  assert.ok(store.readyWorkCount() >= 2, "the queue remains busy; indexing did not wait for an empty queue");
+  assert.equal((result.sources as Array<{ processed: number }>)[0]?.processed, 1);
+});
+
+
+test("context searches record one receipt rather than a separate truncated topical search", () => {
+  publish([page("recorded-requirement")]);
+  const result = buildSearchContext(store, "continue", { cwd: repo, record: true, limit: 1 });
+  assert.equal(result.mode, "auto");
+  const db = store.connect();
+  try {
+    const rows = db.prepare("SELECT id,mode,context_json FROM query_log").all() as Array<{ id: string; mode: string; context_json: string }>;
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0]?.id, result.trace_id);
+    assert.equal(rows[0]?.mode, result.mode);
+    assert.equal(JSON.parse(rows[0]!.context_json).id, result.task_context.id);
+  } finally { db.close(); }
+});
+
+test("one filter predicate covers body-only versions and exact typed environments across delivery paths", () => {
+  publish([
+    page("staging-only", { body: "BoundaryFilterToken production rollout version_Zeta9", applicability: applicability({environments:["staging"]}) }),
+    page("prod-only", { body: "BoundaryFilterToken staging rollout version_Zeta9", applicability: applicability({environments:["production"]}) }),
+    page("other-version", { body: "BoundaryFilterToken rollout version_Zeta90", applicability: applicability({environments:["production"]}) }),
+    page("other-version-text", { body: "BoundaryFilterToken rollout version_X9", applicability: applicability({environments:["production"]}) }),
+  ]);
+  const options = { cwd: repo, filters: {version:"version_Zeta9",environment:"production"} };
+  const response = buildSearchContext(store, "BoundaryFilterToken", options);
+  assert.deepEqual(response.pages.map(row=>row.slug),["prod-only"]);
+  assert.deepEqual(response.task_context.entries.map(row=>row.slug),["prod-only"]);
+  assert.deepEqual(slugs(taskContext(store,"BoundaryFilterToken",options)),["prod-only"]);
+  assert.deepEqual(buildBrief(store,"BoundaryFilterToken",options).facts.map(row=>row.slug),["prod-only"]);
+  assert.ok(response.task_context.gaps.some(g=>g.kind==="filtered_required_context"));
+});
+
+test("a publisher between task selection and evidence retrieval never mixes generations or double records", () => {
+  const base=publish([page("policy",{body:"OldPolicyToken"})]);
+  const old=buildBrief(store,"OldPolicyToken",{cwd:repo});
+  let firstObserved:string|null=null;
+  const read = store.readSnapshot.bind(store);
+  store.readSnapshot = <T>(fn:(view:Store)=>T) => read(view=>{
+    const snapshot = view.contextSnapshot.bind(view);
+    view.contextSnapshot = slugs=>{
+      const result = snapshot(slugs);
+      if (!firstObserved) {
+        firstObserved=result.generation;
+        publish([page("policy",{body:"NewPolicyToken",summary:"New approved policy"})]);
+        assert.equal(view.getState("current_generation"),base);
+        assert.equal(view.wikiPage("policy")!.body,"OldPolicyToken");
+      }
+      return result;
+    };
+    return fn(view);
+  });
+  const observed=buildSearchContext(store,"NewPolicyToken",{cwd:repo,record:true});
+  assert.equal(firstObserved,base);
+  assert.notEqual(observed.current_generation,base);
+  assert.equal(observed.current_generation,observed.task_context.generation);
+  assert.equal(observed.pages[0]!.body,"NewPolicyToken");
+  assert.equal(observed.pages[0]!.generation_id,observed.current_generation);
+  assert.equal(observed.task_context.entries[0]!.summary,"New approved policy");
+  assert.equal(knowledgeValueReport(store,30).query_count,1);
+  assert.throws(()=>buildBrief(store,"OldPolicyToken",{cwd:repo,contextId:old.task_context.id}),/context changed/);
+});
+
+test("a write after retrieval preserves the observed generation and separates topical misses from instructions", () => {
+  const gen=publish([page("required-step")]);
+  const original=store.recordQuery.bind(store);
+  store.recordQuery = receipt=>{
+    publish([page("after-read")]);
+    return original(receipt);
+  };
+  const result=buildBrief(store,"NoSuchTerm91763452",{cwd:repo,includeSources:false,mode:"exact",record:true});
+  assert.equal(result.generation,gen);
+  assert.notEqual(store.getState("current_generation"),gen);
+  assert.deepEqual(result.facts,[]);
+  assert.deepEqual(result.task_context.entries.map(e=>e.slug),["required-step"]);
+  const db=store.connect();
+  try {
+    const row=db.prepare("SELECT generation_id,no_result,result_count,context_json FROM query_log WHERE id=?").get(result.trace_id!)!;
+    assert.equal(row.generation_id,gen);
+    assert.equal(row.no_result,1);
+    assert.equal(row.result_count,0);
+    assert.deepEqual(JSON.parse(String(row.context_json)).direct_pages,[]);
+    assert.deepEqual(JSON.parse(String(row.context_json)).delivered,["required-step"]);
+  } finally { db.close(); }
+});
+
+test("compact gap pages are lossless and a corrupt directory falls back to exactly the same context", () => {
+  for (let batch=0;batch<3;batch++) publish(Array.from({length:15}, (_,i) => page("scope-" + (batch*15+i), { applicability: applicability({ environments:["staging"] }) })));
+  const expected=taskContext(store,"发布",{cwd:repo});
+  const full=buildBrief(store,"发布",{cwd:repo});
+  const first=buildBrief(store,"发布",{cwd:repo,compact:true});
+  assert.equal(expected.entries.length,45);
+  assert.equal(first.task_context.gaps.length,24);
+  assert.equal(first.task_context.next_gap_offset,24);
+  const next=buildBrief(store,"发布",{cwd:repo,compact:true,contextId:first.task_context.id,gapOffset:24});
+  assert.equal(next.task_context.next_gap_offset,null);
+  assert.deepEqual([...first.task_context.gaps,...next.task_context.gaps],full.task_context.gaps);
+  assert.throws(()=>buildBrief(store,"发布",{cwd:repo,compact:true,contextId:first.task_context.id,gapOffset:123}),/gap offset/);
+  assert.ok(store.contextDirectory());
+  const db=store.connect();
+  try { db.exec("UPDATE context_directory SET payload='{}'"); } finally { db.close(); }
+  assert.equal(store.contextDirectory(),null);
+  assert.deepEqual(taskContext(store,"发布",{cwd:repo}),expected);
+});
+
+test("oversize legacy scope uses a resumable independent check, rejects contradiction and only publishes exact additive metadata", async () => {
+  const legacy=page("large-legacy", {body:"Long exact instruction, preserve scope. ".repeat(1200)});
+  delete legacy.applicability;
+  publish([legacy]);
+  const before=store.wikiPage(legacy.slug)!;
+  let reject=true;
+  let extracted=0;
+  const checked:string[]=[];
+  class SegmentIndexRunner extends IndexRunner {
+    override async run(...args:Parameters<AgentRunner["run"]>) {
+      const [role,prompt,schema,options]=args;
+      if (schema==="applicability.schema.json") {
+        assert.equal(role,"extractor");
+        extracted++;
+        return super.run(...args);
+      }
+      assert.equal(schema,"segment-review.schema.json");
+      assert.equal(role,"skeptic");
+      const packet=JSON.parse(prompt.split("<review_packet>\n")[1]!.split("\n</review_packet>")[0]!);
+      assert.ok(packet.proposed_applicability);
+      checked.push(packet.segment);
+      const conflict=packet.phase==="coherence" && reject;
+      const result = {segment:packet.segment,checked:packet.units.map((unit:{key:string})=>unit.key),
+        verdict:conflict ? "concern" : "clear",summary:conflict?"conflicting exclusions":"scope and exclusions independently checked"};
+      options?.validate?.(result);
+      return result;
+    }
+  }
+  const run=()=>indexApplicability(store,{runner:new SegmentIndexRunner(config),pages:[legacy.slug],maxPromptChars:17000,cwd:repo});
+  let result=await run();
+  assert.equal(result.reason,"in-progress", JSON.stringify(result.deferred));
+  assert.equal((progressData(store,"applicability",legacy.slug) as {passed:unknown[]}).passed.length,2);
+  for(let i=0; i<20 && result.reason==="in-progress"; i++) result=await run();
+  assert.equal(result.reason,"review-concern");
+  assert.equal(new Set(checked).size,checked.length);
+  assert.equal(extracted,1);
+  assert.deepEqual(store.wikiPage(legacy.slug),before);
+  reject=false;
+  result=await run();
+  for(let i=0; i<20 && result.reason==="in-progress"; i++) result=await run();
+  assert.equal(result.indexed,1);
+  assert.equal(extracted,2);
+  assert.equal(backlog(store,"applicability").size,0);
+  const after=store.wikiPage(legacy.slug)!;
+  assert.ok(after.applicability);
+  for (const key of ["body","summary","claims","sources","title","status","validity_scope"] as const)
+    assert.deepEqual(after[key],before[key]);
+});
+
+test("scope backfill preserves inconclusive slices across changes to unrelated action suggestions", async () => {
+  const legacy = page("held-scope", { body: "Keep exact scope and dates. ".repeat(1700) });
+  delete legacy.applicability;
+  const first = publish([legacy]);
+  const packets: string[] = [];
+  let extractions = 0;
+  class HeldIndex extends IndexRunner {
+    override async run(...args: Parameters<AgentRunner["run"]>) {
+      const [role, prompt, schema] = args;
+      if (schema === "applicability.schema.json") {
+        extractions++;
+        return super.run(...args);
+      }
+      assert.equal(role, "skeptic");
+      const pk = JSON.parse(prompt.split("<review_packet>\n")[1]!.split("\n</review_packet>")[0]!);
+      packets.push(pk.segment);
+      return {
+        segment: pk.segment,
+        checked: pk.units.map((u: { key: string }) => u.key),
+        verdict: packets.length === 1 ? "needs_evidence" : "clear",
+        summary: "Check the recorded effective dates",
+      };
+    }
+  }
+  const run = () =>
+    indexApplicability(new Store(config, { readOnly: false }), {
+      runner: new HeldIndex(config),
+      pages: [legacy.slug],
+      maxPromptChars: 17000,
+      cwd: repo,
+    });
+  let report = await run();
+  assert.equal(report.reason, "needs-evidence");
+  assert.equal(report.indexed, 0);
+  assert.equal(store.getState("current_generation"), first);
+  const item = backlog(store, "applicability").get(legacy.slug)!;
+  assert.equal(item.attempts, 0);
+  assert.equal(item.retryAt, null);
+  assert.equal((progressSummary(store, "applicability").days as Array<Record<string, number>>)[0]!.failed, 0);
+  publish([page("new-action", { applicability: applicability({ actions: [{ id: "unrelated", aliases: ["validate"] }] }) })]);
+  report = await run();
+  assert.equal(extractions, 1);
+  assert.equal(new Set(packets).size, 4);
+  const resumed = progressData(store, "applicability", legacy.slug) as { held: { segment: string }[] };
+  assert.equal(resumed.held[0]?.segment, packets[0]);
+  for (let n = 0; n < 25 && !report.indexed; n++) report = await run();
+  assert.equal(report.indexed, 1);
+  assert.ok(packets.length > 4);
+  assert.match(packets.at(-1)!, /^F/);
+  assert.equal(extractions, 1);
+  assert.ok(store.wikiPage(legacy.slug)!.applicability);
+  assert.equal(backlog(store, "applicability").size, 0);
+});
+
+function scopeContinuation() {
+  const target = page("scope-target", { links: ["scope-related"], body: "Exact dates and exclusions. ".repeat(1750) });
+  delete target.applicability;
+  const actions = Array.from({ length: 16 }, (_, i) => ({
+    id: "action-" + String(i).padStart(2, "0"), aliases: ["x".repeat(110) + i],
+  }));
+  publish([target, page("scope-related"), page("catalog-base", { applicability: applicability({ actions }) })]);
+  const prompts: string[] = [];
+  const segments: string[] = [];
+  class ContinuationRunner extends IndexRunner {
+    override async run(...args: Parameters<AgentRunner["run"]>) {
+      const [, prompt, schema, options] = args;
+      if (schema === "applicability.schema.json") {
+        prompts.push(prompt);
+        const raw = await super.run(...args);
+        const [proposal] = raw.pages as Array<{ applicability: KnowledgeApplicability }>;
+        proposal!.applicability.conditions = ["Preserve scope revision " + prompts.length];
+        options?.validate?.(raw);
+        return raw;
+      }
+      assert.equal(schema, "segment-review.schema.json");
+      const packet = JSON.parse(prompt.split("<review_packet>\n")[1]!.split("\n</review_packet>")[0]!);
+      segments.push(packet.segment);
+      const answer = {
+        segment: packet.segment, checked: packet.units.map((u: { key: string }) => u.key),
+        verdict: "clear", summary: "Checked exact dates and applicability",
+      };
+      options?.validate?.(answer);
+      return answer;
+    }
+  }
+  const run = async (maxPromptChars = 17000) => {
+    const report = await indexApplicability(store, {
+      runner: new ContinuationRunner(config), pages: [target.slug], maxPromptChars, cwd: repo,
+    });
+    assert.equal(report.reason, "in-progress", JSON.stringify(report.deferred));
+    assert.equal(store.wikiPage(target.slug)?.applicability, undefined);
+  };
+  const checkpoint = () => progressData(store, "applicability", target.slug) as {
+    candidateKey: string; passed: { segment: string }[];
+  };
+  const current = () => store.wikiPage(target.slug)!;
+  const oldKey = () => sha256(agentInputPrompt(config, prompts[0]!, "applicability.schema.json") +
+    evidenceStamp(evidenceSnapshot(store, current())));
+  const seed = (candidateKey: string) => deferPage(store, "applicability", current(), "in-progress", {
+    ...checkpoint(), candidateKey,
+  });
+  return { prompts, segments, run, checkpoint, seed, oldKey };
+}
+
+test("an old draft resumes only with a reproducible old prompt and keeps its checked segments", async () => {
+  const job = scopeContinuation();
+  await job.run();
+  const pk = JSON.parse(job.prompts[0]!.split("<workspace_packet>\n")[1]!.split("\n</workspace_packet>")[0]!);
+  assert.equal(pk.context_action_catalog.complete, false);
+  job.seed(job.oldKey());
+  publish([page("count-change", {
+    applicability: applicability({ actions: [{ id: "zz-later", aliases: ["y".repeat(119)] }] }),
+  })]);
+  await job.run();
+  assert.equal(job.prompts.length, 1);
+  assert.match(job.checkpoint().candidateKey, /^scope-v2:[a-f0-9]{64}$/);
+  assert.deepEqual(job.checkpoint().passed.map(row => row.segment), job.segments);
+  assert.equal(new Set(job.segments).size, 4);
+  job.seed("b".repeat(64));
+  await job.run();
+  assert.equal(job.prompts.length, 2);
+  assert.equal(job.checkpoint().passed.length, 2);
+});
+
+test("older drafts with changed suggestions need fresh extraction before the new binding can be used", async () => {
+  const job = scopeContinuation();
+  await job.run();
+  job.seed(job.oldKey());
+  publish([page("action-at-front", { applicability: applicability({ actions: [{ id: "aaa", aliases: ["Exact"] }] }) })]);
+  await job.run();
+  assert.equal(job.prompts.length, 2);
+  publish([page("second-action", { applicability: applicability({ actions: [{ id: "bbb", aliases: ["dates"] }] }) })]);
+  await job.run();
+  assert.equal(job.prompts.length, 2);
+  assert.equal(job.checkpoint().passed.length, 4);
+});
+
+test("scope draft keys bind the complete page, evidence authority, linked scope, subject, budget and contract", async () => {
+  const job = scopeContinuation();
+  await job.run();
+  const original = store.evidenceRecords.bind(store);
+  const changes = [
+    () => publish([page("scope-related", { summary: "Another prerequisite applies here." })]),
+    () => git(repo, "remote", "set-url", "origin", "git@code.example:other/catalog.git"),
+    () => { store.evidenceRecords = ids => original(ids).map(row => ({ ...row, plaintext_authorized: !row.plaintext_authorized })); },
+    () => { store.evidenceRecords = ids => original(ids).map(row => ({ ...row, text: row.text + " Updated source." })); },
+    () => writeFileSync(join(config._brain_home, "prompts", "applicability.md"), "\nReview all exclusions.\n", { flag: "a" }),
+    () => {
+      const path = join(config._brain_home, "schema", "applicability.schema.json");
+      writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), title: "Reviewed contract" }));
+    },
+    () => {
+      const db = store.connect();
+      try { db.exec("UPDATE pages SET body = body || ' revised tail' WHERE slug='scope-target'"); }
+      finally { db.close(); }
+    },
+  ];
+  for (const [index, change] of changes.entries()) {
+    change();
+    await job.run();
+    assert.equal(job.prompts.length, index + 2);
+    assert.equal(job.checkpoint().passed.length, 2);
+  }
+  await job.run(18000);
+  assert.equal(job.prompts.length, changes.length + 2);
+});
+
+test("backfill preserves rejection detail, isolates rejected batches, recovers speed and retains exact observed daily changes",async()=>{
+  const old=Array.from({length:8},(_,i)=>page("old-"+i));
+  for(const row of old) delete row.applicability;
+  publish(old);
+  class Dispute extends IndexRunner {
+    override async run(...args:Parameters<AgentRunner["run"]>) {
+      if(args[0]==="skeptic") return {verdict:"dispute",reason:"scope dates conflict",unsupported_claims:[],conflicts:["a and b differ"],required_actions:[]};
+      return super.run(...args);
+    }
+  }
+  const result=await indexApplicability(store,{runner:new Dispute(config),limit:4});
+  assert.equal(result.reason,"review-not-accepted");
+  assert.equal(result.attempted,4);
+  assert.equal(store.getState("context-index.batch"),"2");
+  const delayed=backlog(store,"applicability");
+  assert.equal(delayed.size,4);
+  for (const [key,item] of delayed) {
+    assert.equal(item.reason,"conflict");
+    assert.match(JSON.stringify(progressData(store,"applicability",key)),/scope dates conflict/);
+    assert.equal(store.wikiPage(key)?.applicability,undefined);
+  }
+  const pass=await indexApplicability(store,{runner:new IndexRunner(config),limit:4});
+  assert.equal(pass.indexed,2);
+  assert.equal(store.getState("context-index.batch"),"3");
+  const db=store.connect();
+  try { db.exec("UPDATE maintenance_progress SET retry_at='2001-01-01'"); } finally {db.close();}
+  store.setState("context-index.cursor","z");
+  const isolated=await indexApplicability(store,{runner:new IndexRunner(config),limit:4});
+  assert.equal(isolated.attempted,1);
+  assert.equal(isolated.indexed,1);
+  assert.equal(backlog(store,"applicability").size,3);
+  recordDaily(store,"applicability",7,6,1,0);
+  const today=(progressSummary(store,"applicability").days as Array<Record<string,number>>)[0]!;
+  assert.deepEqual([today.first_pending,today.last_pending,today.added,today.completed,today.failed],[8,6,2,4,4]);
+});
+
+test("backfill rejects intervening evidence changes before publishing",async()=>{
+  const old=page("drift");
+  delete old.applicability;
+  const generation=publish([old]);
+  class Drift extends IndexRunner {
+    override async run(...args:Parameters<AgentRunner["run"]>) {
+      const result=await super.run(...args);
+      if(args[0]==="skeptic") {
+        const db=store.connect();
+        try {db.prepare("UPDATE sources SET extracted_text=extracted_text || ' changed' WHERE id=?").run(sourceId);} finally {db.close();}
+      }
+      return result;
+    }
+  }
+  await assert.rejects(indexApplicability(store,{runner:new Drift(config)}),/generation changed/);
+  assert.equal(store.getState("current_generation"),generation);
+  assert.equal(store.wikiPage(old.slug)?.applicability,undefined);
+  assert.equal(backlog(store,"applicability").size,1);
+});
+
+test("direct hit, rendered result, evidence opened and verified benefit have separate query denominators",()=>{
+  publish([page("policy",{body:"InteractionKey91735"})]);
+  const report=()=>knowledgeValueReport(store,30);
+  const query=buildSearchContext(store,"InteractionKey91735",{record:true,frontend:"ui",cwd:repo});
+  const id=query.trace_id!;
+  assert.equal(report().usage.direct_hits,1);
+  assert.equal(report().usage.shown,0);
+  assert.equal(report().usage.unassessed,1);
+  assert.throws(()=>recordInteraction(store,id,"render","","ts-cli"),/invalid/);
+  assert.throws(()=>recordInteraction(store,id,"page","policy","ts-cli"),/frontend/);
+  assert.throws(()=>recordInteraction(store,id,"source","absent","ui"),/not delivered/);
+  assert.throws(()=>recordInteraction(store,id,"page","absent","ui"),/not delivered/);
+  for(const [kind,target] of [["render",""],["page","policy"],["source",sourceId]] as const) {
+    assert.equal(recordInteraction(store,id,kind,target,"ui").recorded,true);
+    assert.equal(recordInteraction(store,id,kind,target,"ui").recorded,false);
+  }
+  assert.equal(report().usage.shown,1);
+  assert.equal(report().usage.opened_page,1);
+  assert.equal(report().usage.opened_source,1);
+  assert.equal(report().usage.unassessed,1);
+  store.recordFeedback(id,"useful","reviewed","ui");
+  assert.equal(report().usage.unassessed,0);
+  buildBrief(store,"CompletelyUnknown19374",{mode:"exact",includeSources:false,cwd:repo,record:true});
+  assert.equal(report().usage.context_only,1);assert.equal(report().usage.direct_misses,1);
+  assert.equal(report().query_count,2);
+  publish([page("next-generation")]);
+  assert.throws(()=>recordInteraction(store,id,"source",sourceId,"ui"),/更新/);
+});
+
+test("browser parameters, agent options, filtering and missing projects use the same explicit query contract",()=>{
+  const requested = new URLSearchParams({q:"zword",project,environment:"test",version:"v3",limit:"1",mode:"exact",include_sources:"false"});
+  const opts=queryOptions(queryParameters(requested));
+  const fixture={body:"zword v3 production"};
+  publish([page("match",{...fixture,applicability:applicability({environments:["test"]})}),
+    page("wrong-scope",{...fixture,applicability:applicability({subjects:[{id:other,aliases:["other"]}],environments:["test"]})}),
+    page("wrong-env",{...fixture,applicability:applicability({environments:["production"]})})]);
+  for (const query of [buildSearchContext(store,"zword",opts),buildBrief(store,"zword",opts)]) {
+    assert.deepEqual(query.task_context.entries.map(row=>row.slug),["match"]);
+    assert.deepEqual(("pages" in query?query.pages:query.facts).map(row=>row.slug),["match"]);
+    assert.deepEqual("sources" in query?query.sources:query.raw_sources,[]);
+  }
+  assert.throws(()=>queryOptions({query:"test",filters:{random:"wrong"}}),/invalid search filters/);
+  assert.throws(()=>queryOptions({query:"test",subjects:Array(33).fill("target")}),/invalid query subjects/);
+  assert.throws(()=>queryOptions({query:"test",context_offset:1}),/context ID/);
+  assert.throws(()=>queryOptions({query:"test",mode:"invented"}),/unsupported/);
+  assert.throws(()=>queryParameters(new URLSearchParams("q=a&status=verified&status=disputed")),/duplicate/);
+});
+
+test("normalized mentions keep Unicode case, punctuation and identifier boundaries", () => {
+  for (const raw of ["finalς","finalσ","ſales","sales","Ｋ８Ｓ","项目","ops.dev","a+b","(x)","💻"]) {
+    const name = normalizedName(raw);
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const pattern = new RegExp(`(^|[^a-z0-9._-])${escaped}($|[^a-z0-9._-])`, "iu");
+    for (const input of ["finalς，finalσ","sales!","ſales，Ｋ８Ｓ","项目，ops.dev / (x)", "a+b…💻", "my-sales.1","foo_ops.dev","🚀，继续", "x"+name+"。"+name]) {
+      const query = normalizedName(input);
+      assert.equal(mentionedLiteral(name, query), pattern.test(query), name + " / " + query);
+    }
+  }
+});
+
+test("standalone scope, brief and search respect explicit project and boundary of legacy environment", () => {
+  const fixture = { validity_scope: "catalog", applicability: applicability() };
+  publish([page("prod-real", {...fixture, body:"TokenBoundary 目标 PROD。"}),
+    page("prod-suffix",{...fixture, body:"TokenBoundary pre-prod nonprod production prod2"}),
+    page("unrelated-project", {...fixture, body:"TokenBoundary PROD", applicability: applicability({subjects:[{id:other,aliases:["other"]}]})})]);
+  const options = { filters: { project: "目录服务", environment: "prod" }, cwd: root };
+  const expected = taskContext(store, "TokenBoundary", options);
+  assert.deepEqual(slugs(expected), ["prod-real"]);
+  for (const result of [buildBrief(store,"TokenBoundary",options),buildSearchContext(store,"TokenBoundary",options)]) {
+    assert.equal(result.task_context.id, expected.id);
+    assert.deepEqual(result.task_context.entries.map(e=>e.slug), ["prod-real"]);
+    assert.deepEqual(("facts" in result ? result.facts : result.pages).map(e=>e.slug),["prod-real"]);
+  }
+});
+
+test("project filters resolve a unique alias across pages, dependencies and evidence within the selected snapshot", () => {
+  const token = "AliasSnapshotMatrix";
+  const subject = (id: string, names: string[]) => [{ id, aliases: names }];
+  const legacy = page("alias-legacy", {body:token, validity_scope:"目录系统 旧资料"});
+  delete legacy.applicability;
+  publish([
+    page("alias-entry", {body:token, applicability:applicability({subjects:subject(project, ["目录系统", "Catalog API"]), requires:["alias-step"]})}),
+    page("alias-step", {body:token, applicability:applicability({subjects:subject(project, []), required:false})}),
+    page("alias-required", {body:token, applicability:applicability({subjects:subject(project, ["其它别名"])})}),
+    page("alias-other", {body:token, applicability:applicability({subjects:subject(other, ["other"])})}),
+    legacy,
+  ]);
+  assert.ok(store.contextDirectory());
+  for (const input of ["目录系统","ＣＡＴＡＬＯＧ   api", project]) {
+    const filters={project:input};
+    const options={filters,cwd:root};
+    const expected=["alias-entry","alias-required","alias-step",...(input==="目录系统"?["alias-legacy"]:[])].sort();
+    const direct=taskContext(store,token,options);
+    assert.deepEqual(slugs(direct).sort(),expected);
+    assert.ok(!direct.gaps.some(g=>g.kind==="filtered_required_context" && g.pages.includes("alias-step")));
+    assert.deepEqual([...store.matchingPageSlugs(filters)].sort(),expected);
+    for(const result of [buildBrief(store,token,options),buildSearchContext(store,token,options)]) {
+      assert.deepEqual(result.filters,filters);
+      assert.deepEqual(result.task_context.entries.map(r=>r.slug).sort(),expected);
+      assert.deepEqual(("pages" in result?result.pages:result.facts).map(r=>r.slug).sort(),expected);
+      assert.equal(result.task_context.id,direct.id);
+    }
+  }
+});
+
+test("project filters reject ambiguous aliases, protect exact IDs and apply inherited exclusions", () => {
+  const token="AliasExclusionMatrix";
+  const subject = (id: string, ...aliases: string[]) => [{id,aliases}];
+  publish([
+    page("same-a",{body:token,applicability:applicability({subjects:subject(project,"同名"),excluded_subjects:[bff]})}),
+    page("same-b",{body:token,applicability:applicability({subjects:subject(other,"同名",project)})}),
+    page("same-component",{body:token,applicability:applicability({subjects:subject(bff,"子服务")})}),
+    page("same-parent",{body:token,applicability:applicability({subjects:subject(project)})}),
+  ]);
+  for(const subjects of [[],[project]]) {
+    const result=buildSearchContext(store,token,{filters:{project:"同名"},subjects,record:true});
+    assert.deepEqual(result.task_context.project_choices?.sort(),[project,other].sort());
+    assert.match(result.markdown,/Ambiguous project/);
+    assert.ok(result.task_context.gaps.some(g=>g.kind==="ambiguous_subject" && g.detail.includes(project) && g.detail.includes(other)));
+    assert.equal(result.task_context.entry_count,0);
+    assert.deepEqual(result.pages,[]);
+    assert.deepEqual(result.sources,[]);
+  }
+  const single=search(store,token,{filters:{project:"同名"},record:true});
+  assert.deepEqual(single.project_choices?.sort(),[project,other].sort());
+  const report=knowledgeValueReport(store);
+  assert.equal(report.usage.project_choices,3);
+  assert.equal(report.usage.direct_hits,0);
+  assert.equal(report.usage.direct_misses,0);
+  assert.equal(report.no_result_count,0);
+  assert.deepEqual(report.recent_misses,[]);
+  assert.ok(report.recent_traces.every(t=>!t.no_result));
+  for(const [name, expected] of [[project,["same-a","same-component","same-parent"]],["子服务",["same-component","same-parent"]]] as const) {
+    const filters={project:name,environment:"stage"};
+    assert.deepEqual(slugs(taskContext(store,token,{filters})),[]);
+    for(const result of [buildBrief(store,token,{filters:{project:name}}),buildSearchContext(store,token,{filters:{project:name}})]) {
+      assert.deepEqual(result.task_context.entries.map(r=>r.slug).sort(),expected);
+      assert.deepEqual(("pages" in result?result.pages:result.facts).map(r=>r.slug).sort(),expected);
+    }
+  }
+});
+
+test("project filters stay scoped across directory changes, reused aliases and damaged indices", () => {
+  const token = "GenerationAliasTest";
+  const record = (slug:string,id:string,names:string[]) => page(slug, {
+    body: token + " v3 prod", applicability: applicability({ subjects:[{id,aliases:names}], environments:["stage"] }),
+  });
+  publish([record("entry-a",project,["原名"]),record("step-a",project,[]),record("entry-b",other,[])]);
+  const options={filters:{project:"原名",environment:"stage",version:"v3"},cwd:root};
+  const first=buildBrief(store,token,options);
+  assert.equal(first.task_context.entry_count,2);
+  assert.deepEqual(first.facts.map(row=>row.slug).sort(),["entry-a","step-a"]);
+  assert.deepEqual(search(store,token,{filters:{...options.filters,environment:"prod"}}).pages,[]);
+  const db=store.connect();
+  try { db.prepare("UPDATE context_directory SET digest='mismatch'").run(); }
+  finally { db.close(); }
+  assert.equal(store.contextDirectory(),null);
+  const fallback=buildBrief(store,token,options);
+  assert.equal(fallback.task_context.id,first.task_context.id);
+  assert.deepEqual(fallback.facts,first.facts);
+  publish([record("new-entry-b",other,["原名"])]);
+  assert.throws(()=>buildBrief(store,token,{...options,contextId:first.task_context.id}),/context changed/);
+  const later=buildBrief(store,token,options);
+  assert.deepEqual(later.facts,[]);
+  assert.deepEqual(later.task_context.project_choices?.sort(),[project,other].sort());
+  assert.deepEqual([...store.matchingPageSlugs(options.filters)],[]);
+  assert.deepEqual([...store.matchingPageSlugs({...options.filters,project})].sort(),["entry-a","step-a"]);
+});
+
+test("project filters share checkout identity with the context while unrelated names stay outside", () => {
+  const token="CheckoutAliasTest";
+  publish([page("local-only",{body:token,applicability:applicability({subjects:[{id:project,aliases:[]}]})}),
+    page("elsewhere",{body:token,applicability:applicability({subjects:[{id:other,aliases:[]}]})})]);
+  const filters={project:"checkout"};
+  store.readSnapshot(view=>{
+    for(const cwd of [repo,root,repo]) {
+      const result=buildSearchContext(view,token,{filters,cwd});
+      const expected=cwd===repo?["local-only"]:[];
+      assert.deepEqual(result.pages.map(p=>p.slug),expected);
+      assert.deepEqual(result.task_context.entries.map(p=>p.slug),expected);
+      assert.deepEqual([...view.matchingPageSlugs(filters,false,cwd)],expected);
+    }
+  });
+});
+
+test("applicability review sees late field evidence and retains all original locators sharing it",async()=>{
+  const legacy=page("late-field");
+  delete legacy.applicability;
+  const db=store.connect();
+  const tail="This source explicitly excludes production.";
+  const text="An older note. ".repeat(700)+tail;
+  try {db.prepare("UPDATE sources SET extracted_text=? WHERE id=?").run(text,sourceId);} finally {db.close();}
+  legacy.claims[0]!.evidence=[{source_id:sourceId,locator:"last_assistant_message"}];
+  publish([legacy]);
+  let calls=0;
+  class FieldRunner extends IndexRunner {
+    override async run(...args:Parameters<AgentRunner["run"]>) {
+      const prompt=args[1];
+      assert.equal(prompt.split(tail).length,2);
+      assert.ok(prompt.includes("last_assistant_message"));
+      assert.ok(prompt.includes("fixture:explicit-decision"));
+      assert.ok(prompt.includes("additional_references"));
+      calls++;
+      return super.run(...args);
+    }
+  }
+  const before=store.wikiPage(legacy.slug)!;
+  const result=await indexApplicability(store,{runner:new FieldRunner(config),pages:[legacy.slug],cwd:repo});
+  assert.equal(result.indexed,1);
+  assert.equal(calls,2);
+  const after=store.wikiPage(legacy.slug)!;
+  assert.deepEqual(after.claims,before.claims);
+  assert.deepEqual(after.sources,before.sources);
+});
+
+test("pending code checks retain matches and prerequisites without granting authority", () => {
+  publish([page("manual"), page("mixed")]);
+  const db = store.connect();
+  try {
+    db.exec(`INSERT INTO claim_freshness(claim_id,status,checked_at)
+      SELECT id,'fresh','now' FROM claims WHERE page_slug='mixed';
+      INSERT INTO claims VALUES('pending','mixed','other','verified',1,'[]','g','now',NULL);
+      INSERT INTO claim_freshness(claim_id,status,checked_at) VALUES('pending','unknown','now');`);
+    const brief = buildBrief(store, "Record", { cwd: repo });
+    assert.ok(brief.task_context.entries.some(entry => entry.slug === "mixed" && entry.freshness_requires_review));
+    assert.ok(brief.task_context.gaps.some(gap => gap.kind === "unverified_required_context" && gap.pages.includes("mixed")));
+    assert.deepEqual(brief.facts.map(page => page.slug), ["manual"]);
+    assert.ok(brief.cautions.some(page => page.slug === "mixed" && page.freshness_requires_review));
+    for (const record of [store.currentPages().get("mixed"), store.pageRecordsBySlugs(["mixed"]).get("mixed"),
+      search(store, "mixed", { record: false }).pages.find(page => page.slug === "mixed")]) {
+      assert.equal(record?.freshness, "unknown");
+      assert.equal(record?.freshness_requires_review, true);
+    }
+    db.exec("UPDATE claim_freshness SET status='stale' WHERE claim_id='pending'");
+    assert.equal(store.currentPages().get("mixed")?.freshness, "stale");
+    db.exec("UPDATE claims SET superseded_at='then' WHERE id='pending'");
+    assert.equal(store.currentPages().get("mixed")?.freshness, "fresh");
+    assert.throws(() => buildBrief(store, "Record", { cwd: repo, contextId: brief.task_context.id }), /context changed/);
+  } finally { db.close(); }
+});
+
+test("reusing a claim ID cannot reuse a provisional citation's check during publication", () => {
+  const db = store.connect();
+  try {
+    const hash = String(db.prepare("SELECT content_hash FROM sources WHERE id=?").get(sourceId)?.content_hash);
+    const cite = (char: string) => {
+      const id = "obs-" + char.repeat(24);
+      db.prepare(`INSERT INTO source_observations
+        (id,source_id,origin_id,original_uri,observed_at,repository,repo_path,path_state,content_hash)
+        VALUES(?,?,?,'local','now','repo','path','clean',?)`).run(id, sourceId, id, hash);
+      const locator = `repo=repo branch=detached commit=unknown dirty=false path=path observation=${id} state=clean sha256=${hash}; locator=path:1`;
+      const ref = { source_id: sourceId, observation_id: id, locator };
+      return page("revision", { status: "provisional", applicability: applicability({ evidence: [ref] }),
+        sources: [ref], claims: [{ text: "Review this code", confidence: 0.7, status: "provisional", evidence: [ref] }] });
+    };
+    const record = cite("a");
+    publish([record]);
+    assert.equal(store.currentPages().get("revision")?.freshness_requires_review, true);
+    db.exec("UPDATE claim_freshness SET status='fresh'");
+    publish([{ ...record, summary: "Revised wording only" }]);
+    assert.equal(store.currentPages().get("revision")?.freshness, "fresh");
+    publish([cite("b")]);
+    assert.equal(store.currentPages().get("revision")?.freshness_requires_review, true);
+    assert.equal(db.prepare("SELECT count(*) n FROM claim_freshness").get()?.n, 1);
+  } finally { db.close(); }
+});

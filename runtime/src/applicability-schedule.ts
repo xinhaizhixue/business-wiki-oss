@@ -1,0 +1,169 @@
+import { contextMetadata } from "./context-metadata.js";
+import { backlog, progressSummary, resolvePage } from "./maintenance-progress.js";
+import type { Store } from "./store.js";
+
+interface LegacyRow {
+  slug: string;
+  content_hash: string;
+  title: string;
+  created_at: string;
+  page_type: string;
+  status: string;
+}
+export interface IndexOptions {
+  pages?: string[];
+  limit?: number;
+  preview?: boolean;
+  busy?: boolean;
+}
+
+export function contextIndexDemand(store: Store) {
+  const scores = new Map<string, number>();
+  let requestedAt: string | null = null;
+  const db = store.connect();
+  try {
+    if (
+      db
+        .prepare("PRAGMA table_info(query_log)")
+        .all()
+        .some((column) => column.name === "context_json")
+    ) {
+      let rank = 0;
+      for (const row of db
+        .prepare(
+          "SELECT context_json,created_at FROM query_log WHERE context_json != '{}' ORDER BY created_at DESC, rowid DESC LIMIT 100",
+        )
+        .iterate()) {
+        try {
+          const trace = JSON.parse(String(row.context_json));
+          if (!Array.isArray(trace.legacy_candidates)) continue;
+          for (const slug of new Set(trace.legacy_candidates)) {
+            if (typeof slug !== "string") continue;
+            requestedAt ??= String(row.created_at);
+            scores.set(slug, (scores.get(slug) ?? 0) + 200 - rank);
+          }
+          rank++;
+        } catch {
+          /* Malformed legacy records do not influence scheduling. */
+        }
+      }
+    }
+  } finally {
+    store.release(db);
+  }
+  return { pages: [...scores.keys()], scores, requested_at: requestedAt };
+}
+
+function catalog(store: Store) {
+  const directory = store.contextDirectory();
+  if (!directory) {
+    const rows = store.contextCatalog();
+    return { total: rows.length, missing: rows.filter((page) => !contextMetadata(page.applicability)) as LegacyRow[] };
+  }
+  const db = store.connect();
+  try {
+    const missing = db
+      .prepare(
+        "SELECT slug,title,page_type,status,content_hash,created_at FROM pages WHERE slug IN (SELECT value FROM json_each(?)) ORDER BY slug",
+      )
+      .all(JSON.stringify(directory.legacy.map((item) => item.slug))) as unknown as LegacyRow[];
+    return { total: directory.indexed + directory.legacy.length, missing };
+  } finally {
+    store.release(db);
+  }
+}
+
+export function contextIndexStatus(
+  store: Store,
+  options: { offset?: number; limit?: number } = {},
+): Record<string, unknown> {
+  return store.readSnapshot((view) => {
+    const { total, missing } = catalog(view);
+    const offset = Math.max(0, Math.trunc(options.offset ?? 0));
+    const limit = Math.max(1, Math.min(100, Math.trunc(options.limit ?? 20)));
+    const oldest = missing.reduce<string | null>(
+      (date, row) => (!date || row.created_at < date ? row.created_at : date),
+      null,
+    );
+    return {
+      generation: view.getState("current_generation"),
+      offset,
+      next_offset: offset + limit < missing.length ? offset + limit : null,
+      pages: total,
+      indexed: total - missing.length,
+      unindexed: missing.length,
+      oldest_unindexed_created_at: oldest,
+      next_pages: missing.slice(offset, offset + limit).map(({ slug, title }) => ({ slug, title })),
+      cursor: view.getState("context-index.cursor"),
+      last_run: view.getState("context-index.last-run"),
+      next_batch: Number(view.getState("context-index.batch")) || null,
+      backlog: progressSummary(view, "applicability"),
+    };
+  });
+}
+
+export function indexSchedule(store: Store, options: IndexOptions) {
+  const { missing } = catalog(store);
+  const unresolved = backlog(store, "applicability");
+  const matched = new Set(missing.map((item) => item.slug));
+  if (!options.preview)
+    for (const slug of unresolved.keys()) if (!matched.has(slug)) resolvePage(store, "applicability", slug);
+  const specific = Boolean(options.pages?.length);
+  const maximum = Math.max(1, Math.min(12, Math.floor(options.limit ?? 2) || 1));
+  const adaptive = Number(store.getState("context-index.batch")) || maximum;
+  const limit = specific
+    ? maximum
+    : Math.max(1, Math.min(maximum, adaptive, options.busy ? Math.ceil(maximum / 2) : maximum));
+  const candidates = missing.filter((row) => !specific || options.pages!.includes(row.slug));
+  const ready = candidates.filter((page) => {
+    const item = unresolved.get(page.slug);
+    return specific || !item?.retryAt || item.pageHash !== page.content_hash || Date.parse(item.retryAt) <= Date.now();
+  });
+  const cursor = specific ? "" : (store.getState("context-index.cursor") ?? "");
+  const rotating = [...ready.filter((page) => page.slug > cursor), ...ready.filter((page) => page.slug <= cursor)];
+  const priorityTurn = store.getState("context-index.priority-turn") !== "background";
+  const slots = limit === 1 ? Number(priorityTurn) : Math.ceil(limit / 2);
+  const demand = contextIndexDemand(store).scores;
+  const score = (row: LegacyRow) =>
+    (demand.get(row.slug) ?? 0) +
+    (["procedure", "decision", "checklist"].includes(row.page_type) || row.status === "disputed" ? 50 : 0);
+  const priority = specific
+    ? []
+    : rotating
+        .map((row) => ({ row, score: score(row) }))
+        .filter((entry) => entry.score)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, slots)
+        .map((entry) => entry.row);
+  // Resume segmented work promptly, but never let priority or a pending
+  // multi-part task advance the sequential cursor past unseen pages.
+  const resuming = [...unresolved.values()].find(
+    (entry) =>
+      (["in-progress", "run-budget"].includes(entry.reason) ||
+        (entry.reason === "needs-evidence" && !entry.retryAt)) &&
+      ready.some((row) => row.slug === entry.slug),
+  );
+  if (resuming && priorityTurn && !specific) {
+    const entry = ready.find((row) => row.slug === resuming.slug)!;
+    const n = priority.indexOf(entry);
+    if (n > 0) priority.splice(n, 1);
+    if (n !== 0) priority.unshift(entry);
+  }
+  const urgent = priority.slice(0, slots);
+  const order = [...urgent, ...rotating.filter((row) => !urgent.includes(row))].slice(0, limit);
+  const isolated = (slug: string) => unresolved.has(slug);
+  const selected = isolated(order[0]?.slug ?? "") ? order.slice(0, 1) : order.filter((row) => !isolated(row.slug));
+  const finish = (slugs: string[], success: boolean, failed: boolean) => {
+    if (specific || options.preview || !slugs.length) return;
+    const sequential = rotating.filter((row) => slugs.includes(row.slug) && !urgent.includes(row));
+    const position = sequential.at(-1)?.slug ?? (slugs.includes(rotating[0]?.slug ?? "") ? rotating[0]?.slug : undefined);
+    if (position) store.setState("context-index.cursor", position);
+    store.setState("context-index.priority-turn", priorityTurn ? "background" : "priority");
+    if (failed || success)
+      store.setState(
+        "context-index.batch",
+        String(failed ? Math.max(1, Math.floor(limit / 2)) : Math.min(maximum, limit + 1)),
+      );
+  };
+  return { selected, limit, finish, before: missing.length, candidates: candidates.length, unresolved };
+}

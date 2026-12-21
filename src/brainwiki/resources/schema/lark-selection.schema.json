@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Business Wiki Lark evidence selection",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "selections"
+  ],
+  "properties": {
+    "selections": {
+      "type": "array",
+      "maxItems": 30,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "candidate_id",
+          "title",
+          "relevance_reason",
+          "business_tags",
+          "redact_terms"
+        ],
+        "properties": {
+          "candidate_id": {
+            "type": "string",
+            "pattern": "^candidate-[0-9]{4}$"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "relevance_reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "business_tags": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "string",
+              "maxLength": 60
+            }
+          },
+          "memory_scope": {
+            "type": "string",
+            "enum": [
+              "workspace",
+              "personal",
+              "learning",
+              "experience",
+              "reference",
+              "project"
+            ]
+          },
+          "retention": {
+            "type": "string",
+            "enum": [
+              "durable",
+              "ephemeral"
+            ]
+          },
+          "retention_until": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "redact_terms": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 100
+            }
+          }
+        }
+      }
+    }
+  }
+}
