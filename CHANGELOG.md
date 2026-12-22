@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.17-rc.1
+
+- Event replay now evaluates `fallback_used` against the provider selected for the run. Replays pinned to Codex or Claude Code report their own primary provider correctly.
+
 ## [0.9.16](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v0.9.16)
 
 First stable release of the standalone CLI and local web app.

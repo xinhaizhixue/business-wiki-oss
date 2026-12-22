@@ -37817,7 +37817,7 @@ var require_png = __commonJS({
 });
 
 // runtime/src/version.ts
-var VERSION = "0.9.16";
+var VERSION = "0.9.17-rc.1";
 
 // runtime/src/local-instance.ts
 import { lstatSync } from "node:fs";
@@ -48325,7 +48325,7 @@ var RELEASE_CHANNEL = Object.freeze({
   package: DISTRIBUTION,
   confirmed: true,
   registry: "https://registry.npmjs.org",
-  tag: "latest",
+  tag: VERSION.includes("-") ? "next" : "latest",
   gitRemote: "https://github.com/xinhaizhixue/business-wiki-oss.git"
 });
 function releaseRegistry(explicit) {
@@ -71008,6 +71008,7 @@ async function replayOriginalEvent(store, eventId, options2 = {}) {
   } while (cursor < record.text.length && windows.length < maximum);
   const runner = options2.runner ?? new AgentRunner(store.config);
   const provider = String(runner.config.agent?.provider ?? "auto");
+  const primary = providers(runner.config)[0];
   const plan = {
     event_id: record.id,
     evidence_type: record.evidence_type,
@@ -71073,7 +71074,7 @@ async function replayOriginalEvent(store, eventId, options2 = {}) {
       receipt.original_state_unchanged = originalState(store, eventId) === before2;
       receipt.attempts = attemptsFor(store, operationId, started);
       const attempts = receipt.attempts;
-      receipt.fallback_used = attempts.some((item) => item.provider !== "traex");
+      receipt.fallback_used = attempts.some((item) => item.provider !== primary);
       const tracedEveryWindow = completed.every((window2) => ["investigator", "extractor"].every((role) => attempts.some((item) => item.role === role && item.validation_status === "passed" && item.trace.window_start === window2.start_char)));
       receipt.full_record_complete = Boolean(receipt.complete && offset === 0);
       receipt.traex_complete = Boolean(receipt.full_record_complete && tracedEveryWindow && attempts.length > 0 && attempts.every((item) => item.provider === "traex" && item.cache_hit === false));

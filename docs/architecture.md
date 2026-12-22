@@ -80,8 +80,11 @@ the active library and reuses the normal compilation windows and current Wiki
 context. It takes the same Worker lease and publishes through the same gates,
 without converting the Event into a Source, resetting its queue state or rewinding
 its existing coverage. Private per-operation receipts track bounded windows and
-fresh model attempts; fallback completion and observed TraeX completion are separate
-claims. Cold-library and forced-provider stress profiles must be reported separately.
+fresh model attempts. `fallback_used` records whether any attempt used a provider
+other than the first choice for this operation, including a per-run selection.
+A replay pinned to Codex or Claude Code uses that provider as its first choice.
+`traex_complete` independently requires a fresh TraeX trace for the full record.
+Report cold-library and forced-provider stress profiles separately.
 
 ### Agent intelligence loop
 

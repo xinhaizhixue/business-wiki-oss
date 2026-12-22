@@ -776,6 +776,8 @@ business-wiki-oss queue replay --event "${EVENT_ID:?请先指定事件编号}" -
 仅为本次重跑发起新模型调用，不使用旧响应缓存。与后台 Worker 使用同一把锁，须在对应 Worker 空闲或暂停时执行。
 `--max-windows N` 限制本次窗口数量，未完成时使用回执的 `next_offset` 作为下一次 `--offset`，并继续校验同一输入指纹。
 回执中的 `complete` 表示从本次起点处理到记录末尾；`full_record_complete` 还要求本次从零开始覆盖整条原始记录。
+`fallback_used` 表示本次回放是否尝试过首选以外的适配器。使用 `--provider` 时，以本次指定的适配器为首选。
+固定使用 Codex 或 Claude Code 且全部调用均由该适配器执行时，`fallback_used` 为假。
 只有整条记录所有窗口的实际新模型调用均由 TraeX 完成时，`traex_complete` 才为真，单独续跑尾部不能据此认证前缀。
 `--provider traex` 和独立空库适用于明确需要的单适配器或冷启动压力测试，应单独标明条件，不能替代正常环境的验收结果。
 
