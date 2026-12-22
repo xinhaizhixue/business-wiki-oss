@@ -12,6 +12,8 @@ const tarball = resolve(process.argv[2] ?? '');
 if (!process.argv[2]) throw new Error('Usage: node scripts/smoke-npm.mjs PACKAGE.tgz');
 const bytes = await readFile(tarball);
 const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+const tag = manifest.publishConfig.tag;
+assert.equal(tag, manifest.version.includes('-') ? 'next' : 'latest');
 const root = await mkdtemp(join(tmpdir(), 'business-wiki-oss-npm-smoke-'));
 const env = {
   HOME: root, TMPDIR: root,
@@ -35,23 +37,26 @@ const run = (command, args, cwd = root, input) => new Promise((done, reject) => 
 });
 let registry;
 const server = createServer((req, res) => {
+  if (req.method !== 'GET') { res.writeHead(405); res.end(); return; }
   if (req.url === '/release.tgz') { res.end(bytes); return; }
   const version = { ...manifest, dist: { tarball: `${registry}/release.tgz`, integrity: `sha512-${createHash('sha512').update(bytes).digest('base64')}`, shasum: createHash('sha1').update(bytes).digest('hex') } };
   const path = decodeURIComponent(req.url ?? '');
   res.setHeader('Content-Type', 'application/json');
-  if (path === '/business-wiki-oss') res.end(JSON.stringify({ name: manifest.name, 'dist-tags': { latest: manifest.version, next: manifest.version }, versions: { [manifest.version]: version } }));
-  else if (path.startsWith('/business-wiki-oss/')) res.end(JSON.stringify(version));
+  if (path === '/' + manifest.name) res.end(JSON.stringify({ name: manifest.name, 'dist-tags': { [tag]: manifest.version }, versions: { [manifest.version]: version } }));
+  else if (path === '/' + manifest.name + '/' + tag || path === '/' + manifest.name + '/' + manifest.version) res.end(JSON.stringify(version));
   else { res.statusCode = 404; res.end('{}'); }
 });
 await new Promise(done => server.listen(0, '127.0.0.1', done));
 registry = `http://127.0.0.1:${server.address().port}`;
 env.npm_config_registry = registry;
+env.BUSINESS_WIKI_OSS_NPM_REGISTRY = registry;
 try {
-  await run('npm', ['install', '--prefix', join(root, 'global'), '--ignore-scripts', '--omit=optional', '--no-audit', '--no-fund', `--registry=${registry}`, `${manifest.name}@latest`]);
+  await run('npm', ['install', '--prefix', join(root, 'global'), '--ignore-scripts', '--omit=optional', '--no-audit', '--no-fund', `--registry=${registry}`, `${manifest.name}@${tag}`]);
   const cli = join(root, 'global', 'node_modules', 'business-wiki-oss', 'bin', 'business-wiki-oss.mjs');
   assert.match(await run(process.execPath, [cli, '--version']), new RegExp(manifest.version.replaceAll('.', '\\.')));
   const checked = JSON.parse(await run(process.execPath, [cli, 'update', '--check', '--registry', registry]));
   assert.equal(checked.source, 'npm');
+  assert.equal(checked.registry, registry);
   assert.equal(checked.available_version, manifest.version);
   const updated = JSON.parse(await run(process.execPath, [cli, 'update', '--registry', registry]));
   assert.equal(updated.installed_version, manifest.version);
@@ -59,6 +64,12 @@ try {
   assert.match(await run(installed, ['--version']), /business-wiki-oss/);
   const actualVersion = JSON.parse(await run(installed, ['version']));
   assert.equal(actualVersion.version, manifest.version);
+  assert.equal(actualVersion.release_channel, tag === 'latest' ? 'stable' : 'prerelease');
+  const current = JSON.parse(await run(installed, ['update', '--check']));
+  assert.equal(current.registry, registry);
+  assert.equal(current.installed_version, manifest.version);
+  assert.equal(current.available_version, manifest.version);
+  assert.equal(current.update_available, false);
   assert.equal((await run(actualVersion.runtime.node_executable, ['--version'])).trim(), actualVersion.runtime.node_version);
   const packageRoot = join(root, 'global', 'node_modules', 'business-wiki-oss');
   // Optional released tarball rehearsal. Use separate actual binaries, machine

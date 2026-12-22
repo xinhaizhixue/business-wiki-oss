@@ -3,10 +3,10 @@
   "source_language": "typescript",
   "runtime_dependencies": 0,
   "inputs": {
-    "package.json": "4ea94ba55868190e5e7e869d25f50c2c3525a17a0caea20b848a5d9503c0af5a",
+    "package.json": "dc1b7bb66eccc3fe10ae6dbcf3d246833f8927f17e6f653073b6186007fefe6d",
     "vite.config.ts": "5760d8750caf32cbbc6c8bce2cfe74a3a801d128257f62370ee88b5dd492af6d",
     "index.html": "6497a334798335b01389137095a3842ae031951ff7014a3814debe2e55a297d6",
-    "docs.html": "8be2ce9b42effa25ffaa869f1b5f596068583dd91b9e05a7d1f4a68c7fcb3ecb",
+    "docs.html": "37e2f958f6bf0196df54840333e2b2144148af85b18353525b254ee8bed83990",
     "lark-sharing.html": "84b48c843b77b3a48dc28a2e9882276e4b62b9ab66107e998fbe53dd1fa3efce",
     "src/app.ts": "f2eb4d05a055b2ff1f8c55e7daf3c5abf6c3e1964e2e108a4f1e176a61527b08",
     "src/display.ts": "8c851687cf304304592b99bad8397e16a519e06bf938127a23e11ff9fc21f98b",

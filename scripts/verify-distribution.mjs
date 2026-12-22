@@ -16,6 +16,7 @@ assert.equal(build.version, manifest.version);
 assert.deepEqual(manifest.bin, { [manifest.name]: "bin/" + manifest.name + ".mjs" });
 assert.equal(json(prefix + "default-config.json").distribution, manifest.name);
 assert.equal(manifest.publishConfig.registry, "https://registry.npmjs.org");
+assert.equal(manifest.publishConfig.tag, manifest.version.includes("-") ? "next" : "latest");
 assert.equal(manifest.publishConfig.access, "public");
 assert.equal(manifest.engines.node, ">=22.17");
 for (const stage of ["preinstall", "install", "postinstall", "prepare"]) {

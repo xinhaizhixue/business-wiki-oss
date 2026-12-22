@@ -37817,7 +37817,7 @@ var require_png = __commonJS({
 });
 
 // runtime/src/version.ts
-var VERSION = "0.9.16-rc.5";
+var VERSION = "0.9.16";
 
 // runtime/src/local-instance.ts
 import { lstatSync } from "node:fs";
@@ -48323,10 +48323,10 @@ import { basename as basename7, dirname as dirname15, isAbsolute as isAbsolute8,
 // runtime/src/release-channel.ts
 var RELEASE_CHANNEL = Object.freeze({
   package: DISTRIBUTION,
-  confirmed: false,
+  confirmed: true,
   registry: "https://registry.npmjs.org",
-  tag: "next",
-  gitRemote: ""
+  tag: "latest",
+  gitRemote: "https://github.com/xinhaizhixue/business-wiki-oss.git"
 });
 function releaseRegistry(explicit) {
   const selected = explicit ?? process.env.BUSINESS_WIKI_OSS_NPM_REGISTRY ?? (RELEASE_CHANNEL.confirmed ? RELEASE_CHANNEL.registry : void 0);

@@ -209,6 +209,9 @@ export async function verifyRelease(args = argumentsFor(process.argv.slice(2))) 
   receipt.finished_at = new Date().toISOString();
   receipt.duration_ms = Math.round((performance.now() - started) * 1000) / 1000;
   save();
+  if (receipt.passed) {
+    process.stdout.write(`TAP ${JSON.stringify(receipt.test_summary)}\nPackage SHA-256 ${receipt.package.sha256}\n`);
+  }
   process.stdout.write(`Validation ${receipt.passed ? 'PASS' : 'FAIL'}: ${receiptPath}\n`);
   return receipt;
 }

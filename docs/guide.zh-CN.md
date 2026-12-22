@@ -24,15 +24,21 @@ macOS 上的 Codex 桌面应用还在 `/Applications/Codex.app/Contents/Resource
 
 ## 安装
 
-按[安装指南](installation.md)从已核对的候选包或源码安装。在没有可用后台模型时，使用 `install --frontends none --manual-scheduler` 体验入库、原始证据搜索、MCP 和管理页面。要让系统整理新资料为知识页，请先选择并测试一个支持的后台适配器。
+使用 macOS 或 Linux、Node.js 22.17 及以上版本和 npm。安装[公开 npm 包](https://www.npmjs.com/package/business-wiki-oss)的最新正式版。如需固定到 [v0.9.16](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v0.9.16)，把 `@latest` 换成 `@0.9.16`。
 
+```sh
+npm install -g --ignore-scripts business-wiki-oss@latest --registry=https://registry.npmjs.org
+business-wiki-oss version
+```
 
-```bash
-cd /path/to/workspace
-business-wiki-oss init --workspace . --repos auto
-business-wiki-oss install
+在自己的工作区中初始化。没有 Git 仓库时可以直接使用下面的命令。需要自动发现仓库时，把 `--repos none` 换成 `--repos auto`。
+
+```sh
+business-wiki-oss init --workspace . --repos none
 business-wiki-oss status
 ```
+
+安装 npm 包和初始化都不会修改 Hook 或调度器。此时就可以入库、搜索原始证据和使用管理页面。要让系统自动整理知识页，先选择和测试后台编译工具，再按[安装指南](installation.md#select-integrations)显式执行 `install`。新工作区如果只想注册实例、保留手动执行，可用 `business-wiki-oss install --frontends none --manual-scheduler`，不启用会话采集或调度器。
 
 当初始化目录位于 Git 仓库内（包括链接工作树）时，`init` 会在创建知识文件前，向该目录的
 `.gitignore` 追加 `/.business-wiki-oss/`。已有规则和换行格式保持不变；重复执行 `init` 也会保留保护。
@@ -43,7 +49,7 @@ business-wiki-oss status
 可指定 `--agent codex`、`--agent traex` 或 `--agent claude`。已有实例可随时通过 `business-wiki-oss agent --provider ...`
 切换，无需重建或复制知识库数据。
 
-源码目录仅作为安装来源。配置可信更新源后，使用机器级命令 `business-wiki-oss update`，无需手动拉取源码或逐个刷新工作区。
+源码目录仅作为安装来源。请在独立工作区里保存知识，后续根据实例是否已注册选择[更新方式](#更新与恢复)。
 
 ### 后台自动选择或固定使用一个工具
 
@@ -597,8 +603,8 @@ CDN。也可以直接访问 `http://127.0.0.1:8765/docs.html`。
 # 方式一：开发机显式只监听回环地址；在本地建立 SSH 隧道
 # 开发机执行
 business-wiki-oss ui --host 127.0.0.1 --port 8765 --strict-port
-# 本地执行，<dev-host> 替换成开发机 SSH 地址
-ssh -N -L 8765:127.0.0.1:8765 <dev-user>@<dev-host>
+# 本地执行前，将 DEV_SSH 设置为开发机的 SSH 别名或 用户名@主机名
+ssh -N -L 8765:127.0.0.1:8765 "${DEV_SSH:?请先指定开发机 SSH 地址}"
 # 然后在本地浏览器打开 http://127.0.0.1:8765/
 
 # 方式二（默认）：同一内网下直接访问开发机。Business Wiki 会自动生成并持久化带令牌的访问地址
@@ -759,8 +765,10 @@ business-wiki-oss retry --quarantined --table events \
 要复核某条已经处理过的原始事件，可在当前正式知识库中重跑：
 
 ```bash
-business-wiki-oss queue replay --event evt-... --plan
-business-wiki-oss queue replay --event evt-... --run --expected-sha256 <plan中的input_sha256>
+# 先将 EVENT_ID 设置为目标事件编号，生成只读预览
+business-wiki-oss queue replay --event "${EVENT_ID:?请先指定事件编号}" --plan
+# 核对预览后，将 INPUT_SHA256 设为本次预览中的 input_sha256，确认需要重跑再执行
+business-wiki-oss queue replay --event "${EVENT_ID:?请先指定事件编号}" --run --expected-sha256 "${INPUT_SHA256:?请先核对预览摘要}"
 ```
 
 预览只读；执行会使用现有知识上下文、证据校验、独立审核及发布流程，保留原事件 ID、类型和文本，
@@ -843,13 +851,19 @@ business-wiki-oss lark setup --config-dir /path/to/native-lark/config \
 
 ```bash
 business-wiki-oss lark connect --share documents,group-chat
-business-wiki-oss lark finish --request-id <上一条回执中的请求编号>
+# 本人完成授权后，将 REQUEST_ID 设置为本次 connect 回执中的 request_id
+business-wiki-oss lark finish --request-id "${REQUEST_ID:?请先指定本次授权的请求编号}"
 business-wiki-oss lark status
-business-wiki-oss lark sharing set --private-chat off --meetings on
-business-wiki-oss lark pause
-business-wiki-oss lark resume
-business-wiki-oss lark disconnect
 ```
+
+以下管理操作按需单独执行。
+
+| 目的 | 命令 |
+| --- | --- |
+| 关闭私聊共享，开启会议共享 | `business-wiki-oss lark sharing set --private-chat off --meetings on` |
+| 暂停接入 | `business-wiki-oss lark pause` |
+| 恢复接入 | `business-wiki-oss lark resume` |
+| 解除接入 | `business-wiki-oss lark disconnect` |
 
 普通可信终端命令按配置源中经原生 CLI 验证的当前用户管理自己的设置；多人机器人会话使用
 `business-wiki-oss ui` 中的“我的飞书共享”页面，通过本人飞书授权核验后管理自己的四类选择、
@@ -944,7 +958,58 @@ Agent 的 `brief` 和上下文检索还返回 `current_directory`：明确区分
 
 ## 更新与恢复
 
-通过 `business-wiki-oss version` 核对当前运行时。候选版尚未绑定默认发布者，需显式配置可信 npm 或 Git 来源。启用后终端和界面定期提示新版本，安装必须显式执行。参阅[事务升级与回滚](manual-upgrade.md)。
+运行 `business-wiki-oss version` 查看当前运行时，运行 `business-wiki-oss instances` 核对本机当前用户已注册的实例。
+
+**只用过 `init`，没有活动实例**。在原来的 npm 安装位置重新执行[安装命令](#安装)即可更新全局 CLI，无需重新初始化。要恢复旧版 CLI，可以重新安装兼容的确切版本。请在降级前核对数据兼容性并备份。
+
+**已注册的正式版**。默认从 `https://registry.npmjs.org` 检查 `business-wiki-oss@latest`。终端和网页共用每日版本提示，只查询发布信息，不会自动安装。设置 `BUSINESS_WIKI_OSS_UPDATE_NOTIFY=0` 可以关闭提示，仍能手动检查。
+
+```sh
+business-wiki-oss instances
+business-wiki-oss update --check
+```
+
+核对来源、版本和工作区后，执行一次 `business-wiki-oss update`，统一更新本机当前用户在此发行版注册的所有活动实例。要固定版本，可先运行 `business-wiki-oss update --check --package-version 0.9.16`，确认后执行 `business-wiki-oss update --package-version 0.9.16`。手动调度模式和已有的后台工具设置会保留。
+
+**从已注册的候选版升级**。例如 `0.9.16-rc.5` 使用 `next` 标签，尚未配置默认仓库。若之前设置过 `BUSINESS_WIKI_OSS_UPDATE_REMOTE`，先在当前终端取消该变量。检查时明确指定 npm 仓库和版本。
+
+```sh
+business-wiki-oss instances
+business-wiki-oss update --check --registry https://registry.npmjs.org --package-version 0.9.16
+```
+
+确认返回的包名、来源和版本，再执行 `business-wiki-oss update --registry https://registry.npmjs.org --package-version 0.9.16`。此流程只适用于同一发行版。
+
+**验证与回滚**。更新后重启单独启动的网页服务，逐个工作区检查 `business-wiki-oss status`。需要恢复上一次受管更新时，请先阅读[中断恢复与回滚](manual-upgrade.md#interrupted-updates-and-rollback)，确认快照有效再执行 `business-wiki-oss update --rollback`。程序回滚不能代替知识库备份，也不会撤销全局 npm 安装。如果全局 npm 包较新，它仍可能运行自己的内置版本。请同时核对两个入口。
+
+```sh
+business-wiki-oss version
+"$HOME/.config/business-wiki-oss/bin/business-wiki-oss" version
+```
+
+### 通过 Git 安装与更新
+
+使用已包含编译产物的正式版标签。npm 10.9.2 通过 GitHub 地址直接全局安装时可能报 `ENOTEMPTY`。可以先克隆，将 `git rev-parse HEAD` 的结果与[发布记录](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v0.9.16)核对，再离线安装。
+
+```sh
+git clone --branch v0.9.16 --single-branch https://github.com/xinhaizhixue/business-wiki-oss.git
+cd business-wiki-oss
+git rev-parse HEAD
+npm install -g --install-links=true --ignore-scripts --offline .
+business-wiki-oss version
+```
+
+`--install-links=true` 会复制安装文件，安装后可移动源码目录。npm 11.21.3 也可以直接运行 `npm install -g --install-links=true --ignore-scripts "git+https://github.com/xinhaizhixue/business-wiki-oss.git#v0.9.16"`。
+
+已注册实例若要从 Git 受管更新，请显式指定远端和版本。
+
+```sh
+REMOTE=https://github.com/xinhaizhixue/business-wiki-oss.git
+REVISION=v0.9.16
+business-wiki-oss update --check --remote "$REMOTE" --revision "$REVISION"
+```
+
+核对返回的 `candidate_commit`，把 `REVISION` 改成已审阅的完整提交 ID，再执行 `business-wiki-oss update --remote "$REMOTE" --revision "$REVISION"`。Git 更新会在本机执行目标版本的构建和测试，务必选择可信来源。详见[升级指南](manual-upgrade.md#git-installation-and-updates)。
 
 ## 手动调度模式
 

@@ -1,6 +1,6 @@
 # User guide
 
-[First run](installation.md) · [Chinese reference manual](guide.zh-CN.md) · [Agents](agents.md) · [Troubleshooting](troubleshooting.md)
+[First run](installation.md) · [Chinese reference manual](guide.zh-CN.md) · [Agents](agents.md) · [Updates and rollback](manual-upgrade.md) · [Troubleshooting](troubleshooting.md)
 
 ## Follow a decision from source to page
 

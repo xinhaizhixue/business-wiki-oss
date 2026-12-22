@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.9.16](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v0.9.16)
+
+First stable release of the standalone CLI and local web app.
+
+- Install `business-wiki-oss` from npm. Managed installations check the public `latest` channel and support explicit versions, Git revisions and rollback.
+- Collect evidence, review knowledge changes and retrieve source-backed answers with the CLI, web UI, MCP or Agent integrations.
+- Choose automatic background compilation or pin Codex, Claude Code or TraeX for each library. Feishu and Lark collection and self-hosted federation are optional.
+- Use a local checkout for Git installation with npm 10. See the [installation guide](docs/installation.md) and [upgrade guide](docs/manual-upgrade.md).
+
 ## 0.9.16-rc.5
 
 - Display each third-party notice as one complete literal block even when it contains Markdown delimiters or relative links.
@@ -27,4 +36,4 @@ First standalone review candidate.
 - File and clipboard transfer, controlled federation over directories or HTTPS and a connector SDK.
 - Reproducible builds, an offline example, archive verification, transactional update rehearsals and generated third-party notices.
 
-The default publishing identity is pending confirmation. Hosted account and remote-library services are outside this distribution. See [the release procedure](docs/release.md) for the checks required before publication.
+Hosted account and remote-library services are outside this distribution. See [the release procedure](docs/release.md) for the checks required before publication.

@@ -6,26 +6,22 @@
 
 例如，工作室把纸质样张从东墙移到北墙，但旧布展图还在。搜索“样张”应该能找到两份资料。准备布展时，还需要确认哪条指令更新，透明片是否适用，谁在什么资料里提出了改动。你可以用[夜间花园示例](examples/night-garden/README.md)亲手验证两版原始证据如何保留。
 
-## 先跑一次示例
+## 安装与试用
 
 需要 macOS 或 Linux、Node.js 22.17 及以上版本和 npm。保存和搜索本地资料无需 Git 仓库、模型账号或飞书授权。
 
-当前为候选版本，包名和命令暂用 `business-wiki-oss`。在发布身份确定前，请用核验过的本地安装包或源码，默认更新源暂未启用。
+从 [npm 公共仓库](https://www.npmjs.com/package/business-wiki-oss) 安装并核对运行版本。要固定安装 [v0.9.16](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v0.9.16)，将 `@latest` 替换成 `@0.9.16`。
 
 ```sh
-# 在源码根目录或解包后的 package 目录运行
-node examples/night-garden/run.mjs
+npm install -g --ignore-scripts business-wiki-oss@latest --registry=https://registry.npmjs.org
+business-wiki-oss version
 ```
 
-示例在临时目录创建两个互相隔离的工作区，核对去重、新旧原文、导入预览、重复导入和只读 MCP 工具。退出时自动清理，整个过程无需调用模型。
+只想体验时，运行 `node "$(npm root -g)/business-wiki-oss/examples/night-garden/run.mjs"`。示例会核对两版原文、去重、导入预览和只读 MCP 工具，退出时自动清理两个临时工作区。
 
-## 建立自己的知识库
-
-先将 `VERIFIED_TARBALL` 设为已核验安装包的绝对路径。在一个新目录中试用。
+需要保留自己的笔记时，在新目录里建立知识库。
 
 ```sh
-npm install -g --ignore-scripts "$VERIFIED_TARBALL"
-business-wiki-oss version
 mkdir print-room && cd print-room
 business-wiki-oss init --repos none
 printf '%s\n' '纸质样张先印蓝色，晾八小时再印金色。' |
@@ -55,6 +51,21 @@ business-wiki-oss --brain-home "$PWD/.business-wiki-oss" ui --host 127.0.0.1 --o
 | 多人共同积累知识 | [飞书和国际版 Lark](docs/lark.md) 支持文档、私聊、群聊与会议。个人凭据分别管理，选择贡献的内容进入同一个库。 |
 | 在实例之间交换资料 | [导入导出](docs/guide.zh-CN.md) 先预览再应用。也可通过[联邦共享和连接器](docs/federation.md)使用目录或自托管 HTTPS 服务。 |
 | 日常维护 | [手册](docs/guide.zh-CN.md)说明纠错、冲突处理、引用核验、反馈、历史代次、存储分层、队列回放、恢复和巡检。[升级指南](docs/manual-upgrade.md)说明指定版本、事务更新和回滚。 |
+
+## 升级和回滚
+
+**只用过 `init`**，且 `business-wiki-oss instances` 没有列出活动实例时，重新运行上面的 npm 安装命令即可更新全局 CLI。知识仍保存在工作区中。安装 npm 包和 `init` 都不会启用 Hook 或调度器。
+
+**需要统一管理升级** 时，在刚初始化的工作区运行 `business-wiki-oss install --frontends none --manual-scheduler`，即可注册实例并保持手动运行，无需启用自动采集。已经执行过 `install` 的用户沿用原来的配置即可。
+
+```sh
+business-wiki-oss instances
+business-wiki-oss update --check
+```
+
+核对目标版本和工作区后，运行 `business-wiki-oss update`。这会更新**本机当前用户在此发行版注册的所有活动实例**。要指定版本，使用 `business-wiki-oss update --package-version 0.9.16`。需要恢复上一次受管更新时，使用 `business-wiki-oss update --rollback`。操作后请重启已打开的网页服务。
+
+从候选版升级、通过 Git 安装和处理更新中断，请参阅[中文手册](docs/guide.zh-CN.md#更新与恢复)和[升级指南](docs/manual-upgrade.md)。
 
 ## 数据边界
 

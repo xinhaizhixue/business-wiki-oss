@@ -6,7 +6,14 @@ Use macOS or Linux with Node.js 22.17 or later and npm. Run as your regular user
 
 ## Choose one installation source
 
-**Reviewed archive.** Compare its SHA-256 with a digest obtained through a trusted channel. Inspect the contents before running a new build. Use `shasum -a 256` on macOS or `sha256sum` on Linux.
+**Public npm package.** Use the latest stable version of [business-wiki-oss](https://www.npmjs.com/package/business-wiki-oss). For a reproducible installation, replace `@latest` with the exact version, such as `@0.9.16`.
+
+```sh
+npm install -g --ignore-scripts business-wiki-oss@latest --registry=https://registry.npmjs.org
+business-wiki-oss version
+```
+
+**Reviewed archive.** Choose the npm tarball named `business-wiki-oss-0.9.16.tgz` from [the matching release](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v0.9.16) and set `VERIFIED_TARBALL` to the absolute path of the downloaded file. Compare its SHA-256 with a digest obtained through a trusted channel. Inspect the contents before running a new build. Use `shasum -a 256` on macOS or `sha256sum` on Linux.
 
 ```sh
 tar -tzf "$VERIFIED_TARBALL"
@@ -24,7 +31,7 @@ export PATH="$PREFIX/bin:$PATH"
 business-wiki-oss version
 ```
 
-**Source checkout.** Review the revision, build the generated files and run the release checks outside the checkout. Install the file the checks audited.
+**Git checkout.** See [Git installation](manual-upgrade.md#git-installation-and-updates) for the prebuilt release tree and npm 10 compatibility. To build the source yourself instead, start in the root of a clean, trusted checkout. Review the revision, build the generated files and run the release checks outside the checkout. Install the file the checks audited.
 
 ```sh
 npm ci --ignore-scripts
@@ -36,7 +43,7 @@ npm run verify:release -- --revision HEAD --output-dir "$OUT"
 npm install -g --ignore-scripts "$OUT"/*.tgz
 ```
 
-For an explicitly trusted Git URL and a fixed revision see [Git installation](manual-upgrade.md#git-installation-and-updates). This candidate does not claim ownership of a registry name. Do not resolve a guessed name on a public registry.
+All four paths install the same command. Run `command -v business-wiki-oss` to check which executable your shell found. To run an offline demo from the default global install, use `node "$(npm root -g)/business-wiki-oss/examples/night-garden/run.mjs"`. With a private prefix, use `npm root -g --prefix "$PREFIX"` inside the command substitution.
 
 ## Create the library
 
@@ -78,6 +85,10 @@ business-wiki-oss --brain-home "$PWD/.business-wiki-oss" status
 
 Put selectors before the command. Registered paths use the deepest matching active root. Linked worktrees can resolve supported read queries without registering a new writable library. An explicit home and directory can qualify a scoped search or brief together if they agree. A conflicting registered library is rejected. Do not point an instance at another distribution's state.
 
+## Update your installation
+
+Run `business-wiki-oss instances` first. If you only used `init` and have no active registrations, reinstall `business-wiki-oss@latest` with the same npm prefix. If you used `install`, review `business-wiki-oss update --check` and apply `business-wiki-oss update` when ready to update every active instance on this machine for this user and distribution. The transaction updates the managed runtime and integrations. It leaves the global npm package in place. See [version selection, Git updates and rollback](manual-upgrade.md).
+
 ## Remove or reinstall
 
 Run `business-wiki-oss uninstall` in each registered workspace you want to disconnect. Inspect `instances` before removing the npm package. Uninstall keeps the workspace's evidence and configuration. User-created schedules and standalone copies of Skills remain yours to review. Shared native integrations remain while another installation still needs them.
@@ -90,4 +101,4 @@ npm uninstall -g business-wiki-oss
 # npm uninstall -g --prefix "$PREFIX" business-wiki-oss
 ```
 
-To return, reinstall the checked archive and run your chosen `install` in the preserved workspace. Keep a protected backup before any migration. [Recovery steps](troubleshooting.md) cover stale links, conflicting registrations and interrupted upgrades.
+To return, reinstall the npm package or a verified archive and run your chosen `install` in the preserved workspace. Keep a protected backup before any migration. [Recovery steps](troubleshooting.md) cover stale links, conflicting registrations and interrupted upgrades.

@@ -4,35 +4,51 @@ Business Wiki uses a machine launcher and a private registry of active workspace
 An update acts on every registered, active workspace in **this distribution**. A
 package install alone does not register a workspace or change its integrations.
 
-## Choose a trusted source
+## Choose the right update path
 
-The review candidate has a provisional package name. It will not install a
-package from an unconfirmed default channel. Use the reviewed tarball for first
-installation, an explicitly trusted registry for transactional npm updates, or
-the Git source below. Never install an unrelated package with the same name.
+Run `business-wiki-oss instances` to see which libraries are registered. The global npm package and the managed runtime have distinct upgrade paths.
+
+### Local use without registration
+
+If you only ran `init` and the list is empty, reinstall [business-wiki-oss](https://www.npmjs.com/package/business-wiki-oss) using your original npm prefix. There is no need to recreate your library.
 
 ```sh
-npm install -g --ignore-scripts "$VERIFIED_TARBALL"
+npm install -g --ignore-scripts business-wiki-oss@latest --registry=https://registry.npmjs.org
 business-wiki-oss version
-business-wiki-oss instances
-
-export BUSINESS_WIKI_OSS_NPM_REGISTRY="$TRUSTED_REGISTRY_URL"
-business-wiki-oss update --check
-business-wiki-oss update
 ```
 
-You can supply `--registry "$TRUSTED_REGISTRY_URL"` on a single command.
-Use HTTPS, or HTTP on loopback for a local registry. Keep credentials in the
-native npm configuration. Credentials, query parameters and fragments are
-rejected in registry URLs.
+To return to a previous CLI version, reinstall that exact compatible package version. The managed rollback command restores a transaction snapshot, so it cannot undo a standalone npm install. Before a downgrade, check data compatibility and keep a consistent backup.
 
-After the package and repository owners confirm the channel, maintainers set
-the package identity, registry, dist-tag and Git URL in
-`runtime/src/distribution.ts` and `runtime/src/release-channel.ts`, keep the
-manifest, locks and launchers consistent, then rebuild and validate the exact
-release. The configured public registry is `https://registry.npmjs.org`. The
-candidate follows `next`. A stable release should follow its published stable
-tag. With a confirmed default, the same commands work without an override.
+### Registered installations
+
+For a stable installation, the default source is `business-wiki-oss@latest` at `https://registry.npmjs.org`. Check the active workspaces and the available release first.
+
+```sh
+business-wiki-oss instances
+business-wiki-oss update --check
+```
+
+When ready, run `business-wiki-oss update` **once for the machine account**. This refreshes the managed launcher, resources and owned integrations for all active instances. It leaves the npm prefix intact. Check the launcher version and each library's [status](#transaction-and-verification). Restart any UI you launched separately.
+
+For a trusted mirror, pass `--registry "$TRUSTED_REGISTRY_URL"` to both commands that query or install the release, or set `BUSINESS_WIKI_OSS_NPM_REGISTRY`. Use HTTPS, or HTTP on loopback for a local registry. Keep credentials in the native npm configuration. Credentials, query parameters and fragments are rejected in registry URLs.
+
+### From a release candidate
+
+Earlier standalone builds such as `0.9.16-rc.5` used the `next` tag and had no default registry. For **registered** instances of `business-wiki-oss`, select the stable release explicitly. Unset `BUSINESS_WIKI_OSS_UPDATE_REMOTE` in this shell first if you previously configured Git updates.
+
+```sh
+business-wiki-oss instances
+business-wiki-oss update --check --registry https://registry.npmjs.org --package-version 0.9.16
+```
+
+Confirm the returned package, version and registry before running the transaction.
+
+```sh
+business-wiki-oss update --registry https://registry.npmjs.org --package-version 0.9.16
+"$HOME/.config/business-wiki-oss/bin/business-wiki-oss" version
+```
+
+An unregistered candidate can follow the [standalone npm path](#local-use-without-registration). These instructions apply only to the same distribution. To move knowledge between different distributions, first review the [transfer and backup options](guide.md#move-a-library).
 
 ### Version checks and explicit selection
 
@@ -45,12 +61,12 @@ change invalidates results from the previous registry.
 # Disable background notices. Explicit checks still work.
 export BUSINESS_WIKI_OSS_UPDATE_NOTIFY=0
 business-wiki-oss update --check
+VERSION=0.9.16
 business-wiki-oss update --check --package-version "$VERSION"
-business-wiki-oss update --package-version "$VERSION" --keep-update-history
 unset BUSINESS_WIKI_OSS_UPDATE_NOTIFY
 ```
 
-A selector is an exact version or a dist-tag. A default update refuses a
+After inspecting the result, use `business-wiki-oss update --package-version "$VERSION" --keep-update-history` to apply that release and keep older snapshots. A selector is an exact version or a dist-tag. A default update refuses a
 downgrade. Select an older release explicitly only after reviewing data
 compatibility. When possible use the matching rollback snapshot.
 
@@ -63,29 +79,35 @@ if the registry or the upstream source itself is untrusted.**
 
 ### Git installation and updates
 
-Choose a trusted Git repository and preferably pin the full commit ID. The
-release tree must include the matching generated runtime and UI for a direct
-npm install.
+The [official release tree](https://github.com/xinhaizhixue/business-wiki-oss/tree/v0.9.16) includes the generated runtime and UI. With npm 10.9.2, a global install from a GitHub URL can fail during Git dependency preparation with `ENOTEMPTY`, even in an empty prefix. Clone the release, compare the commit with the [release record](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v0.9.16) and install the checked-out files locally.
 
 ```sh
-npm install -g --install-links=true --ignore-scripts "git+https://${REPO_HOST_AND_PATH}.git#${REVISION}"
-business-wiki-oss update --check --remote "$TRUSTED_GIT_URL" --revision "$REVISION"
-business-wiki-oss update --remote "$TRUSTED_GIT_URL" --revision "$REVISION"
+git clone --branch v0.9.16 --single-branch https://github.com/xinhaizhixue/business-wiki-oss.git
+cd business-wiki-oss
+git rev-parse HEAD
+npm install -g --install-links=true --ignore-scripts --offline .
+business-wiki-oss version
 ```
 
-For example, `REPO_HOST_AND_PATH` has the form
-`git.example.org/maintainer/project`, without the protocol or final `.git`.
-The Git updater also accepts SSH, a local file URL and an absolute checkout
-path. Git authentication uses the user's normal Git configuration.
+`--install-links=true` copies the package into the npm prefix so the installed command can run after the checkout moves. The install step can run offline. With npm 11.21.3, you can also install directly from GitHub.
 
-A Git update checks out a temporary tree, verifies the distribution name,
-installs locked dependencies with lifecycle scripts disabled, checks types,
-builds, runs the runtime tests and verifies the actual bundle. The build and
-tests **execute code** from that revision. Inspect the source before trusting it.
-Set `BUSINESS_WIKI_OSS_UPDATE_REMOTE` to use Git repeatedly. The default
-revision for an explicit Git source is `main`. Unset that variable before
-choosing npm. Git and npm selectors cannot be combined. With no confirmed Git
-URL, `--revision` requires an explicit source.
+```sh
+npm install -g --install-links=true --ignore-scripts "git+https://github.com/xinhaizhixue/business-wiki-oss.git#v0.9.16"
+```
+
+For **managed Git updates**, use the following check. For a stronger pin, replace the tag with a reviewed full commit ID.
+
+```sh
+REMOTE=https://github.com/xinhaizhixue/business-wiki-oss.git
+REVISION=v0.9.16
+business-wiki-oss update --check --remote "$REMOTE" --revision "$REVISION"
+```
+
+Compare `candidate_commit` with the trusted commit. The update flag compares version strings, so two different commits can show the same version. To apply the checked commit, set `REVISION` to that full ID and run `business-wiki-oss update --remote "$REMOTE" --revision "$REVISION"`.
+
+A Git update checks out a temporary tree, verifies the distribution name, installs locked dependencies with lifecycle scripts disabled, checks types, builds, runs the runtime tests and verifies the actual bundle. The build and tests **execute code** from that revision. Inspect the source before trusting it.
+
+The updater also accepts SSH, a local file URL and an absolute checkout path. Git uses your normal authentication. Set `BUSINESS_WIKI_OSS_UPDATE_REMOTE` to use Git repeatedly. An explicit Git source defaults to `main`. For this stable version, `--revision` alone selects the official Git repository unless you set a remote override. Unset the Git override before choosing npm. Git and npm selectors cannot be combined.
 
 ## Transaction and verification
 
@@ -115,11 +137,12 @@ mode. An initial install still rejects missing requested tools.
 
 Restart a separately launched Web UI after an update. Check its actual process,
 port and version. Compare the npm command with the managed command, especially
-if a newer global package was installed separately.
+if a newer global package was installed separately. The npm entry point can select a newer, verified managed runtime. After rollback, a newer npm package may still run its own bundled version. Check both entry points.
 
 ```sh
 business-wiki-oss version
 business-wiki-oss instances
+"$HOME/.config/business-wiki-oss/bin/business-wiki-oss" version
 "$HOME/.config/business-wiki-oss/bin/business-wiki-oss" --registered-cwd "$PWD" status
 business-wiki-oss doctor
 business-wiki-oss collect-lark --health  # when Lark collection is configured

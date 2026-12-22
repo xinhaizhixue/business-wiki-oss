@@ -38,8 +38,14 @@ An invalid `ui-token` file prevents LAN startup. Stop that instance, preserve th
 
 局域网令牌文件异常时，先用回环地址访问。停掉对应进程，核对并私下保管旧文件。需要换发令牌时，只移走自己机器目录下的 `ui-token`，再重启。旧链接随即失效。
 
+## Which upgrade source should I use?
+
+Check `business-wiki-oss instances`. With only `init` and no active registrations, rerun the [npm install command](installation.md#choose-one-installation-source). Registered stable installations use `business-wiki-oss update --check`. If an earlier candidate reports a missing channel, [specify the registry and stable version](manual-upgrade.md#from-a-release-candidate). With npm 10.9.2, a GitHub URL install can fail with `ENOTEMPTY`. Use a [local checkout](manual-upgrade.md#git-installation-and-updates) or install directly with npm 11.21.3.
+
+先用 `business-wiki-oss instances` 检查活动实例。只用过 `init` 且没有活动实例时，重新执行 npm 安装命令即可。已注册的正式版可用 `business-wiki-oss update --check`。旧候选版提示缺少更新源时，指定 npm 仓库和正式版本号。npm 10.9.2 从 GitHub 直装报 `ENOTEMPTY` 时，请[先克隆再安装](guide.zh-CN.md#通过-git-安装与更新)，也可使用 npm 11.21.3 直装。
+
 ## Upgrade or recovery failed
 
-Stop competing updates. Preserve the original receipt, rollback directory, configuration and evidence. Use [the recovery sequence](manual-upgrade.md). A missing default feed on an unconfirmed candidate is intentional. Validate the channel owner before overriding the registry. A database backup and a program rollback serve different purposes.
+Stop competing updates. Preserve the original receipt, rollback directory, configuration and evidence. Use [the recovery sequence](manual-upgrade.md). A database backup and a program rollback serve different purposes.
 
 更新中断时请保留恢复现场，先检查事务状态。不要直接删锁、改写注册表或删除知识库。报告问题时只提供版本、平台、命令形状和经过脱敏的错误类别。

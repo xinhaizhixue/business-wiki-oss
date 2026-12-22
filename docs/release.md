@@ -6,7 +6,7 @@ A build, a locally validated package, a public release and an installation on a 
 
 1. Confirm the project name, public repository owner, npm publisher and package name. Verify the trusted repository URL, package access and private security contact. Check the code and asset distribution rights, license text, individual attributions and third-party notices.
 2. Review `runtime/src/distribution.ts` and `runtime/src/release-channel.ts`. An unconfirmed channel needs an explicitly trusted registry or Git source for updates. Only after ownership is established, set the trusted URL, tag and confirmation flag. Set repository, homepage and issue metadata in the package manifest for the confirmed repository. Check launchers, environment variables, documentation and isolation tests if the identity changes.
-3. Synchronize the root, runtime and UI versions, both lockfiles and `runtime/src/version.ts`. Choose the release tag explicitly. A candidate uses `next`. Review the release notes. Use a new package version for any changed artifact.
+3. Synchronize the root, runtime and UI versions, both lockfiles and `runtime/src/version.ts`. Choose the release tag explicitly. Use `latest` for a stable version and `next` for a public prerelease. Match the manifest and the runtime release channel. Review the release notes. Use a new package version for any changed artifact.
 4. Audit dependency origins and licenses. Rebuild with Node.js 22.17 and npm 10.9.2 for cross-platform comparisons. Edit source files, rebuild, run `npm run notices` and inspect all resulting changes. Verify the embedded PDFium digest against its documented origin before updating it.
 5. Use only synthetic data, temporary workspaces and isolated accounts. Check source, all Git refs intended for release, metadata, generated assets, documentation and the actual archive for private information. Do not put private receipts into the distributed tree.
 
@@ -34,7 +34,7 @@ gitleaks dir "$OUT/expanded" --redact=100 --ignore-gitleaks-allow
 
 Inspect `validation.json` and each stage exit. Require a clean tree, a complete test run with zero failures, skips or cancellations, correct file modes, matching archive bytes, package SHA-256, npm integrity and a successful clean installation. Compare archives across systems and investigate any difference.
 
-For two real release versions, set `PREVIOUS_TARBALL` to the prior verified archive. For a first rehearsal of RC 2 or later the script can instead build a separate, lower-numbered fixture from the same source. Record which path you used.
+For the release rehearsal, set `PREVIOUS_TARBALL` to the previous verified archive. The CI workflow also exercises the upgrade path using a synthetic earlier version built from the same source. Record which pair you used in each run.
 
 ```sh
 node scripts/rehearse-upgrades.mjs "$ARCHIVE" --with-git --previous "$PREVIOUS_TARBALL"
@@ -47,10 +47,26 @@ Check the browser, all enabled adapters, explicit capture, managed and manual sc
 Only continue after review and separate approval to publish. Rebuild and rerun the fixed-revision checks after any metadata, identity, license, source or channel change. Record the approved commit and archive digest together. Use that exact archive for registry publication. Do not run a second pack from a mutable directory.
 
 ```sh
-# Local preview of the already audited tarball
-npm publish "$ARCHIVE" --dry-run --ignore-scripts --access public --tag next --registry https://registry.npmjs.org/
+# Prepare the stable release from the exact file produced above.
+REGISTRY=https://registry.npmjs.org/
+npm whoami --registry "$REGISTRY"
+npm publish "$ARCHIVE" --dry-run --ignore-scripts --access public --tag latest --registry "$REGISTRY"
+shasum -a 256 "$ARCHIVE"
 ```
 
-For an approved public candidate, use the authorized npm publishing identity and the same arguments without `--dry-run`. Tag the reviewed Git commit and link its release notes to the matching package and checksums. Publish no private test logs, account data or raw installation receipts. A stable release requires an explicit stable tag decision.
+Confirm the final commit on the default branch and its CI results. Publish the audited archive with the authorized npm account by removing `--dry-run` from the preview. For a prerelease, preview and publish with `--tag next` instead. Complete any interactive npm verification yourself. Keep login credentials and verification codes out of logs and the repository.
+
+Use an exact version to query the registry and verify the returned archive before creating the GitHub Release.
+
+```sh
+VERSION="$(node -p "require('./package.json').version")"
+npm view "business-wiki-oss@$VERSION" version maintainers dist.integrity dist.tarball --registry "$REGISTRY"
+npm dist-tag ls business-wiki-oss --registry "$REGISTRY"
+mkdir "$OUT/download"
+npm pack "business-wiki-oss@$VERSION" --ignore-scripts --registry "$REGISTRY" --pack-destination "$OUT/download"
+cmp "$ARCHIVE" "$OUT/download/$(basename "$ARCHIVE")"
+```
+
+Tag the verified commit as `v<VERSION>`. Attach the same npm tarball and a SHA-256 checksum file using only asset basenames. Link to the package and the installation and upgrade guides. Mark preview versions as prereleases. Do not publish private test logs, account data or raw installation receipts.
 
 Read back the remote revision, package owner, tag, version, integrity and file list. Download the public package into a fresh directory, compare its digest, install in a clean account and rerun the user workflow and update check. Record the actual version reported by the owned launcher. If the release is faulty, stop promotion, preserve evidence, notify affected users through the agreed channel and follow the [recovery procedure](manual-upgrade.md).

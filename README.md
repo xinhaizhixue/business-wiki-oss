@@ -6,24 +6,22 @@
 
 Suppose a print studio moves a proof to another wall. An old drawing still shows the previous location. A search should find both records. A task brief should distinguish the current rule from the old one, show that it applies only to paper samples and let you inspect the underlying note. Try the [Night Garden exercise](examples/night-garden/README.md) to follow both source revisions without a model.
 
-## Try it in a minute
+## Install and try it
 
-Use **macOS or Linux, Node.js 22.17+ and npm**. A workspace can be an empty directory. No Git repository, model subscription or collaboration account is required to store and search source material.
+Use **macOS or Linux, Node.js 22.17+ and npm**. You can store and search local sources without Git, a model subscription or a collaboration account.
 
-This tree is a release candidate. The provisional npm and CLI name is `business-wiki-oss`. Install a verified local archive or use this checkout. The candidate has no trusted default update feed until the publisher is confirmed.
+Install the [public npm package](https://www.npmjs.com/package/business-wiki-oss) and check the running version. To pin [v0.9.16](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v0.9.16), replace `@latest` with `@0.9.16`.
 
 ```sh
-# From the repository root or an unpacked release archive
-node examples/night-garden/run.mjs
+npm install -g --ignore-scripts business-wiki-oss@latest --registry=https://registry.npmjs.org
+business-wiki-oss version
 ```
 
-The example creates and removes a disposable home with two workspaces. It checks duplicate detection, independent search results, the original and revised evidence, import previews, idempotent transfer and read-only MCP discovery.
+For a disposable demo, run `node "$(npm root -g)/business-wiki-oss/examples/night-garden/run.mjs"`. It checks two source revisions, duplicate detection, import previews and read-only MCP discovery, then removes both temporary workspaces.
 
-To keep your own notes, set `VERIFIED_TARBALL` to the absolute path of a reviewed release file. Use a new directory for the first run.
+To keep your own notes, create a library in a new directory.
 
 ```sh
-npm install -g --ignore-scripts "$VERIFIED_TARBALL"
-business-wiki-oss version
 mkdir print-room && cd print-room
 business-wiki-oss init --repos none
 printf '%s\n' 'Dry the blue layer for eight hours before printing gold.' |
@@ -50,6 +48,21 @@ The default `auto` policy tries TraeX, Codex and Claude Code in order, skipping 
 | Capture conversations or run unattended | [Install integrations](docs/installation.md#select-integrations) | Explicit `install` can write native Hooks and a user scheduler. |
 | Collect from a collaboration account | [Feishu and Lark](docs/lark.md) | Each member selects their own scope and authorizes independently. Collected knowledge is shared in this instance. |
 | Share with another installation | [Export and import](docs/guide.md#move-a-library) or [federation](docs/federation.md) | Preview imports, review conflicts and select the audience before sharing. |
+
+## Update or roll back
+
+**Only used `init`?** If `business-wiki-oss instances` shows no active registrations, rerun the npm install command above to refresh the global CLI. Your library stays in its workspace. Neither npm installation nor `init` enables Hooks or scheduling.
+
+**Want managed updates?** From a newly initialized workspace, register it with `business-wiki-oss install --frontends none --manual-scheduler` to keep capture and scheduling off. If you already ran `install`, keep your existing integration settings.
+
+```sh
+business-wiki-oss instances
+business-wiki-oss update --check
+```
+
+Review the target version and active workspaces before running `business-wiki-oss update`. It updates **all active registrations** for this user and distribution on this machine. Use `business-wiki-oss update --package-version 0.9.16` to select that version, or `business-wiki-oss update --rollback` to recover the last managed update. Restart any running Web UI.
+
+See [upgrading from a release candidate](docs/manual-upgrade.md#from-a-release-candidate), [Git installation](docs/manual-upgrade.md#git-installation-and-updates) and [recovery](docs/manual-upgrade.md#interrupted-updates-and-rollback).
 
 ## What you can inspect
 

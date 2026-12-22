@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Exercise real npm tarballs and production launchers. Only the loopback npm
-// registry, the disposable workspaces and their example evidence are synthetic.
+// Exercise real npm tarballs and production launchers with a loopback registry
+// and disposable workspaces. Without --previous, CI builds a synthetic predecessor.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -22,6 +22,8 @@ const source = dirname(dirname(fileURLToPath(import.meta.url)));
 const candidate = resolve(positionals[0]);
 const manifest = JSON.parse(await readFile(join(source, 'package.json'), 'utf8'));
 const product = manifest.name;
+const tag = manifest.publishConfig.tag;
+assert.equal(tag, manifest.version.includes('-') ? 'next' : 'latest');
 const root = await mkdtemp(join(tmpdir(), 'business-wiki-oss-upgrades-'));
 const home = join(root, 'home');
 const machine = join(home, '.config', product);
@@ -80,9 +82,13 @@ const installArgs = ['--ignore-scripts', '--no-audit', '--no-fund', '--omit=opti
 
 async function previousTarball() {
   if (values.previous) return resolve(values.previous);
-  const match = manifest.version.match(/^(.+-rc\.)(\d+)$/);
-  if (!match || Number(match[2]) < 2) throw new Error('A previous official or candidate tarball is required via --previous');
-  const previous = match[1] + (Number(match[2]) - 1);
+  const match = manifest.version.match(/^(\d+\.\d+\.\d+)(?:-rc\.(\d+))?$/);
+  if (!match) throw new Error('Supply a previous official or candidate tarball via --previous');
+  // Keep this build's channel and implementation. Use a lower SemVer only
+  // inside the sandbox, with no dependency on an existing npm publication.
+  const previous = match[2] === undefined ? match[1] + '-ci.0'
+    : Number(match[2]) > 0 ? match[1] + '-rc.' + (Number(match[2]) - 1) : match[1] + '-0';
+  process.stderr.write('Building synthetic same-source predecessor ' + previous + '\n');
   const work = join(root, 'prior-build');
   await mkdir(work);
   for (const entry of ['bin', 'runtime', 'ui', 'scripts', 'src', 'docs', 'examples', 'third_party', 'tsconfig.base.json',
@@ -111,21 +117,22 @@ async function previousTarball() {
   return join(work, packed[0].filename);
 }
 
-let registry, mode = 'normal', payload, published;
+let registry, mode = 'normal', payload, published, advertisedTag = tag;
 const requests = [];
 const server = createServer((req, res) => {
   const path = decodeURIComponent(req.url ?? '');
-  requests.push({ method: req.method, path, mode });
+  requests.push({ method: req.method, path, mode, tag: advertisedTag });
   if (req.method !== 'GET') { res.writeHead(405); res.end(); return; }
   if (path === '/release.tgz') {
     res.end(mode === 'damaged' ? payload.subarray(0, 2048) : payload);
     return;
   }
   res.setHeader('Content-Type', 'application/json');
+  res.setHeader('Cache-Control', 'no-store');
   if (path === '/' + product) {
-    res.end(JSON.stringify({ name: product, 'dist-tags': { latest: published.version, next: published.version },
+    res.end(JSON.stringify({ name: product, 'dist-tags': { [advertisedTag]: published.version },
       versions: { [published.version]: published } }));
-  } else if (path.startsWith('/' + product + '/')) {
+  } else if (path === '/' + product + '/' + advertisedTag || path === '/' + product + '/' + published.version) {
     res.end(JSON.stringify(published));
   } else { res.statusCode = 404; res.end('{}'); }
 });
@@ -137,12 +144,18 @@ try {
   const previousBytes = await readFile(prior);
   await new Promise((ok, fail) => { server.once('error', fail); server.listen(0, '127.0.0.1', ok); });
   registry = 'http://127.0.0.1:' + server.address().port;
+  env.BUSINESS_WIKI_OSS_NPM_REGISTRY = registry;
   published = { ...manifest, dist: { integrity: integrity(payload), shasum: digest(payload, 'sha1'), tarball: registry + '/release.tgz' } };
   await run('npm', ['install', '-g', '--prefix', join(root, 'prefix'), ...installArgs, '--offline', prior]);
   const old = JSON.parse(await run(cli, ['version']));
   assert.equal(old.name, product);
   assert.notEqual(old.version, manifest.version);
-  report.previous = { version: old.version, sha256: digest(previousBytes), supplied: Boolean(values.previous) };
+  const oldManifest = JSON.parse(await readFile(join(root, 'prefix', 'lib', 'node_modules', product, 'package.json'), 'utf8'));
+  assert.equal(oldManifest.version, old.version);
+  const oldTag = oldManifest.publishConfig.tag;
+  assert.ok(['next', 'latest'].includes(oldTag));
+  report.previous = { version: old.version, sha256: digest(previousBytes), supplied: Boolean(values.previous),
+    kind: values.previous ? 'supplied archive' : 'synthetic same-source build' };
   report.candidate = { version: manifest.version, sha256: digest(payload) };
   const workspaces = ['editorial', 'gallery'].map(name => join(root, name));
   const skills = join(root, 'portable', product);
@@ -176,6 +189,9 @@ try {
   await verifyVersion(old.version);
   await verifyEvidence();
   passed('previous tarball installed globally in an isolated prefix, two manual instances and a portable Skill');
+  // Isolate the old launcher's notification test on its own tag. The upgrade
+  // that follows must work even if that tag is absent from the new registry.
+  advertisedTag = oldTag;
   const noticeOptions = { BUSINESS_WIKI_OSS_NPM_REGISTRY: registry, BUSINESS_WIKI_OSS_UPDATE_NOTIFY: '1' };
   const ui = spawn(launcher, ['ui', '--host', '127.0.0.1', '--port', '0'], {
     cwd: workspaces[0], env: { ...env, ...noticeOptions }, stdio: ['ignore', 'pipe', 'pipe'],
@@ -221,6 +237,7 @@ try {
   }
   await verifyVersion(old.version);
   passed('live UI and interactive terminal share a single background metadata check, opt-out and daily suppression');
+  advertisedTag = tag;
   const options = ['update', '--registry', registry, '--package-version', manifest.version, '--keep-update-history'];
   const checked = await invoke([...options, '--check']);
   assert.equal(checked.source, 'npm');
@@ -294,6 +311,17 @@ try {
   assert.deepEqual(transaction.verified_instances.map(item => item.structural_status), ['healthy', 'healthy']);
   await verifyVersion(manifest.version);
   await verifyEvidence();
+  const beforeDefaultCheck = requests.length;
+  const current = await invoke(['update', '--check']);
+  assert.equal(current.source, 'npm');
+  assert.equal(current.registry, registry);
+  assert.equal(current.installed_version, manifest.version);
+  assert.equal(current.available_version, manifest.version);
+  assert.equal(current.integrity, integrity(payload));
+  assert.equal(current.update_available, false);
+  assert.ok(requests.slice(beforeDefaultCheck).some(item => item.path === '/' + product && item.tag === tag));
+  assert.ok(requests.slice(beforeDefaultCheck).every(item => item.path !== '/release.tgz'));
+  passed('new launcher checks its default ' + tag + ' tag without fetching another tarball');
   for (const [i, path] of workspaces.entries()) {
     const word = 'AfterUpgradeProof' + i;
     lines.push([path, word, (await inWorkspace(path, 'remember', word, '--title', 'After upgrade')).source_id]);
@@ -309,7 +337,8 @@ try {
   report.evidence_checked = lines.length;
   passed('manual rollback retains old and new evidence in both libraries');
   assert.ok(requests.every(item => item.method === 'GET' && [('/' + product), '/release.tgz'].includes(item.path)));
-  report.registry = { host: 'loopback', get_requests: requests.length, paths: [...new Set(requests.map(item => item.path))] };
+  report.registry = { host: 'loopback', notification_tag: oldTag, upgrade_tag: tag,
+    get_requests: requests.length, paths: [...new Set(requests.map(item => item.path))] };
   if (values['with-git']) {
     const git = (...args) => run('git', args, { cwd: source });
     const revision = (await git('rev-parse', 'HEAD')).trim();

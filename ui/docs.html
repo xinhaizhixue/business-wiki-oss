@@ -140,24 +140,24 @@
 
           <div class="steps">
             <article class="step-card">
-              <span class="step-index">1</span><div><h3>安装命令</h3><p>从已核对的本地发行包安装。请将示例中的文件路径改为实际路径。升级现有实例时，使用已配置的可信来源和 <code>business-wiki-oss update</code>。</p>
-                <div class="code-block"><button class="copy-button" type="button" data-copy-target="cmd-install">复制</button><pre id="cmd-install"><code>npm install -g ./business-wiki-oss-__WIKI_RELEASE__.tgz --ignore-scripts
+              <span class="step-index">1</span><div><h3>安装命令</h3><p>使用公共 npm 仓库安装稳定版。离线安装时，可先核对 GitHub Release 的 SHA-256，再安装对应的 <code>business-wiki-oss-__WIKI_RELEASE__.tgz</code>。</p>
+                <div class="code-block"><button class="copy-button" type="button" data-copy-target="cmd-install">复制</button><pre id="cmd-install"><code>npm install -g business-wiki-oss@latest --ignore-scripts --registry=https://registry.npmjs.org/
 business-wiki-oss --version</code></pre></div>
-                <p>如遇 <code>ENOTDIR ... business-wiki-oss</code>，先在报错的同一 Node/NVM 环境执行 <code>node scripts/repair-global-install.mjs</code> 预览；仅当 <code>safe_to_apply=true</code> 时再加 <code>--apply</code> 清理断链。</p>
+                <p>npm 10.9.2 直接安装 GitHub 地址时可能报 <code>ENOTEMPTY</code>。使用上面的 npm 包，或先克隆仓库并核对版本，再在源码目录运行 <code>npm install -g --install-links=true --ignore-scripts --offline .</code>。</p>
               </div>
             </article>
             <article class="step-card">
-              <span class="step-index">2</span><div><h3>初始化工作区</h3><p><code>--repos auto</code> 自动发现当前目录下的 Git 仓库；纯知识目录可用 <code>--repos none</code>。自动模式会在 Worker 和升级时移除已经不存在的目录，但不会删除历史证据，也不会擅自纳入后来出现的无关仓库。</p>
+              <span class="step-index">2</span><div><h3>初始化工作区</h3><p><code>--repos auto</code> 自动发现当前目录下的 Git 仓库；纯知识目录可用 <code>--repos none</code>。以下示例将实例注册为手动调度，保留原有 Hook。若只在当前目录存取资料，可以在初始化后直接使用。需要自动采集和调度时，再显式执行 <code>business-wiki-oss install</code>。</p>
                 <div class="code-block"><button class="copy-button" type="button" data-copy-target="cmd-init">复制</button><pre id="cmd-init"><code>cd /path/to/workspace
 business-wiki-oss init --workspace . --repos auto
-business-wiki-oss install</code></pre></div>
+business-wiki-oss install --frontends none --manual-scheduler</code></pre></div>
               </div>
             </article>
             <article class="step-card">
               <span class="step-index">3</span><div><h3>确认安装健康</h3><p><code>status</code> 看运行概况，<code>doctor</code> 检查配置、调度器和本地数据。</p>
                 <div class="code-block"><button class="copy-button" type="button" data-copy-target="cmd-verify">复制</button><pre id="cmd-verify"><code>business-wiki-oss status
 business-wiki-oss doctor
-business-wiki-oss ui --open</code></pre></div>
+business-wiki-oss ui --host 127.0.0.1 --open</code></pre></div>
               </div>
             </article>
             <article class="step-card">
@@ -406,25 +406,24 @@ business-wiki-oss storage --warm-after-days 30 --cold-after-days 120 --apply --a
         <section class="doc-section" id="updates" data-doc-section>
           <div class="section-kicker">11 · UPDATE &amp; RECOVERY</div>
           <h2>更新、回滚与中断恢复</h2>
-          <p class="section-lead">更新 Agent（TraeX 或 Codex）不应让 Business Wiki 永久失效。更新器会重新协调集成配置，并把“软件升级”和“知识数据保留”分开处理。</p>
+          <p class="section-lead">通过 <code>install</code> 注册的活动实例共用受管运行时。升级前先检查 <code>business-wiki-oss instances</code>。只装了 npm 命令且未注册的用户可以重新运行第一步的安装命令。</p>
           <div class="code-block"><button class="copy-button" type="button" data-copy-target="cmd-update">复制</button><pre id="cmd-update"><code># 在任意目录检查和更新所有活动实例
 business-wiki-oss update --check
 business-wiki-oss update
 
 # 查看人类可读版本
 business-wiki-oss --version
-business-wiki-oss version
-
-# 回到最近一次通过验证的运行时与数据快照
-business-wiki-oss update --rollback</code></pre></div>
+business-wiki-oss version</code></pre></div>
+          <p>需要撤销最近一次受管升级时，先确认快照和工作区状态，再单独运行以下命令。</p>
+          <div class="code-block"><button class="copy-button" type="button" data-copy-target="cmd-rollback">复制</button><pre id="cmd-rollback"><code>business-wiki-oss update --rollback</code></pre></div>
           <div class="update-flow">
             <article><span>1</span><h3>预检</h3><p>确认安装源、活动实例、目录权限和调度器可协调。</p></article>
             <article><span>2</span><h3>暂存</h3><p>拉取并测试新的 TypeScript bundle，保存运行时、配置和 SQLite last-good 快照。</p></article>
             <article><span>3</span><h3>切换与验证</h3><p>更新命令、Skill、Hook 和受管调度器，再执行健康检查。</p></article>
             <article><span>4</span><h3>失败恢复</h3><p>检测到失败时事务会自动回滚；也可以显式执行 <code>update --rollback</code>。</p></article>
           </div>
-          <aside class="callout success"><strong>更新优先，不再等待整轮 AI 编译</strong><p>候选版请先用 <code>BUSINESS_WIKI_OSS_NPM_REGISTRY</code> 指定可信源。启用后从该源下载预构建包，在私有目录校验完整性并验证 CLI；只有候选确认可用后才发出高优先级更新意图。终端和 UI 每天后台检查新版本并提示升级，不会自动安装；可通过 BUSINESS_WIKI_OSS_UPDATE_NOTIFY=0 关闭提示。正在编译的 Worker 会终止只读 Agent，把当前批次无惩罚退回队列并释放锁；更新完成后调度器主动唤醒 Worker，从该批次开头继续。不会丢 Source/Event，也不会把这次暂停计为模型失败或隔离。</p></aside>
-          <aside class="callout"><strong>已有数据不会被安装覆盖</strong><p>重新安装或更新不应重建已有工作区证据。卸载默认保留知识数据；再次安装时会重新绑定实例。执行任何清理前仍建议先导出 <code>.bwk</code> 备份。</p></aside>
+          <aside class="callout success"><strong>更新优先，不再等待整轮 AI 编译</strong><p>稳定版默认检查公共 npm 的 <code>latest</code>，需要时可通过 <code>--registry</code> 指定可信源。终端和 UI 每天检查一次版本，发现更新后提示用户。设置 <code>BUSINESS_WIKI_OSS_UPDATE_NOTIFY=0</code> 可关闭提示。只有显式更新才会安装。更新器先在私有目录校验软件包和 CLI，再通知 Worker 暂停并释放锁，未完成的批次退回队列。</p></aside>
+          <aside class="callout"><strong>已有数据不会被安装覆盖</strong><p>重新安装或更新不应重建已有工作区证据。卸载默认保留知识数据；再次安装时会重新绑定实例。执行任何清理前，请停止写入并完整备份实例。<code>.bwk</code> 只包含选择导出的知识。</p></aside>
         </section>
 
         <section class="doc-section" id="architecture" data-doc-section>

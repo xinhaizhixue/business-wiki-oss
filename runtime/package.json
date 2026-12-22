@@ -1,7 +1,7 @@
 {
   "name": "@business-wiki-oss/runtime",
   "private": true,
-  "version": "0.9.16-rc.5",
+  "version": "0.9.16",
   "type": "module",
   "engines": {
     "node": ">=22.17"

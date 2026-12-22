@@ -1,13 +1,12 @@
 import { DISTRIBUTION } from "./distribution.js";
 
-/** Keep candidate builds independent of unclaimed package and repository names.
- * Confirm ownership before changing these values for a public release. */
+/** Stable updates use the public npm package. A revision explicitly selects Git. */
 export const RELEASE_CHANNEL = Object.freeze({
   package: DISTRIBUTION,
-  confirmed: false as boolean,
+  confirmed: true as boolean,
   registry: "https://registry.npmjs.org",
-  tag: "next",
-  gitRemote: "" as string,
+  tag: "latest",
+  gitRemote: "https://github.com/xinhaizhixue/business-wiki-oss.git" as string,
 });
 
 export function releaseRegistry(explicit?: string): string | undefined {

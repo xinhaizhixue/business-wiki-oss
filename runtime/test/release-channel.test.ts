@@ -7,6 +7,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { RELEASE_CHANNEL, releaseRegistry, updateGitSource } from "../src/release-channel.js";
+import { VERSION } from "../src/version.js";
 import { requestUpdateNotice, updateNotice } from "../src/update-notice.js";
 import { candidateFailureDetail, candidateValidationEnvironment, createUpdateSnapshot, npmRelease, pruneUpdateHistory, restoreUpdateSnapshot,
   rollbackLatestUpdate, updateRuntime, updateStatus } from "../src/updater.js";
@@ -49,10 +50,33 @@ test("failed upgrade checks identify the first failed test even when the TAP sum
   assert.equal(candidateFailureDetail("", "build failed"), "build failed");
 });
 
-test("unconfirmed update names do not select an npm package or imply a Git source", async () => {
+test("the default update channel matches the installable package and selects Git only for a revision", () => {
+  const manifest = JSON.parse(readFileSync(new URL("../../../package.json", import.meta.url), "utf8"));
+  assert.equal(manifest.version, VERSION);
+  assert.equal(manifest.name, RELEASE_CHANNEL.package);
+  assert.equal(RELEASE_CHANNEL.registry, "https://registry.npmjs.org");
+  assert.equal(manifest.publishConfig.registry, RELEASE_CHANNEL.registry);
+  assert.equal(RELEASE_CHANNEL.tag, VERSION.includes("-") ? "next" : "latest");
+  assert.equal(manifest.publishConfig.tag, RELEASE_CHANNEL.tag);
+  assert.equal(updateGitSource(), undefined);
+  if (!VERSION.includes("-")) assert.equal(RELEASE_CHANNEL.confirmed, true);
+  if (RELEASE_CHANNEL.confirmed) {
+    assert.equal(RELEASE_CHANNEL.gitRemote, "https://github.com/xinhaizhixue/business-wiki-oss.git");
+    assert.equal(manifest.repository.url, "git+" + RELEASE_CHANNEL.gitRemote);
+    assert.equal(manifest.repository.type, "git");
+  }
+});
+
+test("confirmed sources reject conflicting arguments and unconfirmed sources fail closed", async () => {
   if (RELEASE_CHANNEL.confirmed) {
     assert.equal(releaseRegistry(), RELEASE_CHANNEL.registry);
     assert.equal(updateGitSource(undefined, "main"), RELEASE_CHANNEL.gitRemote);
+    await assert.rejects(updateRuntime({ check: true, revision: "main", registry: "https://registry.example.org" }), /cannot be combined/);
+    await assert.rejects(updateRuntime({ check: true, revision: "main", packageVersion: "1.2.3" }), /cannot be combined/);
+    process.env.BUSINESS_WIKI_OSS_UPDATE_NOTIFY = "0";
+    const before = readdirSync(machine);
+    requestUpdateNotice("1.2.3", true);
+    assert.deepEqual(readdirSync(machine), before);
   } else {
     assert.equal(releaseRegistry(), undefined);
     assert.throws(() => updateGitSource(undefined, "main"), /--revision requires/);

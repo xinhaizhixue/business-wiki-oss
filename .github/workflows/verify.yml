@@ -82,8 +82,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if node -e "process.exit(/-rc\\.([2-9]|[1-9][0-9]+)$/.test(require('./package.json').version) ? 0 : 1)"; then
-            node scripts/rehearse-upgrades.mjs "$RUNNER_TEMP"/receipt/*.tgz --with-git
-          else
-            echo "For a stable release or first candidate, run the release checklist with the previous verified archive."
-          fi
+          # CI builds a synthetic predecessor from this commit. The release
+          # checklist also runs with --previous and a verified older archive.
+          node scripts/rehearse-upgrades.mjs "$RUNNER_TEMP"/receipt/*.tgz --with-git
