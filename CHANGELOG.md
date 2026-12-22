@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.17-rc.4
+
+- Restore image and PDF preview types when a verified retry succeeds on stored files with extension-only names. Clear obsolete visual checks on text and keep explicitly supplied media types.
+
 ## 0.9.17-rc.3
 
 - Preserve the extension when a filename has no ASCII stem. Reopen and export existing extension-only evidence without moving its original bytes. Directory discovery and checksum checks stay in effect.

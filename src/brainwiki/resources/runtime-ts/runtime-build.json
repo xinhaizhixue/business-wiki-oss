@@ -2,10 +2,10 @@
   "format": 1,
   "distribution": "business-wiki-oss",
   "source_language": "typescript",
-  "version": "0.9.17-rc.3",
+  "version": "0.9.17-rc.4",
   "database_compatibility": "backward-compatible-additive-v1",
   "entrypoint": "runtime/src/cli.ts",
   "output": "business-wiki-oss.mjs",
-  "sha256": "c841d8d064bc7cb5507ad9b02a60794895fbc6f0785bb3b17d154e3f48457448",
-  "size": 8294922
+  "sha256": "1a10527af6986d141f6b26e12e62fde3b482dba254368db56bc09e816a1609a6",
+  "size": 8295622
 }

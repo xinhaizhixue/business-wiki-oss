@@ -37817,7 +37817,7 @@ var require_png = __commonJS({
 });
 
 // runtime/src/version.ts
-var VERSION = "0.9.17-rc.3";
+var VERSION = "0.9.17-rc.4";
 
 // runtime/src/local-instance.ts
 import { lstatSync } from "node:fs";
@@ -61386,14 +61386,19 @@ async function mediaBatch(store, record, start, imagesOnly = false) {
   const relativePath3 = relative10(store.config._brain_home, path);
   const data = readFileSync26(path);
   if (sha256(data) !== record.content_hash) throw new Error("media source checksum mismatch");
-  const part = await extractMedia(store.config, data, storedMediaName(path), dirname16(path), relativePath3, imagesOnly ? { imageStart: start } : { pdfStartPage: start });
+  const name = storedMediaName(path);
+  const part = await extractMedia(store.config, data, name, dirname16(path), relativePath3, imagesOnly ? { imageStart: start } : { pdfStartPage: start });
   const addition = record.plaintext_authorized ? part.text : redactEvidence(part.text);
   const first2 = !imagesOnly && start === 1;
   const text5 = imagesOnly || record.media_type.startsWith("image/") && record.text ? record.text : first2 ? addition : `${record.text}
 
 ${addition}`;
+  const recovered = first2 && !record.text && Boolean(record.metadata.extraction_error) && name !== basename10(path);
+  const previousMetadata = { ...record.metadata };
+  if (recovered) delete previousMetadata.needs_visual_inspection;
+  const mediaType2 = recovered && record.media_type === "application/octet-stream" ? mimeType(name) : record.media_type;
   const metadata = {
-    ...record.metadata,
+    ...previousMetadata,
     extraction_error: null,
     truncated_pages: false,
     truncated_images: false,
@@ -61404,10 +61409,14 @@ ${addition}`;
     text_total_chars: first2 ? part.metadata.text_total_chars ?? text5.length : imagesOnly ? record.metadata.text_total_chars ?? text5.length : Math.max(Number(record.metadata.text_total_chars ?? 0), record.text.length) + 2 + Number(part.metadata.text_total_chars ?? addition.length),
     visual_assets: first2 ? part.metadata.visual_assets ?? [] : [...assets(record), ...part.metadata.visual_assets ?? []]
   };
-  const updated = { ...record, text: text5.slice(0, MAX_EXTRACTED_CHARS), metadata };
+  const updated = { ...record, media_type: mediaType2, text: text5.slice(0, MAX_EXTRACTED_CHARS), metadata };
   const db = store.connect();
   try {
     db.exec("BEGIN IMMEDIATE");
+    if (updated.media_type !== record.media_type) {
+      const change = db.prepare("UPDATE sources SET media_type=? WHERE id=? AND media_type=?").run(updated.media_type, record.id, record.media_type);
+      if (change.changes !== 1) throw new Error("source type changed during extraction");
+    }
     db.prepare("UPDATE sources SET extracted_text=?,metadata_json=? WHERE id=?").run(updated.text, stableJson(metadata), record.id);
     db.prepare("UPDATE sources_fts SET text=?,search_blob=? WHERE source_id=?").run(updated.text, searchBlob(record.title, updated.text), record.id);
     db.exec("COMMIT");

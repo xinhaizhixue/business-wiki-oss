@@ -68,7 +68,7 @@ async function suffixOnly(suffix: string, data: Buffer) {
   const db = store.connect();
   try {
     db.prepare("UPDATE sources SET stored_path=?,media_type='application/octet-stream',metadata_json=?,extracted_text='' WHERE id=?")
-      .run(stored, JSON.stringify({ suffix, extraction_error: "Unsupported type" }), row.id);
+      .run(stored, JSON.stringify({ suffix, extraction_error: "Unsupported type", needs_visual_inspection: true }), row.id);
   } finally { db.close(); }
   const [item] = store.evidenceRecords([row.id]);
   assert.ok(item);
@@ -124,4 +124,41 @@ test("an existing curated extraction is never replaced by a filename fallback", 
   const record = store.evidenceRecords([item.id])[0]!;
   assert.equal((await prepareSourceWindow(store, record)).record.text, text);
   assert.equal(store.evidenceRecords([item.id])[0]!.text, text);
+});
+
+test("a recovered image keeps its verified type and remains eligible for preview", async () => {
+  const bytes = PNG.sync.write(new PNG({ width: 48, height: 48 }));
+  const record = await suffixOnly(".png", bytes);
+  const window = await prepareSourceWindow(store, record);
+  assert.equal(window.record.media_type, "image/png");
+  assert.equal(window.record.metadata.needs_visual_inspection, true);
+  assert.ok(Array.isArray(window.record.metadata.visual_assets) && window.record.metadata.visual_assets.length > 0);
+  assert.equal(store.evidenceRecords([record.id])[0]?.media_type, "image/png");
+  assert.deepEqual(readFileSync(join(store.config._brain_home, record.stored_path)), bytes);
+});
+
+test("a recovered PDF is identified for preview and its original bytes are immutable", async () => {
+  const pdf = await PDFDocument.create();
+  pdf.addPage().drawText("Bridge journal", { x: 35, y: 55, font: await pdf.embedFont(StandardFonts.Helvetica) });
+  const bytes = Buffer.from(await pdf.save());
+  const record = await suffixOnly(".pdf", bytes);
+  const window = await prepareSourceWindow(store, record);
+  assert.equal(window.record.media_type, "application/pdf");
+  assert.equal(store.evidenceRecords([record.id])[0]?.media_type, "application/pdf");
+  assert.ok(window.record.text.includes("Bridge journal"));
+  assert.deepEqual(readFileSync(join(store.config._brain_home, record.stored_path)), bytes);
+});
+
+test("recovery drops stale visual error hints for text and respects explicit media types", async () => {
+  const record = await suffixOnly(".md", Buffer.from("A short garden note."));
+  const window = await prepareSourceWindow(store, record);
+  assert.equal(window.record.metadata.needs_visual_inspection, undefined);
+  assert.equal(window.record.media_type, "text/markdown");
+  const second = await suffixOnly(".txt", Buffer.from("The second garden note."));
+  const db = store.connect();
+  try {
+    db.prepare("UPDATE sources SET media_type=? WHERE id=?").run("text/x-garden-notes", second.id);
+  } finally { db.close(); }
+  await prepareSourceWindow(store, store.evidenceRecords([second.id])[0]!);
+  assert.equal(store.evidenceRecords([second.id])[0]?.media_type, "text/x-garden-notes");
 });
