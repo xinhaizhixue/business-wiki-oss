@@ -40,7 +40,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          npm run verify:release -- --revision "$GITHUB_SHA" --output-dir "$RUNNER_TEMP/receipt" --step-timeout-seconds 1200
+          npm run verify:release -- --revision "$GITHUB_SHA" --output-dir "$RUNNER_TEMP/receipt" --step-timeout-seconds 1200 || {
+            result=$?
+            # Keep raw diagnostics private. Show only failed test names and TAP counts.
+            tap="$RUNNER_TEMP/receipt/verify.stdout.log"
+            if [[ -f "$tap" ]]; then
+              awk '/^not ok [0-9]+ - / || /^# (tests|pass|fail|cancelled|skipped|todo) [0-9]+$/ {print substr($0, 1, 200)}' "$tap"
+            fi
+            exit "$result"
+          }
           npm run check
           git diff --exit-code
       - name: Exercise two independent libraries over HTTPS

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { withAgentBudget } from "../src/agent-budget.js";
@@ -56,7 +57,8 @@ import { applyGenerationHistoryPlan, generationHistoryPlan, maintainGenerationHi
 let workspace = "";
 let brainHome = "";
 function initializeFixture(): void {
-  workspace = mkdtempSync(join(tmpdir(), "business-wiki-oss-ts-"));
+  // Match the canonical paths used by Store and registerInstance, even under a symlinked TMPDIR.
+  workspace = realpathSync(mkdtempSync(join(tmpdir(), "business-wiki-oss-ts-")));
   brainHome = join(workspace, ".business-wiki-oss");
   mkdirSync(join(brainHome, "state"), { recursive: true, mode: 0o700 });
   mkdirSync(join(brainHome, "raw"), { recursive: true, mode: 0o700 });
@@ -166,6 +168,14 @@ function initializeFixture(): void {
     .run(sourceHash, now, now, now);
   database.prepare("INSERT INTO sources_fts VALUES('src-test','发布排障证据','发布失败时先检查端口','发布 排障 端口')").run();
   database.close();
+}
+
+async function stopFixtureUi(child: ChildProcess): Promise<void> {
+  // A startup error can have already emitted exit. Never wait for a second one.
+  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
+  const exited = once(child, "exit");
+  child.kill("SIGTERM");
+  await exited;
 }
 
 beforeEach(() => initializeFixture());
@@ -2635,7 +2645,7 @@ test("TypeScript UI starts from any directory and switches registered workspaces
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
-  const ready = await new Promise<{ url: string; port: number }>((resolvePromise, rejectPromise) => {
+  const startup = new Promise<{ url: string; port: number }>((resolvePromise, rejectPromise) => {
     let output = "";
     const timer = setTimeout(() => rejectPromise(new Error(`UI readiness timed out: ${output}`)), 10_000);
     child.stdout.on("data", (chunk: Buffer) => {
@@ -2645,10 +2655,11 @@ test("TypeScript UI starts from any directory and switches registered workspaces
       clearTimeout(timer);
       resolvePromise(JSON.parse(line) as { url: string; port: number });
     });
-    child.once("error", rejectPromise);
-    child.once("exit", (code) => { if (code !== null && code !== 0) rejectPromise(new Error(`UI exited ${code}`)); });
+    child.once("error", error => { clearTimeout(timer); rejectPromise(error); });
+    child.once("exit", code => { clearTimeout(timer); rejectPromise(new Error(`UI exited ${code} before ready`)); });
   });
   try {
+    const ready = await startup;
     const base = `http://127.0.0.1:${ready.port}`;
     const favicon = await fetch(`${base}/favicon.svg`);
     assert.equal(favicon.status, 200);
@@ -2853,8 +2864,7 @@ test("TypeScript UI starts from any directory and switches registered workspaces
     const deletedSource = await fetch(`${base}/api/source/${encodeURIComponent(added.source.source_id)}?workspace=second-instance-1`);
     assert.equal(deletedSource.status, 400);
   } finally {
-    child.kill("SIGTERM");
-    await new Promise<void>((resolvePromise) => child.once("exit", () => resolvePromise()));
+    await stopFixtureUi(child);
   }
 });
 
@@ -2872,11 +2882,14 @@ test("UI launch selects the nearest cwd instance and preserves explicit selectio
   ] }), { mode: 0o600 });
   const deep = join(nested, "subdir");
   mkdirSync(deep);
+  const alias = join(workspace, "nested-link");
+  symlinkSync(nested, alias, "dir");
   const bundle = resolve(dirname(fileURLToPath(import.meta.url)), "../../../src/brainwiki/resources/runtime-ts/business-wiki-oss.mjs");
   for (const scenario of [
     { cwd: deep, args: [], expected: secondId },
     { cwd: workspace, args: [], expected: firstId },
     { cwd: deep, args: ["--brain-home", brainHome], expected: firstId },
+    { cwd: workspace, args: ["--brain-home", join(alias, ".business-wiki-oss")], expected: secondId },
     { cwd: workspace, args: ["--registered-cwd", deep], expected: secondId },
     { cwd: tmpdir(), args: [], expected: firstId },
   ]) {
@@ -2887,6 +2900,7 @@ test("UI launch selects the nearest cwd instance and preserves explicit selectio
       const ready = await new Promise<{ url: string; port: number }>((resolveReady, reject) => {
         let output = "";
         const timer = setTimeout(() => reject(new Error("UI launch timed out")), 10000);
+        child.once("error", error => { clearTimeout(timer); reject(error); });
         child.once("exit", () => { clearTimeout(timer); reject(new Error("UI exited before ready")); });
         child.stdout.on("data", (chunk: Buffer) => {
           output += chunk.toString();
@@ -2904,9 +2918,29 @@ test("UI launch selects the nearest cwd instance and preserves explicit selectio
       const overview = await (await fetch(`${base}/api/overview`)).json() as { workspace: { name: string } };
       assert.equal(overview.workspace.name, scenario.expected === secondId ? "Nested UI" : "TS Test");
     } finally {
-      child.kill("SIGTERM");
-      await new Promise<void>((done) => child.once("exit", () => done()));
+      await stopFixtureUi(child);
     }
+  }
+});
+
+test("fixture UI cleanup handles an early exit when a registration conflicts with an explicit home", async () => {
+  const { instanceId } = await import("../src/registry.js");
+  const registry = join(workspace, "conflict-registry.json");
+  writeFileSync(registry, JSON.stringify({ version: 1, instances: [
+    { instance_id: instanceId(loadConfig(brainHome)), brain_home: join(workspace, "other"), workspace_root: workspace, active: true },
+  ] }), { mode: 0o600 });
+  const bundle = resolve(dirname(fileURLToPath(import.meta.url)), "../../../src/brainwiki/resources/runtime-ts/business-wiki-oss.mjs");
+  const child = spawn(process.execPath, [bundle, "--brain-home", brainHome, "ui", "--host", "127.0.0.1", "--port", "0"], {
+    cwd: workspace, env: { ...process.env, BUSINESS_WIKI_OSS_REGISTRY: registry }, stdio: ["ignore", "pipe", "pipe"], timeout: 10000,
+  });
+  let stderr = "";
+  child.stderr.on("data", chunk => { stderr += chunk.toString(); });
+  try {
+    const [code] = await once(child, "close");
+    assert.equal(code, 1);
+    assert.match(stderr, /explicit UI selection conflicts with the registered instance/);
+  } finally {
+    await stopFixtureUi(child);
   }
 });
 
