@@ -37817,7 +37817,7 @@ var require_png = __commonJS({
 });
 
 // runtime/src/version.ts
-var VERSION = "0.9.17-rc.5";
+var VERSION = "0.9.17-rc.6";
 
 // runtime/src/local-instance.ts
 import { lstatSync } from "node:fs";
@@ -40224,11 +40224,10 @@ function rebuildDirectory(db, generation2) {
   );
   db.prepare(`INSERT OR REPLACE INTO state(key,value,updated_at) VALUES('context_directory.roots',?,?)`).run(generation2, (/* @__PURE__ */ new Date()).toISOString());
 }
-function scopedMembers(directory, subjects) {
+function scopedMembers(directory, matches) {
   const result2 = /* @__PURE__ */ new Set();
   for (const [scope, pages] of directory.members) {
-    if (subjects.some((id2) => subjectContains(scope, id2) || subjectContains(id2, scope)))
-      for (const slug of pages) result2.add(slug);
+    if (matches(scope)) for (const slug of pages) result2.add(slug);
   }
   return result2;
 }
@@ -40394,19 +40393,23 @@ function resolveTaskContext(store, query, options2, matchAction) {
       } else subjects.add(choice);
     }
     if (identity2?.relative_path) for (const descriptor of descriptors) {
-      if (descriptor.id.startsWith(`${identity2.id}#`)) {
+      if (descriptor.id.startsWith(`${identity2.id}#`) || identity2.id.includes("#") && descriptor.id.startsWith(`${identity2.id}/`)) {
         const path = descriptor.id.slice(identity2.id.length + 1);
         if (identity2.relative_path === path || identity2.relative_path.startsWith(`${path}/`)) subjects.add(descriptor.id);
       }
     }
   }
   if (!subjects.size) gap("unresolved_subject", [], "Pass the task subject or a cwd inside the selected Wiki workspace.");
+  const explicitWorkspace = requested.length > 0 && subjects.has(workspace.id);
   subjects.add(workspace.id);
-  const taskSubjects = [...subjects].filter((subject) => ![...subjects].some((other) => other !== subject && subjectContains(subject, other)));
-  const directSubjects = taskSubjects.filter((subject) => subject !== workspace.id);
+  const leaves = [...subjects].filter((subject) => ![...subjects].some((other) => other !== subject && subjectContains(subject, other)));
+  const directSubjects = leaves.filter((subject) => subject !== workspace.id);
+  const taskSubjects = directSubjects.length && !explicitWorkspace ? directSubjects : leaves;
+  const covers = (scope, subject) => scope === workspace.id || subjectContains(scope, subject);
+  const related = (scope, subject) => covers(scope, subject) || subjectContains(subject, scope);
   const direct = nameMatcher(descriptors.filter((item) => directSubjects.includes(item.id)).flatMap((item) => [item.id, ...item.aliases]));
   const ambient = nameMatcher(descriptors.filter((item) => subjects.has(item.id) && !directSubjects.includes(item.id)).flatMap((item) => [item.id, ...item.aliases]));
-  const scoped = scopedMembers(index, taskSubjects);
+  const scoped = scopedMembers(index, (scope) => taskSubjects.some((subject) => related(scope, subject)));
   const candidates3 = taskCandidates(index, scoped);
   const legacyRanks = /* @__PURE__ */ new Map();
   let activeLegacy = 0;
@@ -40423,11 +40426,11 @@ function resolveTaskContext(store, query, options2, matchAction) {
   const catalog2 = snapshot.pages;
   const bySlug = new Map(catalog2.map((page) => [page.slug, page]));
   const applicable = new Map(catalog2.filter((page) => contextMetadata(page.applicability)).map((page) => [page.slug, page.applicability]));
-  const relevantSubjects = (app) => taskSubjects.filter((subject) => app.subjects.some((scope) => subjectContains(scope.id, subject) || subjectContains(subject, scope.id)));
+  const relevantSubjects = (app) => taskSubjects.filter((subject) => app.subjects.some((scope) => related(scope.id, subject)));
   const scopeMatches = (app) => relevantSubjects(app).length > 0;
   const excluded = (app) => {
     const relevant = relevantSubjects(app);
-    return relevant.length ? relevant.every((subject) => app.excluded_subjects.some((scope) => subjectContains(scope, subject))) : taskSubjects.some((subject) => app.excluded_subjects.some((scope) => subjectContains(scope, subject)));
+    return relevant.length ? relevant.every((subject) => app.excluded_subjects.some((scope) => covers(scope, subject))) : taskSubjects.some((subject) => app.excluded_subjects.some((scope) => covers(scope, subject)));
   };
   const actionAliases = scopedActions(index, scoped, matchAction);
   const inferredActions = options2.actions?.length ? [] : [...actionAliases];

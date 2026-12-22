@@ -71,6 +71,13 @@ The mechanism never grants permissions or executes a retrieved instruction.
   basename. A non-Git workspace uses its persistent workspace/instance identity.
   Explicit task subjects and actions override implicit cwd defaults. Ambiguous
   references are reported instead of silently choosing another project.
+- A focused repository task includes shared workspace requirements. Other local
+  checkouts do not contribute their instructions or action aliases unless they
+  are selected too. Explicit dependencies still expand across projects. An
+  exclusion is checked against each selected component so a rule can remain
+  relevant to one component while excluded from another. At the workspace
+  root an unfocused request retains broad coverage. A repository root without
+  a selected component still includes its own child requirements.
 - Required matching knowledge and its dependency closure are selected independently
   of the ordinary search ranking. Action changes cause a new selection. Only explicit actions narrow required context; inferred action wording remains
   advisory so incomplete aliases cannot discard a requirement. Regular Wiki links remain related context, not hard dependencies.

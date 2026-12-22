@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.17-rc.6
+
+- Apply workspace rules to the selected task, respect component exclusions, and keep action aliases from unrelated checkouts out of project briefs. Preserve explicit dependencies and broad workspace queries.
+
 ## 0.9.17-rc.5
 
 - Accept internal spaces in project components with the original subject ID. Bind citations for localized and legacy root names to the exact captured repository, including labels with literal percent signs.

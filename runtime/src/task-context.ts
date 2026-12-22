@@ -134,19 +134,26 @@ function resolveTaskContext(store: Store, query: string, options: TaskContextOpt
       } else subjects.add(choice);
     }
     if (identity?.relative_path) for (const descriptor of descriptors) {
-      if (descriptor.id.startsWith(`${identity.id}#`)) {
+      if (descriptor.id.startsWith(`${identity.id}#`) || (identity.id.includes("#") && descriptor.id.startsWith(`${identity.id}/`))) {
         const path = descriptor.id.slice(identity.id.length + 1);
         if (identity.relative_path === path || identity.relative_path.startsWith(`${path}/`)) subjects.add(descriptor.id);
       }
     }
   }
   if (!subjects.size) gap("unresolved_subject", [], "Pass the task subject or a cwd inside the selected Wiki workspace.");
+  const explicitWorkspace = requested.length > 0 && subjects.has(workspace.id);
   subjects.add(workspace.id);
-  const taskSubjects = [...subjects].filter(subject => ![...subjects].some(other => other !== subject && subjectContains(subject, other)));
-  const directSubjects = taskSubjects.filter(subject => subject !== workspace.id);
+  const leaves = [...subjects].filter(subject => ![...subjects].some(other => other !== subject && subjectContains(subject, other)));
+  const directSubjects = leaves.filter(subject => subject !== workspace.id);
+  // An implicit workspace supplies global rules to the actual task. Expanding it
+  // as a second broad request would pull in unrelated checkouts and make a
+  // component exclusion appear to have an additional, non-excluded target.
+  const taskSubjects = directSubjects.length && !explicitWorkspace ? directSubjects : leaves;
+  const covers = (scope: string, subject: string): boolean => scope === workspace.id || subjectContains(scope, subject);
+  const related = (scope: string, subject: string): boolean => covers(scope, subject) || subjectContains(subject, scope);
   const direct = nameMatcher(descriptors.filter(item => directSubjects.includes(item.id)).flatMap(item => [item.id, ...item.aliases]));
   const ambient = nameMatcher(descriptors.filter(item => subjects.has(item.id) && !directSubjects.includes(item.id)).flatMap(item => [item.id, ...item.aliases]));
-  const scoped = scopedMembers(index, taskSubjects);
+  const scoped = scopedMembers(index, scope => taskSubjects.some(subject => related(scope, subject)));
   const candidates = taskCandidates(index, scoped);
   const legacyRanks = new Map<string, number>();
   let activeLegacy = 0;
@@ -160,12 +167,12 @@ function resolveTaskContext(store: Store, query: string, options: TaskContextOpt
   const catalog = snapshot.pages;
   const bySlug = new Map(catalog.map(page => [page.slug, page]));
   const applicable = new Map(catalog.filter(page => contextMetadata(page.applicability)).map(page => [page.slug, page.applicability!]));
-  const relevantSubjects = (app: KnowledgeApplicability): string[] => taskSubjects.filter(subject => app.subjects.some(scope => subjectContains(scope.id, subject) || subjectContains(subject, scope.id)));
+  const relevantSubjects = (app: KnowledgeApplicability): string[] => taskSubjects.filter(subject => app.subjects.some(scope => related(scope.id, subject)));
   const scopeMatches = (app: KnowledgeApplicability): boolean => relevantSubjects(app).length > 0;
   const excluded = (app: KnowledgeApplicability): boolean => {
     const relevant = relevantSubjects(app);
-    return relevant.length ? relevant.every(subject => app.excluded_subjects.some(scope => subjectContains(scope, subject))) :
-      taskSubjects.some(subject => app.excluded_subjects.some(scope => subjectContains(scope, subject)));
+    return relevant.length ? relevant.every(subject => app.excluded_subjects.some(scope => covers(scope, subject))) :
+      taskSubjects.some(subject => app.excluded_subjects.some(scope => covers(scope, subject)));
   };
   const actionAliases = scopedActions(index, scoped, matchAction);
   const inferredActions = options.actions?.length ? [] : [...actionAliases];

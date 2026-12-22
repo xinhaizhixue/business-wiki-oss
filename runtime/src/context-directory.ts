@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { ContextAction, ContextSubject, PageRecord } from "./contracts.js";
 import { contextMetadata } from "./context-metadata.js";
-import { literalMatcher, normalizedName, subjectContains, type AliasIndex } from "./context-identity.js";
+import { literalMatcher, normalizedName, type AliasIndex } from "./context-identity.js";
 import { sha256 } from "./util.js";
 
 type DirectoryPage = Pick<
@@ -132,11 +132,10 @@ export function rebuildDirectory(db: DatabaseSync, generation: string): void {
     .run(generation, new Date().toISOString());
 }
 
-export function scopedMembers(directory: ContextDirectory, subjects: string[]): Set<string> {
+export function scopedMembers(directory: ContextDirectory, matches: (scope: string) => boolean): Set<string> {
   const result = new Set<string>();
   for (const [scope, pages] of directory.members) {
-    if (subjects.some((id) => subjectContains(scope, id) || subjectContains(id, scope)))
-      for (const slug of pages) result.add(slug);
+    if (matches(scope)) for (const slug of pages) result.add(slug);
   }
   return result;
 }
