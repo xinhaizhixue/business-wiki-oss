@@ -37817,7 +37817,7 @@ var require_png = __commonJS({
 });
 
 // runtime/src/version.ts
-var VERSION = "0.9.17-rc.1";
+var VERSION = "0.9.17-rc.2";
 
 // runtime/src/local-instance.ts
 import { lstatSync } from "node:fs";
@@ -47956,15 +47956,15 @@ function secureTree(path) {
     for (const name of readdirSync4(path)) secureTree(join21(path, name));
   } else if (metadata.isFile()) chmodSync5(path, 384);
 }
+function fileManagedSkill(receipt) {
+  return Object.hasOwn(receipt, "integration") || Object.hasOwn(receipt, "files");
+}
 function installSkillDirectory(target, frontend) {
   const source = packageResource("skill");
   const marker = join21(target, ".business-wiki-oss-managed.json");
-  let managed = false;
-  try {
-    managed = JSON.parse(readFileSync19(marker, "utf8")).owner === "business-wiki-oss";
-  } catch {
-    managed = false;
-  }
+  const receipt = readJsonDocument(marker);
+  const managed = receipt.owner === DISTRIBUTION;
+  if (managed && fileManagedSkill(receipt)) return { ...installPortableSkill(target), frontend };
   if (existsSync16(target) && !managed) throw new Error(`refusing to replace unmanaged ${frontend} skill: ${target}`);
   const temporary = `${target}.tmp-${process.pid}-${randomUUID8().slice(0, 8)}`;
   mkdirSync8(dirname13(target), { recursive: true, mode: 448 });
@@ -48073,12 +48073,8 @@ function refreshManagedSkills(skip = /* @__PURE__ */ new Set()) {
 function uninstallSkill(frontend) {
   const target = integrationPaths(frontend).skill;
   const marker = join21(target, ".business-wiki-oss-managed.json");
-  let managed = false;
-  try {
-    managed = JSON.parse(readFileSync19(marker, "utf8")).owner === "business-wiki-oss";
-  } catch {
-    managed = false;
-  }
+  const receipt = readJsonDocument(marker);
+  const managed = receipt.owner === DISTRIBUTION && !fileManagedSkill(receipt);
   if (existsSync16(target) && managed) rmSync9(target, { recursive: true, force: true });
   return { changed: managed, target, frontend };
 }
@@ -48146,7 +48142,9 @@ async function installInstance(config, options2 = {}) {
     skills.push(installSkill(frontend));
   }
   if (options2.frontends !== "none") skills.push(...refreshManagedSkills(new Set(frontends)));
-  if (skillDirectory) skills.push(installPortableSkill(skillDirectory));
+  if (skillDirectory && !skills.some((entry) => entry.target === resolve14(skillDirectory) && entry.integration === "skill-and-cli")) {
+    skills.push(installPortableSkill(skillDirectory));
+  }
   const desktop = options2.frontends === "none" && !options2.claudeDesktop ? previousInstall.desktop ?? null : options2.claudeDesktop || objectModel(previousInstall.desktop).name ? configureClaudeDesktop(config) : null;
   if (previousInstall.owner === DISTRIBUTION && previousInstall.instance_id === instanceId(config)) {
     const removed = knownFrontends(previousInstall.frontends).filter((name) => !frontends.includes(name));

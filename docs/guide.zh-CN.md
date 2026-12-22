@@ -81,6 +81,8 @@ business-wiki-oss install --frontends none \
 business-wiki-oss skill install --directory /path/to/agent/skills/business-wiki-oss
 ```
 
+通用 Skill 与前台或共享指南使用同一目录时，更新会保留文件清单及自行添加的文件。如果改过受管文件，请先备份改动并恢复受管内容，再重试更新。卸载前台接入会保留通用 Skill。
+
 然后让 Agent 按它自身的加载规则启用该 Skill，并允许调用 Business Wiki 的受管 CLI。
 它便可使用相同的检索、显式记忆和可选飞书接入流程。`init` 不会替 Agent 修改技能或 Hook 配置。
 前台 Agent 的种类与宿主后台使用哪个编译适配器是两项独立设置。

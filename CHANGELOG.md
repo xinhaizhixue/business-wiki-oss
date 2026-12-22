@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.17-rc.2
+
+- Refreshing a shared or frontend Skill preserves portable ownership and local additions. Native uninstall leaves separately installed portable Skills intact.
+
 ## 0.9.17-rc.1
 
 - Event replay now evaluates `fallback_used` against the provider selected for the run. Replays pinned to Codex or Claude Code report their own primary provider correctly.

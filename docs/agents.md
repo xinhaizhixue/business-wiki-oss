@@ -21,6 +21,8 @@ Install the portable Skill into the exact directory your client reads. The direc
 business-wiki-oss skill install --directory "$AGENT_SKILLS_DIR/business-wiki-oss"
 ```
 
+If a portable Skill shares a directory with a native or shared guide, refresh keeps the file manifest and your extra files. Restore or move local edits to managed files before retrying a refused update. Removing the native integration leaves the portable Skill in place.
+
 ## MCP over stdio
 
 Supply the full executable and a stable registered directory. Replace both paths. Give the server a unique name if you attach multiple instances. The example uses the common `mcpServers` configuration shape. Consult your client's native configuration format.
