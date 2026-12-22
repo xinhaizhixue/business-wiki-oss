@@ -29,6 +29,8 @@ Repeat with `revision.md` and the **same** source URI. Check which instruction s
 
 ## Sources and privacy
 
+A local checkout called `Field Notes` keeps its literal name in a workspace subject. `Field%20Notes` is a different checkout. Use the ID shown in the brief. Evidence locators encode a repository label separately to keep spaces, percent signs and non-Latin names unambiguous. The label must match the original capture exactly.
+
 - Use `remember --stdin --title "..."` for an explicit instruction. Add `--queue` for deferred ingestion by a Worker. Do not pass sensitive bodies in command arguments.
 - `add "$FILE"` supports documents and visual inputs. Inspect the source's text, assets, page or sheet locations and coverage. A filename such as `春季.docx` keeps its format even if the stored name uses a generic stem. The next processing attempt for an unreadable extension-only file can extract its verified bytes in place. A successful retry restores the file type for image and PDF previews and preserves explicitly supplied media types. Scan-only pages need a capable model. Verify the transcription against the original before relying on a quote.
 - `coverage` reports outstanding material. `coverage backfill --source "$SOURCE_ID" --max-windows 1` can send that window for model review. Continue only after inspecting coverage and costs.

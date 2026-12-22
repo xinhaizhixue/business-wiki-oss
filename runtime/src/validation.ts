@@ -14,7 +14,7 @@ import { redactText, sensitiveLiterals, stableJson } from "./util.js";
 
 const MEMORY_SCOPES = new Set(["workspace", "personal", "learning", "experience", "reference", "project"]);
 const RETENTION_POLICIES = new Set(["durable", "ephemeral"]);
-const REPOSITORY_LOCATOR = /^repo=(?<repository>[A-Za-z0-9_.-]+) branch=(?<branch>\S+) commit=(?<commit>(?:[0-9a-fA-F]{40}|unknown)) dirty=(?<dirty>true|false) path=(?<path>[^;\s]+) observation=(?<observation>obs-[0-9a-f]{24}) state=(?<state>clean|modified|untracked|legacy-unbound) sha256=(?<sha256>[0-9a-f]{64}); locator=(?<locator>.+)$/;
+const REPOSITORY_LOCATOR = /^repo=(?<repository>(?:[A-Za-z0-9_.-]|%[0-9A-F]{2})+) branch=(?<branch>\S+) commit=(?<commit>(?:[0-9a-fA-F]{40}|unknown)) dirty=(?<dirty>true|false) path=(?<path>[^;\s]+) observation=(?<observation>obs-[0-9a-f]{24}) state=(?<state>clean|modified|untracked|legacy-unbound) sha256=(?<sha256>[0-9a-f]{64}); locator=(?<locator>.+)$/;
 
 type JsonObject = Record<string, unknown>;
 
@@ -52,6 +52,12 @@ export function validateWithSchema(config: BusinessWikiConfig, value: unknown, s
 
 export function validateReview(config: BusinessWikiConfig, review: ProposalReview): void {
   validateWithSchema(config, review, "review.schema.json");
+}
+
+/** Encode this single locator field. Existing unreserved IDs stay byte-identical.
+ * Compare to the encoded capture, so a second spelling can never claim the same ID. */
+export function repositoryField(id: string): string {
+  return encodeURIComponent(id).replace(/[!'()*~]/g, c => "%" + c.charCodeAt(0).toString(16).toUpperCase());
 }
 
 export function referenceKey(reference: EvidenceReference): string {
@@ -162,7 +168,7 @@ export function validateProposal(
     }
     const observation = normalizeObservation(rawObservation);
     const expected: Record<string, string> = {
-      repository: observation.repository ?? "",
+      repository: repositoryField(observation.repository ?? ""),
       branch: observation.branch ?? "detached",
       commit: observation.base_commit ?? "unknown",
       dirty: (observation.repo_dirty ?? "false").toLocaleLowerCase(),
@@ -173,8 +179,10 @@ export function validateProposal(
     };
     const mismatched = Object.entries(expected)
       .filter(([field, expectedValue]) => {
-        const received = field === "path" ? decodeURIComponent(match.groups?.[field] ?? "") : match.groups?.[field] ?? "";
-        return received !== expectedValue;
+        const raw = match.groups?.[field] ?? "";
+        if (field !== "path") return raw !== expectedValue;
+        try { return decodeURIComponent(raw) !== expectedValue; }
+        catch { return true; }
       })
       .map(([field]) => field);
     if (mismatched.length > 0) {

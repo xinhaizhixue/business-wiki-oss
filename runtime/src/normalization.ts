@@ -8,7 +8,7 @@ import type {
 } from "./contracts.js";
 import { Store } from "./store.js";
 import { cloneJson, safeSlug, stableJson } from "./util.js";
-import { referenceKey, ValidationError } from "./validation.js";
+import { referenceKey, repositoryField, ValidationError } from "./validation.js";
 
 type JsonObject = Record<string, unknown>;
 
@@ -438,7 +438,7 @@ function humanLocator(locator: string): string {
 
 function repositoryLocator(observation: JsonObject, locator: string): string {
   return [
-    `repo=${String(observation.repository ?? "")}`,
+    `repo=${repositoryField(String(observation.repository ?? ""))}`,
     `branch=${String(observation.branch ?? "detached")}`,
     `commit=${String(observation.base_commit ?? "unknown")}`,
     `dirty=${String(Boolean(observation.repo_dirty))}`,

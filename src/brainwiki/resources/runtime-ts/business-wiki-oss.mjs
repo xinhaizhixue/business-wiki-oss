@@ -37817,7 +37817,7 @@ var require_png = __commonJS({
 });
 
 // runtime/src/version.ts
-var VERSION = "0.9.17-rc.4";
+var VERSION = "0.9.17-rc.5";
 
 // runtime/src/local-instance.ts
 import { lstatSync } from "node:fs";
@@ -39369,7 +39369,7 @@ import { readFileSync as readFileSync5 } from "node:fs";
 import { join as join7 } from "node:path";
 var MEMORY_SCOPES = /* @__PURE__ */ new Set(["workspace", "personal", "learning", "experience", "reference", "project"]);
 var RETENTION_POLICIES = /* @__PURE__ */ new Set(["durable", "ephemeral"]);
-var REPOSITORY_LOCATOR = /^repo=(?<repository>[A-Za-z0-9_.-]+) branch=(?<branch>\S+) commit=(?<commit>(?:[0-9a-fA-F]{40}|unknown)) dirty=(?<dirty>true|false) path=(?<path>[^;\s]+) observation=(?<observation>obs-[0-9a-f]{24}) state=(?<state>clean|modified|untracked|legacy-unbound) sha256=(?<sha256>[0-9a-f]{64}); locator=(?<locator>.+)$/;
+var REPOSITORY_LOCATOR = /^repo=(?<repository>(?:[A-Za-z0-9_.-]|%[0-9A-F]{2})+) branch=(?<branch>\S+) commit=(?<commit>(?:[0-9a-fA-F]{40}|unknown)) dirty=(?<dirty>true|false) path=(?<path>[^;\s]+) observation=(?<observation>obs-[0-9a-f]{24}) state=(?<state>clean|modified|untracked|legacy-unbound) sha256=(?<sha256>[0-9a-f]{64}); locator=(?<locator>.+)$/;
 var ValidationError = class extends Error {
   errors;
   constructor(errors) {
@@ -39399,6 +39399,9 @@ function validateWithSchema(config, value, schemaName) {
 }
 function validateReview(config, review) {
   validateWithSchema(config, review, "review.schema.json");
+}
+function repositoryField(id2) {
+  return encodeURIComponent(id2).replace(/[!'()*~]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase());
 }
 function referenceKey(reference2) {
   return `${reference2.source_id}\0${reference2.observation_id ?? ""}`;
@@ -39495,7 +39498,7 @@ function validateProposal(config, store, proposal, options2 = {}) {
     }
     const observation = normalizeObservation(rawObservation);
     const expected = {
-      repository: observation.repository ?? "",
+      repository: repositoryField(observation.repository ?? ""),
       branch: observation.branch ?? "detached",
       commit: observation.base_commit ?? "unknown",
       dirty: (observation.repo_dirty ?? "false").toLocaleLowerCase(),
@@ -39505,8 +39508,13 @@ function validateProposal(config, store, proposal, options2 = {}) {
       sha256: observation.content_hash ?? ""
     };
     const mismatched = Object.entries(expected).filter(([field2, expectedValue]) => {
-      const received = field2 === "path" ? decodeURIComponent(match.groups?.[field2] ?? "") : match.groups?.[field2] ?? "";
-      return received !== expectedValue;
+      const raw = match.groups?.[field2] ?? "";
+      if (field2 !== "path") return raw !== expectedValue;
+      try {
+        return decodeURIComponent(raw) !== expectedValue;
+      } catch {
+        return true;
+      }
     }).map(([field2]) => field2);
     if (mismatched.length > 0) {
       errors.push(`${prefix}: repository locator differs from captured observation in ${mismatched.join(", ")}`);
@@ -63283,7 +63291,7 @@ function humanLocator(locator) {
 }
 function repositoryLocator(observation, locator) {
   return [
-    `repo=${String(observation.repository ?? "")}`,
+    `repo=${repositoryField(String(observation.repository ?? ""))}`,
     `branch=${String(observation.branch ?? "detached")}`,
     `commit=${String(observation.base_commit ?? "unknown")}`,
     `dirty=${String(Boolean(observation.repo_dirty))}`,

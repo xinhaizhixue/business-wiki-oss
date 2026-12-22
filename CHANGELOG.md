@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.17-rc.5
+
+- Accept internal spaces in project components with the original subject ID. Bind citations for localized and legacy root names to the exact captured repository, including labels with literal percent signs.
+
 ## 0.9.17-rc.4
 
 - Restore image and PDF preview types when a verified retry succeeds on stored files with extension-only names. Clear obsolete visual checks on text and keep explicitly supplied media types.

@@ -1480,3 +1480,76 @@ test("reusing a claim ID cannot reuse a provisional citation's check during publ
     assert.equal(db.prepare("SELECT count(*) n FROM claim_freshness").get()?.n, 1);
   } finally { db.close(); }
 });
+
+test("workspace relative paths keep literal internal spaces through both subject contracts", async () => {
+  const { validateWithSchema } = await import("../src/validation.js");
+  const scope = workspaceSubject(config).id;
+  const names = ["Field Notes", "Field%20Notes", "庭院  草稿"];
+  const ids: string[] = [];
+  for (const name of names) {
+    const checkout = join(root, name);
+    mkdirSync(checkout);
+    git(checkout, "init", "-b", "main");
+    const subject = contextIdentity(config, checkout)!.id;
+    assert.equal(subject, `${scope}#${name}`);
+    ids.push(subject);
+    const app = applicability({ subjects: [{ id: subject, aliases: [] }] });
+    const p = page(`record-${ids.length}`, { applicability: app });
+    validateProposal(config, store, { decision: "publish", reason: "reuse checkout identity", risk: "low", issues: [], pages: [p] });
+    validateWithSchema(config, { pages: [{ slug: p.slug, content_hash: "abc", applicability: app }], unresolved: [] }, "applicability.schema.json");
+    publish([p]);
+  }
+  for (const [index, name] of names.entries()) {
+    assert.deepEqual(slugs(taskContext(store, "inspect", { cwd: join(root, name) })), [`record-${index + 1}`]);
+  }
+  assert.equal(new Set(ids).size, names.length);
+});
+
+test("workspace relative paths reject empty, ambiguous and nonprinting components", async () => {
+  const { validateWithSchema } = await import("../src/validation.js");
+  const scope = workspaceSubject(config).id;
+  for (const id of [`${scope}#`, `${scope}# spaced`, `${scope}#spaced `, `${scope}#left\nright`,
+    `${scope}#left\tright`, `${scope}#left\u0001right`, "workspace:bad value#ok", "topic:a b", "repo:bad host/path", "repo:example.org/pa th"]) {
+    const app = applicability({ subjects: [{ id, aliases: [] }] });
+    const item = page("invalid-subject", { applicability: app });
+    assert.throws(() => validateProposal(config, store, { decision: "publish", reason: "invalid", risk: "low", issues: [], pages: [item] }), /pattern/);
+    assert.throws(() => validateWithSchema(config, { pages: [{ slug: item.slug, content_hash: "abc", applicability: app }], unresolved: [] }, "applicability.schema.json"), /pattern/);
+  }
+});
+
+test("repository fields bind legacy root names exactly and refuse other captured identities", async () => {
+  const { bindRepositoryEvidence } = await import("../src/normalization.js");
+  const db = store.connect();
+  try {
+    const hash = String(db.prepare("SELECT content_hash FROM sources WHERE id=?").get(sourceId)?.content_hash);
+    for (const [index, name] of ["plain.repo-1", "Field Notes", "旧稿", "Field%20Notes", "word; branch=main", "10%_slope"].entries()) {
+      const id = "obs-" + String(index).repeat(24);
+      db.prepare(`INSERT INTO source_observations
+        (id,source_id,origin_id,original_uri,observed_at,repository,repo_path,path_state,content_hash)
+        VALUES(?,?,?,'local','now',?,?,'clean',?)`).run(id, sourceId, id, name, "参考/day one.md", hash);
+      const ref = { source_id: sourceId, observation_id: id, locator: "paragraph 2" };
+      const p = page("record", { applicability: applicability({ evidence: [ref] }), sources: [ref],
+        claims: [{ text: "Check the recorded path", status: "verified", confidence: 0.9, evidence: [ref] }] });
+      const proposal = bindRepositoryEvidence(store, { decision: "publish", risk: "low", reason: "record", issues: [], pages: [p] });
+      const locator = proposal.pages[0]!.sources[0]!.locator;
+      assert.ok(locator.startsWith(`repo=${encodeURIComponent(name)} branch=detached commit=unknown dirty=false `), locator);
+      assert.ok(locator.includes("path=%E5%8F%82%E8%80%83/day%20one.md "));
+      assert.deepEqual(proposal.pages[0]!.claims[0]!.evidence, proposal.pages[0]!.sources);
+      assert.deepEqual(proposal.pages[0]!.applicability!.evidence, proposal.pages[0]!.sources);
+      validateProposal(config, store, proposal);
+      assert.deepEqual(bindRepositoryEvidence(store, proposal), proposal);
+      const malformedPath = structuredClone(proposal);
+      const altered = malformedPath.pages[0]!.sources[0]!;
+      altered.locator = locator.replace(/path=\S+/, "path=%GG");
+      assert.throws(() => validateProposal(config, store, malformedPath), /repository locator differs.*path/);
+      for (const replacement of ["repo=other", "repo=%ZZ", "repo=field%2fnotes", "repo=%70lain.repo-1",
+        "repo=plain.repo-1 branch=main", "repo=Field Notes"]) {
+        const bad = structuredClone(proposal);
+        const target = bad.pages[0]!;
+        const changed = { ...ref, locator: locator.replace(/^repo=\S+/, replacement) };
+        target.sources = target.claims[0]!.evidence = target.applicability!.evidence = [changed];
+        assert.throws(() => validateProposal(config, store, bad), /canonical capture observation binding|repository locator differs/);
+      }
+    }
+  } finally { db.close(); }
+});
