@@ -30,6 +30,14 @@ export const DOCUMENT_SUFFIXES = new Set([".pdf", ".docx", ".pptx", ".xlsx"]);
 export const IMAGE_SUFFIXES = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tiff", ".svg"]);
 export const SUPPORTED_SUFFIXES = new Set([...TEXT_SUFFIXES, ...DOCUMENT_SUFFIXES, ...IMAGE_SUFFIXES]);
 
+/** Name for format detection on verified, already stored evidence only.
+ * Never infer a type from untrusted metadata or widen directory discovery.
+ */
+export function storedMediaName(path: string): string {
+  const name = basename(path);
+  return SUPPORTED_SUFFIXES.has(name.toLowerCase()) ? "source" + name : name;
+}
+
 export interface VisualAsset {
   asset_id: string;
   stored_path: string;

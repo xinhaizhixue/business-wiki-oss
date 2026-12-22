@@ -7,7 +7,7 @@ import JSZip from "jszip";
 
 import type { BusinessWikiConfig, WikiPage } from "./contracts.js";
 import { ExclusiveLease } from "./lease.js";
-import { SUPPORTED_SUFFIXES } from "./media.js";
+import { storedMediaName, SUPPORTED_SUFFIXES } from "./media.js";
 import { exportSourceBytes } from "./physical-storage.js";
 import { storeBytes } from "./ingest.js";
 import { Store } from "./store.js";
@@ -123,7 +123,8 @@ export async function buildPackage(
     if (bytes.byteLength > MAX_MEMBER_BYTES) throw new Error(`source ${sourceId} exceeds package member limit`);
     expandedBytes += bytes.byteLength;
     if (expandedBytes > MAX_UNCOMPRESSED_BYTES) throw new Error("knowledge package expands beyond safe limit");
-    const blob = archiveBlobPath(sourceId, storedPath);
+    const filename = storedMediaName(storedPath);
+    const blob = archiveBlobPath(sourceId, filename);
     blobs.set(blob, bytes);
     sourceRecords.push({
       source_id: sourceId,
@@ -132,7 +133,7 @@ export async function buildPackage(
       original_uri: text(row.original_uri),
       media_type: text(row.media_type),
       content_hash: contentHash,
-      filename: basename(storedPath),
+      filename,
       blob,
       extracted_text: text(row.extracted_text),
       metadata: parseObject(row.metadata_json),

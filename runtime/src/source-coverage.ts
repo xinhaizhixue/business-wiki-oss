@@ -2,7 +2,7 @@ import { lstatSync, readFileSync } from "node:fs";
 import { basename, dirname, extname, join, relative } from "node:path";
 import type { SQLInputValue } from "node:sqlite";
 import type { EvidenceRecord } from "./contracts.js";
-import { extractMedia, MAX_EXTRACTED_CHARS } from "./media.js";
+import { extractMedia, MAX_EXTRACTED_CHARS, storedMediaName } from "./media.js";
 import { ensureSourceMaterialized } from "./physical-storage.js";
 import { redactEvidence } from "./storage-policy.js";
 import { Store } from "./store.js";
@@ -54,7 +54,7 @@ async function mediaBatch(store: Store, record: EvidenceRecord, start: number, i
   const relativePath = relative(store.config._brain_home, path);
   const data = readFileSync(path);
   if (sha256(data) !== record.content_hash) throw new Error("media source checksum mismatch");
-  const part = await extractMedia(store.config, data, basename(path), dirname(path), relativePath, imagesOnly ? { imageStart: start } : { pdfStartPage: start });
+  const part = await extractMedia(store.config, data, storedMediaName(path), dirname(path), relativePath, imagesOnly ? { imageStart: start } : { pdfStartPage: start });
   const addition = record.plaintext_authorized ? part.text : redactEvidence(part.text);
   const first = !imagesOnly && start === 1;
   const text = imagesOnly || (record.media_type.startsWith("image/") && record.text) ? record.text : first ? addition : `${record.text}\n\n${addition}`;
@@ -83,8 +83,10 @@ export async function prepareSourceWindow(store: Store, original: EvidenceRecord
   try { previous = db.prepare("SELECT * FROM source_compilation WHERE source_id=?").get(record.id) as Row | undefined; }
   finally { db.close(); }
   // Derive visual assets from immutable bytes, including after package migration.
+  const missingExtraction = !record.text && Boolean(record.metadata.extraction_error)
+    && storedMediaName(record.stored_path) !== basename(record.stored_path);
   const nativeMedia = record.media_type === "application/pdf" || record.media_type.startsWith("image/") || [".docx", ".pptx", ".xlsx"].includes(extname(record.stored_path).toLowerCase());
-  if (nativeMedia && (!previous || record.metadata.extraction_version !== 2)) {
+  if (missingExtraction || (nativeMedia && (!previous || record.metadata.extraction_version !== 2))) {
     record = await mediaBatch(store, record, 1); previous = undefined;
   }
   const identity = provenance(record);

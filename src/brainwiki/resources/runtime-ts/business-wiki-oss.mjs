@@ -37817,7 +37817,7 @@ var require_png = __commonJS({
 });
 
 // runtime/src/version.ts
-var VERSION = "0.9.17-rc.2";
+var VERSION = "0.9.17-rc.3";
 
 // runtime/src/local-instance.ts
 import { lstatSync } from "node:fs";
@@ -61027,6 +61027,10 @@ var TEXT_SUFFIXES = /* @__PURE__ */ new Set([
 var DOCUMENT_SUFFIXES = /* @__PURE__ */ new Set([".pdf", ".docx", ".pptx", ".xlsx"]);
 var IMAGE_SUFFIXES = /* @__PURE__ */ new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tiff", ".svg"]);
 var SUPPORTED_SUFFIXES = /* @__PURE__ */ new Set([...TEXT_SUFFIXES, ...DOCUMENT_SUFFIXES, ...IMAGE_SUFFIXES]);
+function storedMediaName(path) {
+  const name = basename9(path);
+  return SUPPORTED_SUFFIXES.has(name.toLowerCase()) ? "source" + name : name;
+}
 var MAX_EXTRACTED_CHARS = 16e6;
 function boundedText(text5) {
   return { text: text5.slice(0, MAX_EXTRACTED_CHARS), metadata: {
@@ -61382,7 +61386,7 @@ async function mediaBatch(store, record, start, imagesOnly = false) {
   const relativePath3 = relative10(store.config._brain_home, path);
   const data = readFileSync26(path);
   if (sha256(data) !== record.content_hash) throw new Error("media source checksum mismatch");
-  const part = await extractMedia(store.config, data, basename10(path), dirname16(path), relativePath3, imagesOnly ? { imageStart: start } : { pdfStartPage: start });
+  const part = await extractMedia(store.config, data, storedMediaName(path), dirname16(path), relativePath3, imagesOnly ? { imageStart: start } : { pdfStartPage: start });
   const addition = record.plaintext_authorized ? part.text : redactEvidence(part.text);
   const first2 = !imagesOnly && start === 1;
   const text5 = imagesOnly || record.media_type.startsWith("image/") && record.text ? record.text : first2 ? addition : `${record.text}
@@ -61424,8 +61428,9 @@ async function prepareSourceWindow(store, original, visualBudget = 32) {
   } finally {
     db.close();
   }
+  const missingExtraction = !record.text && Boolean(record.metadata.extraction_error) && storedMediaName(record.stored_path) !== basename10(record.stored_path);
   const nativeMedia = record.media_type === "application/pdf" || record.media_type.startsWith("image/") || [".docx", ".pptx", ".xlsx"].includes(extname2(record.stored_path).toLowerCase());
-  if (nativeMedia && (!previous || record.metadata.extraction_version !== 2)) {
+  if (missingExtraction || nativeMedia && (!previous || record.metadata.extraction_version !== 2)) {
     record = await mediaBatch(store, record, 1);
     previous = void 0;
   }
@@ -62290,7 +62295,7 @@ import {
 import { basename as basename11, extname as extname3, isAbsolute as isAbsolute9, join as join31, relative as relative11, resolve as resolve20 } from "node:path";
 function safeFilename(value, fallback) {
   const name = basename11(value).replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
-  return name || fallback;
+  return name && extname3(name) ? name : fallback;
 }
 function privateDirectory5(path) {
   if (existsSync24(path) && lstatSync22(path).isSymbolicLink()) throw new Error(`refusing symlinked directory: ${path}`);
@@ -69816,7 +69821,8 @@ async function buildPackage(config, store, options2 = {}) {
     if (bytes.byteLength > MAX_MEMBER_BYTES) throw new Error(`source ${sourceId2} exceeds package member limit`);
     expandedBytes += bytes.byteLength;
     if (expandedBytes > MAX_UNCOMPRESSED_BYTES) throw new Error("knowledge package expands beyond safe limit");
-    const blob = archiveBlobPath(sourceId2, storedPath);
+    const filename = storedMediaName(storedPath);
+    const blob = archiveBlobPath(sourceId2, filename);
     blobs.set(blob, bytes);
     sourceRecords.push({
       source_id: sourceId2,
@@ -69825,7 +69831,7 @@ async function buildPackage(config, store, options2 = {}) {
       original_uri: text4(row2.original_uri),
       media_type: text4(row2.media_type),
       content_hash: contentHash,
-      filename: basename14(storedPath),
+      filename,
       blob,
       extracted_text: text4(row2.extracted_text),
       metadata: parseObject(row2.metadata_json),

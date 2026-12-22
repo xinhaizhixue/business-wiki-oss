@@ -31,7 +31,9 @@ export interface SourceReceipt {
 
 function safeFilename(value: string, fallback: string): string {
   const name = basename(value).replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
-  return name || fallback;
+  // A non-Latin stem may sanitize to just ".pdf". Node treats that as
+  // a dotfile with no extension. Retain the already validated suffix.
+  return name && extname(name) ? name : fallback;
 }
 
 function privateDirectory(path: string): void {

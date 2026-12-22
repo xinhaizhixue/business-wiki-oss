@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.17-rc.3
+
+- Preserve the extension when a filename has no ASCII stem. Reopen and export existing extension-only evidence without moving its original bytes. Directory discovery and checksum checks stay in effect.
+
 ## 0.9.17-rc.2
 
 - Refreshing a shared or frontend Skill preserves portable ownership and local additions. Native uninstall leaves separately installed portable Skills intact.
