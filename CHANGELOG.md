@@ -3,6 +3,8 @@
 ## [0.9.17](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v0.9.17)
 
 - Task briefs keep workspace rules and explicit dependencies while filtering out instructions and action aliases from unrelated projects. Component exclusions apply to each selected target.
+- A slow Git identity lookup gets one retry. If Git cannot identify a repository, the lookup stops so a project rule cannot silently move into another scope. Workspaces without Git and local repositories without a remote remain supported.
+- Agent setup keeps existing Hook positions, disabled handlers and trust decisions. Explicit installs check the user configuration version before trusting newly added Codex or TraeX commands. If a client cannot verify the result, the receipt asks for review.
 - Checkout paths can contain spaces. Evidence checks distinguish a literal percent sign from encoded text and match the captured repository label, including non-Latin names.
 - Files such as `春季.docx` keep their format. When processing previously unreadable files stored under just an extension, Business Wiki checks the original bytes before retrying extraction. A successful retry can restore image and PDF previews without moving the source.
 - Refreshing a portable Skill in a shared or native directory preserves extra files and refuses to overwrite edited managed files. Removing a frontend leaves its separately installed portable Skill intact.

@@ -6,6 +6,6 @@
   "database_compatibility": "backward-compatible-additive-v1",
   "entrypoint": "runtime/src/cli.ts",
   "output": "business-wiki-oss.mjs",
-  "sha256": "62aa5613ea7319c18d2ce8d5e819122c95f911ae42b1fac2faaee9635f8c5907",
-  "size": 8303112
+  "sha256": "399ddd9cf852a4cd855fe7dc335d6fc40b1117fb0882c6bef7a094b723fd1e0d",
+  "size": 8309003
 }

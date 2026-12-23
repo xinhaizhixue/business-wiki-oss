@@ -22,6 +22,10 @@ Run `instances` and compare `workspace_root` with the intended directory. Use `-
 
 连接了错误的实例时请先停止写入。显式选择器要放在命令前。刚初始化还未注册时，使用 `--brain-home` 直接打开本地实例。
 
+If you see a repository identity error, run `git -C "$PWD" status --short` in that checkout. Check that the process running the query can read the repository, Git is on its path and the worktree is valid. A timeout triggers one retry. Fix the checkout or its permissions and repeat the query. A genuine directory without Git and an initialized repository without a remote both work. Keep repository URLs and diagnostics private.
+
+若提示无法确认仓库身份，请核对当前目录的 Git 状态、权限和工作树连接。超时后程序会重试一次。修复后请重新查询。普通目录和没有远端的本地 Git 仓库仍可使用。
+
 ## The Agent is missing or uses another model
 
 Check the actual executable and version in the same environment that runs the Worker. A graphical application and a user service may have different paths. Inspect `agent`, `agent env status` and the active native profile. Pin a provider before a real probe. Check the failed role and exact provider in `probe-models`, even if some roles work. Keep endpoints and credentials out of issue reports. See [Agents](agents.md).
@@ -33,6 +37,10 @@ Check the actual executable and version in the same environment that runs the Wo
 Check that `install` was requested in that workspace and inspect its receipt. Review native Hook trust, restart the Agent and submit a new synthetic event. On Linux, check the recorded user timer and path units with `systemctl --user status`. On macOS inspect the recorded launchd label in the logged-in user's session. Do not remove unrelated jobs. For hosts without a user service manager select [manual scheduling](installation.md#select-integrations).
 
 安装 npm 包和 `init` 不会自动注册 Hook 或调度任务。人工调度请亲自执行 `work --receipt`，并检查是否产生了预期的证据与知识。
+
+Trust and enablement are separate. If the receipt reports `enabled: false` or requests review, open the client's Hook settings and inspect each command, event and source before deciding whether to enable it. A reinstall preserves existing decisions. If you removed a Hook yourself, an update leaves it absent. Choose an explicit install to add it again. If uninstall reports a shared group, back up the file and review the commands in the native client before changing their positions. The client may associate trust with the group and handler indices.
+
+已信任的 Hook 仍然可能被禁用。请在客户端逐条检查来源、事件和命令，再决定是否启用。自动升级会保留手动移除的状态。若要重新接入，请显式执行 `install`。卸载时若提示与其他命令共用分组，请先备份并核对顺序。某些客户端通过组号和命令位置关联已有授权。
 
 If a scheduler file has changed, save a copy and check the workspace, job name and path against `state/scheduler.json` inside the library. The installer protects unrelated jobs and edited files. Restore the verified original only if you own the job, then retry. Do not edit the receipt to force a match.
 

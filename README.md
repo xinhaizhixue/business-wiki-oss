@@ -8,6 +8,8 @@ Suppose a print studio moves a proof to another wall. An old drawing still shows
 
 [Version 0.9.17](CHANGELOG.md) keeps task briefs focused on the selected project, fixes evidence handling for non-Latin filenames and preserves your additions to portable Skills during updates. Prompt corrections keep their timing and directory, and interrupted imports can be retried without duplicating feedback. History and event queue budgets now count UTF-8 bytes. [Check your retention settings](docs/manual-upgrade.md#before-upgrading-to-0917) before resuming scheduled maintenance.
 
+Reinstalling an Agent integration preserves disabled Hooks and existing trust decisions. If setup asks for review, check the command in the Agent's [Hook settings](docs/troubleshooting.md#hooks-or-scheduling-are-inactive). A failed Git lookup now stops a scoped query before it can use the wrong project identity.
+
 ## Install and try it
 
 Use **macOS or Linux, Node.js 22.17+ and npm**. You can store and search local sources without Git, a model subscription or a collaboration account.

@@ -68,4 +68,6 @@ The private Agent environment can have `common` and adapter-specific variables o
 
 Explicitly install the chosen frontends, for example `business-wiki-oss install --frontends codex --manual-scheduler`. Restart the client if necessary and confirm the owning command in its native trust interface. Supported Hook events are `UserPromptSubmit`, `Stop` and `SessionEnd`. Test with a synthetic conversation in the registered workspace. Check the queue, then run the Worker and read back a result with `search` and `context source`. Compilation requires an available model and may decide to publish nothing.
 
+A new Codex or TraeX integration requests trust for the specific commands it adds. The installer verifies the event, command, source file, position, timeout and client-supplied hash. It checks the configuration version before writing and reads each decision back. A disabled handler, a changed definition or an unsupported client API calls for [manual review](troubleshooting.md#hooks-or-scheduling-are-inactive). Claude Code retains its global Hook switch.
+
 For a host that serves multiple users, isolate client sessions, scope the registered directory and preserve the [shared-session restrictions](lark.md). The host's personal grant must never stand in for a member's authorization.
