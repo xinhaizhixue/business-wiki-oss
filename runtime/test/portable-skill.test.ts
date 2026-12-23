@@ -8,7 +8,7 @@ import type { BusinessWikiConfig } from "../src/contracts.js";
 import { packageResources } from "../src/assets.js";
 import { initializeWorkspace } from "../src/bootstrap.js";
 import { loadConfig } from "../src/config.js";
-import { installationStatus, installInstance, installPortableSkill, integrationFrontends, uninstallInstance } from "../src/installer.js";
+import { installationStatus, installInstance, installPortableSkill, integrationFrontends, refreshManagedSkills, uninstallInstance, uninstallSkill } from "../src/installer.js";
 
 const distributionResources = packageResources();
 let root: string, resources: string, target: string;
@@ -125,4 +125,58 @@ test("explicit CLI-only instance install registers the workspace and retains por
       else process.env[key] = previous[key];
     }
   }
+});
+
+function withSkillHome(action: () => void): void {
+  const previous = process.env.HOME;
+  process.env.HOME = root;
+  try { action(); }
+  finally {
+    if (previous === undefined) delete process.env.HOME;
+    else process.env.HOME = previous;
+  }
+}
+
+test("refreshing a shared portable Skill preserves its manifest, extra content and repeated CLI updates", () => {
+  withSkillHome(() => {
+    const shared = join(root, ".agents", "skills", "business-wiki-oss");
+    installPortableSkill(shared);
+    writeFileSync(join(shared, "notes.md"), "Keep this addition");
+    writeFileSync(join(resources, "skill", "references", "guide.md"), "Refreshed shared guide");
+    const result = refreshManagedSkills(new Set(["traex", "codex", "claude"]));
+    assert.equal(result.length, 1);
+    assert.equal(result[0]?.frontend, "shared");
+    assert.equal(readFileSync(join(shared, "references", "guide.md"), "utf8"), "Refreshed shared guide");
+    installPortableSkill(shared);
+    assert.equal(readFileSync(join(shared, "notes.md"), "utf8"), "Keep this addition");
+    const marker = JSON.parse(readFileSync(join(shared, ".business-wiki-oss-managed.json"), "utf8"));
+    assert.equal(marker.integration, "skill-and-cli");
+    assert.match(marker.files["SKILL.md"], /^[0-9a-f]{64}$/);
+  });
+});
+
+test("shared refresh refuses modified or malformed portable ownership without replacing the tree", () => {
+  withSkillHome(() => {
+    const shared = join(root, ".agents", "skills", "business-wiki-oss");
+    const refresh = () => refreshManagedSkills(new Set(["traex", "codex", "claude"]));
+    installPortableSkill(shared);
+    writeFileSync(join(shared, "SKILL.md"), "Personal edits");
+    assert.throws(refresh, /locally modified Skill/);
+    const marker = join(shared, ".business-wiki-oss-managed.json");
+    writeFileSync(marker, JSON.stringify({ owner: "business-wiki-oss", integration: "skill-and-cli" }));
+    assert.throws(refresh, /unmanaged portable Skill/);
+    assert.equal(readFileSync(join(shared, "SKILL.md"), "utf8"), "Personal edits");
+  });
+});
+
+test("frontend refresh and removal respect a separately installed portable Skill", () => {
+  withSkillHome(() => {
+    const path = join(root, ".codex", "skills", "business-wiki-oss");
+    installPortableSkill(path);
+    writeFileSync(join(path, "local.md"), "Keep this file");
+    refreshManagedSkills(new Set(["traex", "claude"]));
+    assert.equal(uninstallSkill("codex").changed, false);
+    assert.equal(readFileSync(join(path, "local.md"), "utf8"), "Keep this file");
+    installPortableSkill(path);
+  });
 });

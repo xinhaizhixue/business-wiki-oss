@@ -290,7 +290,7 @@
                       "type": "string",
                       "minLength": 1,
                       "maxLength": 300,
-                      "pattern": "^(repo:[^\\s/#]+/[^\\s#]+|workspace:[^\\s#]+|topic:[^\\s#]+)(#[^\\s]+)?$"
+                      "pattern": "^((repo:[^\\s/#]+/[^\\s#]+|workspace:[^\\s#]+)(#[^\\s\\u0000-\\u001f\\u007f]+( +[^\\s\\u0000-\\u001f\\u007f]+)*)?|topic:[^\\s#]+(#[^\\s]+)?)$"
                     },
                     "aliases": {
                       "type": "array",

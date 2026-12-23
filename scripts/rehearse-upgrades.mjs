@@ -84,8 +84,8 @@ async function previousTarball() {
   if (values.previous) return resolve(values.previous);
   const match = manifest.version.match(/^(\d+\.\d+\.\d+)(?:-rc\.(\d+))?$/);
   if (!match) throw new Error('Supply a previous official or candidate tarball via --previous');
-  // Keep this build's channel and implementation. Use a lower SemVer only
-  // inside the sandbox, with no dependency on an existing npm publication.
+  // Keep the implementation and set the channel for the simulated version.
+  // A lower SemVer is confined to the sandbox and needs no public release.
   const previous = match[2] === undefined ? match[1] + '-ci.0'
     : Number(match[2]) > 0 ? match[1] + '-rc.' + (Number(match[2]) - 1) : match[1] + '-0';
   process.stderr.write('Building synthetic same-source predecessor ' + previous + '\n');
@@ -105,6 +105,9 @@ async function previousTarball() {
     const data = JSON.parse(await readFile(file, 'utf8'));
     assert.equal(data.version, manifest.version);
     data.version = previous;
+    // The synthetic predecessor of a stable build is a prerelease. Its
+    // notifier reads the preview tag even when the target uses latest.
+    if (path === 'package.json') data.publishConfig.tag = previous.includes('-') ? 'next' : 'latest';
     if (data.packages) for (const name of ['', 'runtime', 'ui']) if (data.packages[name]) data.packages[name].version = previous;
     await writeFile(file, JSON.stringify(data, null, 2) + '\n');
   }
@@ -154,6 +157,9 @@ try {
   assert.equal(oldManifest.version, old.version);
   const oldTag = oldManifest.publishConfig.tag;
   assert.ok(['next', 'latest'].includes(oldTag));
+  assert.equal(old.release_channel, old.version.includes('-') ? 'prerelease' : 'stable');
+  assert.equal(oldTag, old.release_channel === 'prerelease' ? 'next' : 'latest',
+    'the installed notifier and the published manifest must use the same channel');
   report.previous = { version: old.version, sha256: digest(previousBytes), supplied: Boolean(values.previous),
     kind: values.previous ? 'supplied archive' : 'synthetic same-source build' };
   report.candidate = { version: manifest.version, sha256: digest(payload) };

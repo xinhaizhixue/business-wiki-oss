@@ -1,11 +1,12 @@
 import { DISTRIBUTION } from "./distribution.js";
+import { VERSION } from "./version.js";
 
 /** Stable updates use the public npm package. A revision explicitly selects Git. */
 export const RELEASE_CHANNEL = Object.freeze({
   package: DISTRIBUTION,
   confirmed: true as boolean,
   registry: "https://registry.npmjs.org",
-  tag: "latest",
+  tag: VERSION.includes("-") ? "next" : "latest",
   gitRemote: "https://github.com/xinhaizhixue/business-wiki-oss.git" as string,
 });
 

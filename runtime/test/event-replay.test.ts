@@ -161,3 +161,36 @@ test("a full observed fresh TraeX trace certifies every original window", async 
   const tail = await replayOriginalEvent(store, eventId, { run: true, offset: 2000, runner: new AgentRunner(config) });
   assert.equal(tail.complete, true); assert.equal(tail.full_record_complete, false); assert.equal(tail.traex_complete, false, "a successful suffix cannot certify a fresh complete-record TraeX run");
 });
+
+for (const provider of ["codex", "claude"] as const) {
+  test(`a replay pinned to ${provider} uses its primary provider without a fallback`, async () => {
+    const adapter = join(root, `pinned-${provider}`);
+    writeFileSync(adapter, `#!${process.execPath}
+import { readFileSync, writeFileSync } from "node:fs";
+const args = process.argv.slice(2);
+readFileSync(0);
+const direct = args.includes("--json-schema");
+const schema = JSON.parse(direct ? args[args.indexOf("--json-schema") + 1]
+  : readFileSync(args[args.indexOf("--output-schema") + 1], "utf8"));
+const answer = schema.properties.summary ? ${JSON.stringify(analysis)} : ${JSON.stringify(noop)};
+if (direct) console.log(JSON.stringify({ type: "result", subtype: "success", structured_output: answer }));
+else writeFileSync(args[args.indexOf("--output-last-message") + 1], JSON.stringify(answer));
+`, { mode: 0o700 });
+    // Use a per-operation selection, leaving the workspace on auto.
+    const selected = { ...config, agent: { ...config.agent as Record<string, unknown>, provider },
+      [provider]: { executable: adapter, roles: { investigator: {}, extractor: {} } } };
+    const before = snapshot();
+    const result = await replayOriginalEvent(store, eventId, { run: true, runner: new AgentRunner(selected) });
+    const plan = result.plan as Record<string, unknown>;
+    assert.equal(plan.provider, provider);
+    assert.equal(plan.fallback_allowed, false);
+    assert.equal(result.full_record_complete, true);
+    const attempts = result.attempts as Array<Record<string, unknown>>;
+    assert.equal(attempts.length, 6);
+    assert.ok(attempts.every(call => call.provider === provider && call.validation_status === "passed"));
+    assert.equal(result.fallback_used, false);
+    assert.equal(result.traex_complete, false);
+    assert.equal((config.agent as Record<string, unknown>).provider, "auto");
+    assert.equal(snapshot(), before);
+  });
+}

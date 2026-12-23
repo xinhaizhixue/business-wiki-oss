@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
-import { AgentRunner } from "./agent.js";
+import { AgentRunner, providers } from "./agent.js";
 import { eventWindowAt } from "./event-coverage.js";
 import { ExclusiveLease } from "./lease.js";
 import { Pipeline } from "./pipeline.js";
@@ -52,6 +52,9 @@ export async function replayOriginalEvent(store: Store, eventId: string, options
   } while (cursor < record.text.length && windows.length < maximum);
   const runner = options.runner ?? new AgentRunner(store.config);
   const provider = String((runner.config.agent as ObjectValue | undefined)?.provider ?? "auto");
+  // A single replay can override the workspace preference. Capture the
+  // runner's first choice before any window starts.
+  const primary = providers(runner.config)[0];
   const plan = { event_id: record.id, evidence_type: record.evidence_type, event_type: record.kind,
     input_sha256: fingerprint, total_chars: record.text.length, offset, planned_windows: windows,
     planned_complete: cursor >= record.text.length, workspace_root: store.config._workspace_root,
@@ -89,7 +92,7 @@ export async function replayOriginalEvent(store: Store, eventId: string, options
       receipt.original_state_unchanged = originalState(store, eventId) === before;
       receipt.attempts = attemptsFor(store, operationId, started);
       const attempts = receipt.attempts as ObjectValue[];
-      receipt.fallback_used = attempts.some(item => item.provider !== "traex");
+      receipt.fallback_used = attempts.some(item => item.provider !== primary);
       const tracedEveryWindow = completed.every(window => ["investigator", "extractor"].every(role => attempts.some(item =>
         item.role === role && item.validation_status === "passed" &&
         (item.trace as ObjectValue).window_start === window.start_char)));

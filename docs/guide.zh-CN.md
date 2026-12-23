@@ -24,7 +24,7 @@ macOS 上的 Codex 桌面应用还在 `/Applications/Codex.app/Contents/Resource
 
 ## 安装
 
-使用 macOS 或 Linux、Node.js 22.17 及以上版本和 npm。安装[公开 npm 包](https://www.npmjs.com/package/business-wiki-oss)的最新正式版。如需固定到 [v0.9.16](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v0.9.16)，把 `@latest` 换成 `@0.9.16`。
+使用 macOS 或 Linux、Node.js 22.17 及以上版本和 npm。安装[公开 npm 包](https://www.npmjs.com/package/business-wiki-oss)的最新正式版。如需固定到 [v0.9.17](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v0.9.17)，把 `@latest` 换成 `@0.9.17`。
 
 ```sh
 npm install -g --ignore-scripts business-wiki-oss@latest --registry=https://registry.npmjs.org
@@ -81,6 +81,8 @@ business-wiki-oss install --frontends none \
 business-wiki-oss skill install --directory /path/to/agent/skills/business-wiki-oss
 ```
 
+通用 Skill 与前台或共享指南使用同一目录时，更新会保留文件清单及自行添加的文件。如果改过受管文件，请先备份改动并恢复受管内容，再重试更新。卸载前台接入会保留通用 Skill。
+
 然后让 Agent 按它自身的加载规则启用该 Skill，并允许调用 Business Wiki 的受管 CLI。
 它便可使用相同的检索、显式记忆和可选飞书接入流程。`init` 不会替 Agent 修改技能或 Hook 配置。
 前台 Agent 的种类与宿主后台使用哪个编译适配器是两项独立设置。
@@ -134,6 +136,10 @@ cd .
 business-wiki-oss install
 business-wiki-oss status
 ```
+
+查询定位到具体仓库时，保留全工作区规则和明确引用的前置依赖。相邻本地项目的专属说明和操作别名只在选中该项目时参与。排除目录逐个匹配，多个目标中的其他适用规则继续保留。工作区根目录下未限定项目的查询仍可查看本地子项目要求。
+
+本地未发布仓库的工作区主题保留目录名中的空格。`Field Notes` 和 `Field%20Notes` 表示不同的目录，查询时沿用简报给出的标识。文件引用中的仓库字段单独编码，保留中文、空格和百分号的区别。核验时必须与原采集记录一致。
 
 如果工作区本身是 Git 仓库，`--repos auto` 会将其作为唯一根目录；否则只发现直接子目录中的
 Git 仓库，并写入显式配置，不会递归查找或扫描仓库内容。所选目录集合会标记为自动管理：
@@ -340,6 +346,8 @@ Worker 的每轮事件上限与单次模型批量分别生效，源文件处理�
 不因未处理的 `EPIPE` 使 Worker 崩溃，也不接受未完整送达提示词的成功结果。
 
 ### 长资料覆盖与分层评测
+
+像 `春季.docx` 这样的文件会保留原扩展名。历史文件若只存下扩展名，且提取失败、正文为空，下次处理该资料时会校验原件并重试提取，不改原件路径或资料编号。重试成功后，图片和 PDF 可按恢复的文件类型预览。用户明确指定的媒体类型会保留。
 
 长文本按有界窗口续审阅，PDF按图片预算分批提取，失败后从已完成的位置继续。
 `business-wiki-oss coverage` 显示已审阅字符、PDF页数和待处理状态；来源抽屉支持逐段读取。
@@ -776,6 +784,8 @@ business-wiki-oss queue replay --event "${EVENT_ID:?请先指定事件编号}" -
 仅为本次重跑发起新模型调用，不使用旧响应缓存。与后台 Worker 使用同一把锁，须在对应 Worker 空闲或暂停时执行。
 `--max-windows N` 限制本次窗口数量，未完成时使用回执的 `next_offset` 作为下一次 `--offset`，并继续校验同一输入指纹。
 回执中的 `complete` 表示从本次起点处理到记录末尾；`full_record_complete` 还要求本次从零开始覆盖整条原始记录。
+`fallback_used` 表示本次回放是否尝试过首选以外的适配器。使用 `--provider` 时，以本次指定的适配器为首选。
+固定使用 Codex 或 Claude Code 且全部调用均由该适配器执行时，`fallback_used` 为假。
 只有整条记录所有窗口的实际新模型调用均由 TraeX 完成时，`traex_complete` 才为真，单独续跑尾部不能据此认证前缀。
 `--provider traex` 和独立空库适用于明确需要的单适配器或冷启动压力测试，应单独标明条件，不能替代正常环境的验收结果。
 
@@ -931,7 +941,7 @@ business-wiki-oss storage --compact-history --history-limit 50
 business-wiki-oss storage --compact-history --history-limit 50 --apply
 ```
 
-默认精确回滚窗口同时受 50 个知识代次和 2 GiB 限制。该操作不会删除来源或事件证据。
+默认精确回滚窗口同时受 50 个知识代次和 2 GiB 限制。0.9.17 开始按页面 JSON 的实际字节计算，每代引用的共享页面都会计入该代的逻辑容量。最近两个已发布代次和当前代次受保护。中文等多字节内容可能更早触及容量上限。升级前请备份并暂停定时维护，升级后先运行不带 `--apply` 的预览，根据需要同时调整 `storage.generation_history_limit` 和 `storage.generation_history_max_bytes`，再恢复维护。回滚程序版本无法找回已整理掉的历史正文。该操作不会删除来源或事件证据。
 首次完整整理数据库后，每日有界维护可避免历史重新膨胀。搜索读取当前页面、全文索引和语义索引，
 不读取历史页面对象，因此返回智能体的知识量受结果条数和字符预算约束，而非数据库大小。
 
@@ -969,16 +979,18 @@ business-wiki-oss instances
 business-wiki-oss update --check
 ```
 
-核对来源、版本和工作区后，执行一次 `business-wiki-oss update`，统一更新本机当前用户在此发行版注册的所有活动实例。要固定版本，可先运行 `business-wiki-oss update --check --package-version 0.9.16`，确认后执行 `business-wiki-oss update --package-version 0.9.16`。手动调度模式和已有的后台工具设置会保留。
+核对来源、版本和工作区后，执行一次 `business-wiki-oss update`，统一更新本机当前用户在此发行版注册的所有活动实例。要固定版本，可先运行 `business-wiki-oss update --check --package-version 0.9.17`，确认后执行 `business-wiki-oss update --package-version 0.9.17`。手动调度模式和已有的后台工具设置会保留。
+
+**从 0.9.16 受管升级至 0.9.17**。请先做一致性备份，核对所有活动实例。如果改过通用 Skill 的受管文件，先在目录外备份改动，并从可信的同版本副本恢复该文件。额外添加的文件会保留。升级后，在目标项目中核对一条熟悉的任务简报，确认仍有全工作区规则和明确引用的依赖。对于之前提取失败的资料，先核对原件和模型授权范围，再安排重试。
 
 **从已注册的候选版升级**。例如 `0.9.16-rc.5` 使用 `next` 标签，尚未配置默认仓库。若之前设置过 `BUSINESS_WIKI_OSS_UPDATE_REMOTE`，先在当前终端取消该变量。检查时明确指定 npm 仓库和版本。
 
 ```sh
 business-wiki-oss instances
-business-wiki-oss update --check --registry https://registry.npmjs.org --package-version 0.9.16
+business-wiki-oss update --check --registry https://registry.npmjs.org --package-version 0.9.17
 ```
 
-确认返回的包名、来源和版本，再执行 `business-wiki-oss update --registry https://registry.npmjs.org --package-version 0.9.16`。此流程只适用于同一发行版。
+确认返回的包名、来源和版本，再执行 `business-wiki-oss update --registry https://registry.npmjs.org --package-version 0.9.17`。此流程只适用于同一发行版。
 
 **验证与回滚**。更新后重启单独启动的网页服务，逐个工作区检查 `business-wiki-oss status`。需要恢复上一次受管更新时，请先阅读[中断恢复与回滚](manual-upgrade.md#interrupted-updates-and-rollback)，确认快照有效再执行 `business-wiki-oss update --rollback`。程序回滚不能代替知识库备份，也不会撤销全局 npm 安装。如果全局 npm 包较新，它仍可能运行自己的内置版本。请同时核对两个入口。
 
@@ -989,23 +1001,23 @@ business-wiki-oss version
 
 ### 通过 Git 安装与更新
 
-使用已包含编译产物的正式版标签。npm 10.9.2 通过 GitHub 地址直接全局安装时可能报 `ENOTEMPTY`。可以先克隆，将 `git rev-parse HEAD` 的结果与[发布记录](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v0.9.16)核对，再离线安装。
+使用已包含编译产物的正式版标签。npm 10.9.2 通过 GitHub 地址直接全局安装时可能报 `ENOTEMPTY`。可以先克隆，将 `git rev-parse HEAD` 的结果与[发布记录](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v0.9.17)核对，再离线安装。
 
 ```sh
-git clone --branch v0.9.16 --single-branch https://github.com/xinhaizhixue/business-wiki-oss.git
+git clone --branch v0.9.17 --single-branch https://github.com/xinhaizhixue/business-wiki-oss.git
 cd business-wiki-oss
 git rev-parse HEAD
 npm install -g --install-links=true --ignore-scripts --offline .
 business-wiki-oss version
 ```
 
-`--install-links=true` 会复制安装文件，安装后可移动源码目录。npm 11.21.3 也可以直接运行 `npm install -g --install-links=true --ignore-scripts "git+https://github.com/xinhaizhixue/business-wiki-oss.git#v0.9.16"`。
+`--install-links=true` 会复制安装文件，安装后可移动源码目录。npm 11.21.3 也可以直接运行 `npm install -g --install-links=true --ignore-scripts "git+https://github.com/xinhaizhixue/business-wiki-oss.git#v0.9.17"`。
 
 已注册实例若要从 Git 受管更新，请显式指定远端和版本。
 
 ```sh
 REMOTE=https://github.com/xinhaizhixue/business-wiki-oss.git
-REVISION=v0.9.16
+REVISION=v0.9.17
 business-wiki-oss update --check --remote "$REMOTE" --revision "$REVISION"
 ```
 

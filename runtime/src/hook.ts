@@ -1,3 +1,5 @@
+import { directCorrection } from "./capture-identity.js";
+import { stableJson } from "./util.js";
 import { instanceId } from "./registry.js";
 import { redactEvidence } from "./storage-policy.js";
 import { createHash, randomBytes } from "node:crypto";
@@ -26,38 +28,8 @@ const MAX_INPUT_BYTES = 4 * 1024 * 1024;
 const COLLECTOR_CONTROL_MARKER = "[BUSINESS-WIKI-COLLECTOR-CONTROL]";
 const CORRECTION_PENDING_KEY = "_business_wiki_pending_correction";
 const AGENT_PAYLOAD_KEY = "_business_wiki_agent";
-const CORRECTION_MARKERS = [
-  "不对",
-  "错了",
-  "纠正",
-  "应该是",
-  "实际上",
-  "你记错了",
-  "正确的是",
-  "以后按",
-  "不是这样",
-  "remember this",
-  "correction",
-  "that's wrong",
-];
 
 type JsonObject = Record<string, unknown>;
-
-function stableValue(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(stableValue);
-  if (value && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as JsonObject)
-        .sort(([left], [right]) => left.localeCompare(right))
-        .map(([key, item]) => [key, stableValue(item)]),
-    );
-  }
-  return value;
-}
-
-function stableJson(value: unknown): string {
-  return JSON.stringify(stableValue(value));
-}
 
 function redactValue(value: unknown, key = ""): unknown {
   const sensitive = /^(?:access|refresh|id)?token$|secret|password|authorization|cookie/i.test(key.replaceAll(/[-_]/g, ""));
@@ -90,15 +62,6 @@ function sessionId(payload: JsonObject): string | null {
     if (typeof value === "string" && value) return value;
   }
   return null;
-}
-
-function directCorrection(event: string, payload: JsonObject): boolean {
-  if (event !== "UserPromptSubmit") return false;
-  const content = ["prompt", "user_prompt", "message", "text"]
-    .map((key) => (typeof payload[key] === "string" ? payload[key] : ""))
-    .join("\n")
-    .toLocaleLowerCase();
-  return CORRECTION_MARKERS.some((marker) => content.includes(marker));
 }
 
 function privateDirectory(path: string): void {
@@ -216,7 +179,7 @@ export function captureHook(eventType: string, agent: string, managed = false): 
     payload: safePayload,
   };
   const eventId = `evt-${sha256(stableJson(material)).slice(0, 24)}`;
-  const createdAt = new Date().toISOString().replace(/\.\d{3}Z$/, "+00:00");
+  const createdAt = new Date().toISOString();
   const event = {
     id: eventId,
     ...material,
@@ -234,15 +197,16 @@ export function captureHook(eventType: string, agent: string, managed = false): 
   } finally {
     closeSync(descriptor);
   }
+  let linked = false;
   try {
     linkSync(temporary, destination);
+    linked = true;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
   } finally {
     unlinkSync(temporary);
   }
-  wakeCapturedEvent(join(state, "wakeup.signal"), `${createdAt} ${eventId}\n`);
-  if (directCorrection(eventType, original) && pendingMarker) {
+  if (directCorrection(eventType, original) && pendingMarker && (linked || !turn)) {
     createOnce(pendingMarker, `${createdAt}\n`);
   } else if (pendingCorrection && pendingMarker) {
     try {
@@ -251,6 +215,7 @@ export function captureHook(eventType: string, agent: string, managed = false): 
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
   }
+  wakeCapturedEvent(join(state, "wakeup.signal"), `${createdAt} ${eventId}\n`);
   emitRecallReminder(eventType);
   return 0;
 }

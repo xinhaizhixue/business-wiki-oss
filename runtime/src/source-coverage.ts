@@ -2,7 +2,7 @@ import { lstatSync, readFileSync } from "node:fs";
 import { basename, dirname, extname, join, relative } from "node:path";
 import type { SQLInputValue } from "node:sqlite";
 import type { EvidenceRecord } from "./contracts.js";
-import { extractMedia, MAX_EXTRACTED_CHARS } from "./media.js";
+import { extractMedia, MAX_EXTRACTED_CHARS, mimeType, storedMediaName } from "./media.js";
 import { ensureSourceMaterialized } from "./physical-storage.js";
 import { redactEvidence } from "./storage-policy.js";
 import { Store } from "./store.js";
@@ -54,19 +54,31 @@ async function mediaBatch(store: Store, record: EvidenceRecord, start: number, i
   const relativePath = relative(store.config._brain_home, path);
   const data = readFileSync(path);
   if (sha256(data) !== record.content_hash) throw new Error("media source checksum mismatch");
-  const part = await extractMedia(store.config, data, basename(path), dirname(path), relativePath, imagesOnly ? { imageStart: start } : { pdfStartPage: start });
+  const name = storedMediaName(path);
+  const part = await extractMedia(store.config, data, name, dirname(path), relativePath, imagesOnly ? { imageStart: start } : { pdfStartPage: start });
   const addition = record.plaintext_authorized ? part.text : redactEvidence(part.text);
   const first = !imagesOnly && start === 1;
   const text = imagesOnly || (record.media_type.startsWith("image/") && record.text) ? record.text : first ? addition : `${record.text}\n\n${addition}`;
-  const metadata = { ...record.metadata, extraction_error: null, truncated_pages: false, truncated_images: false, pdf_next_page: null, image_next: null, ...part.metadata,
+  // A failed extraction can leave a generic media type and a request for
+  // visual inspection. Only replace those defaults after a verified retry.
+  const recovered = first && !record.text && Boolean(record.metadata.extraction_error) && name !== basename(path);
+  const previousMetadata = { ...record.metadata };
+  if (recovered) delete previousMetadata.needs_visual_inspection;
+  const mediaType = recovered && record.media_type === "application/octet-stream" ? mimeType(name) : record.media_type;
+  const metadata = { ...previousMetadata, extraction_error: null, truncated_pages: false, truncated_images: false, pdf_next_page: null, image_next: null, ...part.metadata,
     text_truncated: Boolean((!first && record.metadata.text_truncated) || part.metadata.text_truncated || text.length > MAX_EXTRACTED_CHARS),
     text_total_chars: first ? part.metadata.text_total_chars ?? text.length : imagesOnly ? record.metadata.text_total_chars ?? text.length : Math.max(Number(record.metadata.text_total_chars ?? 0), record.text.length) + 2 + Number(part.metadata.text_total_chars ?? addition.length),
     visual_assets: first ? part.metadata.visual_assets ?? [] : [...assets(record), ...(part.metadata.visual_assets ?? [])],
   };
-  const updated = { ...record, text: text.slice(0, MAX_EXTRACTED_CHARS), metadata };
+  const updated = { ...record, media_type: mediaType, text: text.slice(0, MAX_EXTRACTED_CHARS), metadata };
   const db = store.connect();
   try {
     db.exec("BEGIN IMMEDIATE");
+    if (updated.media_type !== record.media_type) {
+      const change = db.prepare("UPDATE sources SET media_type=? WHERE id=? AND media_type=?")
+        .run(updated.media_type, record.id, record.media_type);
+      if (change.changes !== 1) throw new Error("source type changed during extraction");
+    }
     db.prepare("UPDATE sources SET extracted_text=?,metadata_json=? WHERE id=?").run(updated.text, stableJson(metadata), record.id);
     db.prepare("UPDATE sources_fts SET text=?,search_blob=? WHERE source_id=?").run(updated.text, searchBlob(record.title, updated.text), record.id);
     db.exec("COMMIT");
@@ -83,8 +95,10 @@ export async function prepareSourceWindow(store: Store, original: EvidenceRecord
   try { previous = db.prepare("SELECT * FROM source_compilation WHERE source_id=?").get(record.id) as Row | undefined; }
   finally { db.close(); }
   // Derive visual assets from immutable bytes, including after package migration.
+  const missingExtraction = !record.text && Boolean(record.metadata.extraction_error)
+    && storedMediaName(record.stored_path) !== basename(record.stored_path);
   const nativeMedia = record.media_type === "application/pdf" || record.media_type.startsWith("image/") || [".docx", ".pptx", ".xlsx"].includes(extname(record.stored_path).toLowerCase());
-  if (nativeMedia && (!previous || record.metadata.extraction_version !== 2)) {
+  if (missingExtraction || (nativeMedia && (!previous || record.metadata.extraction_version !== 2))) {
     record = await mediaBatch(store, record, 1); previous = undefined;
   }
   const identity = provenance(record);

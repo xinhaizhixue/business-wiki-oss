@@ -6,11 +6,13 @@
 
 Suppose a print studio moves a proof to another wall. An old drawing still shows the previous location. A search should find both records. A task brief should distinguish the current rule from the old one, show that it applies only to paper samples and let you inspect the underlying note. Try the [Night Garden exercise](examples/night-garden/README.md) to follow both source revisions without a model.
 
+[Version 0.9.17](CHANGELOG.md) keeps task briefs focused on the selected project, fixes evidence handling for non-Latin filenames and preserves your additions to portable Skills during updates. Prompt corrections keep their timing and directory, and interrupted imports can be retried without duplicating feedback. History and event queue budgets now count UTF-8 bytes. [Check your retention settings](docs/manual-upgrade.md#before-upgrading-to-0917) before resuming scheduled maintenance.
+
 ## Install and try it
 
 Use **macOS or Linux, Node.js 22.17+ and npm**. You can store and search local sources without Git, a model subscription or a collaboration account.
 
-Install the [public npm package](https://www.npmjs.com/package/business-wiki-oss) and check the running version. To pin [v0.9.16](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v0.9.16), replace `@latest` with `@0.9.16`.
+Install the [public npm package](https://www.npmjs.com/package/business-wiki-oss) and check the running version. To pin [v0.9.17](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v0.9.17), replace `@latest` with `@0.9.17`.
 
 ```sh
 npm install -g --ignore-scripts business-wiki-oss@latest --registry=https://registry.npmjs.org
@@ -60,7 +62,9 @@ business-wiki-oss instances
 business-wiki-oss update --check
 ```
 
-Review the target version and active workspaces before running `business-wiki-oss update`. It updates **all active registrations** for this user and distribution on this machine. Use `business-wiki-oss update --package-version 0.9.16` to select that version, or `business-wiki-oss update --rollback` to recover the last managed update. Restart any running Web UI.
+Review the target version and active workspaces before running `business-wiki-oss update`. It updates **all active registrations** for this user and distribution on this machine. To upgrade from 0.9.16 to this exact release, use `business-wiki-oss update --package-version 0.9.17`. Restart any running Web UI and verify the managed launcher with `"$HOME/.config/business-wiki-oss/bin/business-wiki-oss" version`.
+
+To undo the last managed update, review the [rollback steps](docs/manual-upgrade.md#interrupted-updates-and-rollback) and run `business-wiki-oss update --rollback`. A separately installed global npm package keeps its own version.
 
 See [upgrading from a release candidate](docs/manual-upgrade.md#from-a-release-candidate), [Git installation](docs/manual-upgrade.md#git-installation-and-updates) and [recovery](docs/manual-upgrade.md#interrupted-updates-and-rollback).
 

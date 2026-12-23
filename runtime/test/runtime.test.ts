@@ -16,7 +16,7 @@ import { loadConfig } from "../src/config.js";
 import { buildBrief, knowledgeValueReport, listRunbooks } from "../src/intelligence.js";
 import { search } from "../src/retrieval.js";
 import { Store } from "../src/store.js";
-import { Pipeline } from "../src/pipeline.js";
+import { eventBatchReady, Pipeline } from "../src/pipeline.js";
 import { Publisher } from "../src/publisher.js";
 import type { WikiProposal } from "../src/contracts.js";
 import { addPath, addText as ingestText, ingestExternalText } from "../src/ingest.js";
@@ -2262,6 +2262,76 @@ test("Store accelerates legacy seven-day quarantine and releases recovery work i
   const summary = store.retryScheduleSummary();
   assert.equal(summary.quarantined, 2);
   assert.equal(summary.quick_retry, 0);
+});
+
+test("legacy snapshot byte totals include every UTF-8 code unit", () => {
+  const config = loadConfig(brainHome);
+  const store = new Store(config, { readOnly: false });
+  store.initialize();
+  const rows = ["Print", "雪🌿", "e\u0301"].map(title => JSON.stringify({ title }));
+  const db = store.connect();
+  try {
+    const insert = db.prepare("INSERT INTO page_versions(slug,generation_id,content_hash,page_json,created_at) VALUES(?,?,?,?,?)");
+    for (const [i, value] of rows.entries()) insert.run("print-" + i, "gen-ts-test", "v" + i, value, new Date().toISOString());
+  } finally { db.close(); }
+  const plan = generationHistoryPlan(config, store);
+  assert.equal(plan.page_versions_to_remove, rows.length);
+  assert.equal(plan.page_version_payload_bytes, rows.reduce((n, value) => n + Buffer.byteLength(value), 0));
+});
+
+test("history keeps the exact byte boundary for shared multilingual page objects", () => {
+  const config = loadConfig(brainHome);
+  const store = new Store(config, { readOnly: false });
+  store.initialize();
+  // Each generation references the same object. The budget measures the
+  // logical page payload for every generation, independently of deduplication.
+  const page = JSON.stringify({ slug: "print", body: "雪🌿".repeat(128 * 1024) });
+  const db = store.connect();
+  const ids: string[] = [];
+  try {
+    db.prepare("INSERT INTO page_objects(slug,content_hash,page_json,created_at) VALUES(?,?,?,?)")
+      .run("print", "shared", page, new Date().toISOString());
+    const publish = db.prepare("INSERT INTO generations(id,parent_id,status,reason,path,page_count,created_at,published_at,health_json) VALUES(?,?,?,?,?,?,?,?,?)");
+    const map = db.prepare("INSERT INTO generation_page_map(generation_id,slug,content_hash) VALUES(?,?,?)");
+    for (let i = 0; i < 82; i++) {
+      const id = "gen-scene-" + i;
+      const date = new Date(Date.UTC(2025, 0, i + 1)).toISOString();
+      publish.run(id, ids[0] ?? null, "published", "proof", "generations/" + id, 1, date, date, "{}");
+      map.run(id, "print", "shared");
+      ids.unshift(id);
+    }
+    db.prepare("UPDATE state SET value=? WHERE key='current_generation'").run(ids[0]!);
+    mkdirSync(join(brainHome, "generations", ids[0]!), { recursive: true, mode: 0o700 });
+  } finally { db.close(); }
+  const limit = Buffer.byteLength(page) * 80;
+  assert.ok(limit > 64 * 1024 * 1024);
+  for (const [budget, count] of [[limit - 1, 79], [limit, 80], [limit + 1, 80]] as const) {
+    const plan = generationHistoryPlan(config, store, 100, budget);
+    assert.equal(plan.safe_to_apply, true);
+    assert.deepEqual(plan.retained_generation_ids, ids.slice(0, count));
+    assert.deepEqual(plan.pruned_generation_ids, ids.slice(count));
+  }
+});
+
+test("queued event byte counts use the stored UTF-8 payload and exclude delayed events", () => {
+  const store = new Store(loadConfig(brainHome), { readOnly: false });
+  store.initialize();
+  const body = JSON.stringify({ title: "Print 雪🌿", text: "e\u0301\n" });
+  const db = store.connect();
+  try {
+    const insert = db.prepare("INSERT INTO events(id,event_type,session_id,cwd,payload_json,priority,status,attempts,available_at,created_at,error) VALUES(?,?,?,?,?,?,?,?,?,?,?)");
+    const early = new Date(Date.now() - 1000).toISOString();
+    insert.run("due", "note", null, workspace, body, 1, "queued", 0, early, early, null);
+    insert.run("later", "note", null, workspace, body, 1, "queued", 0, "2999-01-01T00:00:00.000Z", early, null);
+    insert.run("done", "note", null, workspace, body, 1, "done", 0, early, early, null);
+  } finally { db.close(); }
+  const stats = store.eventBatchStats();
+  assert.equal(stats.count, 1);
+  assert.equal(stats.bytes, Buffer.byteLength(body));
+  const capture = { min_batch_events: 2, idle_seconds: 3600, max_wait_seconds: 3600 };
+  const ready = (max_batch_bytes: number) => eventBatchReady({ ...store.config, capture: { ...capture, max_batch_bytes } }, store);
+  assert.equal(ready(Buffer.byteLength(body) + 1), false);
+  assert.equal(ready(Buffer.byteLength(body)), true);
 });
 
 test("generation history compaction bounds exact rollback snapshots without deleting evidence", () => {

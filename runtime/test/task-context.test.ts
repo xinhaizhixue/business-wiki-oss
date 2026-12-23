@@ -1480,3 +1480,145 @@ test("reusing a claim ID cannot reuse a provisional citation's check during publ
     assert.equal(db.prepare("SELECT count(*) n FROM claim_freshness").get()?.n, 1);
   } finally { db.close(); }
 });
+
+test("workspace relative paths keep literal internal spaces through both subject contracts", async () => {
+  const { validateWithSchema } = await import("../src/validation.js");
+  const scope = workspaceSubject(config).id;
+  const names = ["Field Notes", "Field%20Notes", "庭院  草稿"];
+  const ids: string[] = [];
+  for (const name of names) {
+    const checkout = join(root, name);
+    mkdirSync(checkout);
+    git(checkout, "init", "-b", "main");
+    const subject = contextIdentity(config, checkout)!.id;
+    assert.equal(subject, `${scope}#${name}`);
+    ids.push(subject);
+    const app = applicability({ subjects: [{ id: subject, aliases: [] }] });
+    const p = page(`record-${ids.length}`, { applicability: app });
+    validateProposal(config, store, { decision: "publish", reason: "reuse checkout identity", risk: "low", issues: [], pages: [p] });
+    validateWithSchema(config, { pages: [{ slug: p.slug, content_hash: "abc", applicability: app }], unresolved: [] }, "applicability.schema.json");
+    publish([p]);
+  }
+  for (const [index, name] of names.entries()) {
+    assert.deepEqual(slugs(taskContext(store, "inspect", { cwd: join(root, name) })), [`record-${index + 1}`]);
+  }
+  assert.equal(new Set(ids).size, names.length);
+});
+
+test("workspace relative paths reject empty, ambiguous and nonprinting components", async () => {
+  const { validateWithSchema } = await import("../src/validation.js");
+  const scope = workspaceSubject(config).id;
+  for (const id of [`${scope}#`, `${scope}# spaced`, `${scope}#spaced `, `${scope}#left\nright`,
+    `${scope}#left\tright`, `${scope}#left\u0001right`, "workspace:bad value#ok", "topic:a b", "repo:bad host/path", "repo:example.org/pa th"]) {
+    const app = applicability({ subjects: [{ id, aliases: [] }] });
+    const item = page("invalid-subject", { applicability: app });
+    assert.throws(() => validateProposal(config, store, { decision: "publish", reason: "invalid", risk: "low", issues: [], pages: [item] }), /pattern/);
+    assert.throws(() => validateWithSchema(config, { pages: [{ slug: item.slug, content_hash: "abc", applicability: app }], unresolved: [] }, "applicability.schema.json"), /pattern/);
+  }
+});
+
+test("repository fields bind legacy root names exactly and refuse other captured identities", async () => {
+  const { bindRepositoryEvidence } = await import("../src/normalization.js");
+  const db = store.connect();
+  try {
+    const hash = String(db.prepare("SELECT content_hash FROM sources WHERE id=?").get(sourceId)?.content_hash);
+    for (const [index, name] of ["plain.repo-1", "Field Notes", "旧稿", "Field%20Notes", "word; branch=main", "10%_slope"].entries()) {
+      const id = "obs-" + String(index).repeat(24);
+      db.prepare(`INSERT INTO source_observations
+        (id,source_id,origin_id,original_uri,observed_at,repository,repo_path,path_state,content_hash)
+        VALUES(?,?,?,'local','now',?,?,'clean',?)`).run(id, sourceId, id, name, "参考/day one.md", hash);
+      const ref = { source_id: sourceId, observation_id: id, locator: "paragraph 2" };
+      const p = page("record", { applicability: applicability({ evidence: [ref] }), sources: [ref],
+        claims: [{ text: "Check the recorded path", status: "verified", confidence: 0.9, evidence: [ref] }] });
+      const proposal = bindRepositoryEvidence(store, { decision: "publish", risk: "low", reason: "record", issues: [], pages: [p] });
+      const locator = proposal.pages[0]!.sources[0]!.locator;
+      assert.ok(locator.startsWith(`repo=${encodeURIComponent(name)} branch=detached commit=unknown dirty=false `), locator);
+      assert.ok(locator.includes("path=%E5%8F%82%E8%80%83/day%20one.md "));
+      assert.deepEqual(proposal.pages[0]!.claims[0]!.evidence, proposal.pages[0]!.sources);
+      assert.deepEqual(proposal.pages[0]!.applicability!.evidence, proposal.pages[0]!.sources);
+      validateProposal(config, store, proposal);
+      assert.deepEqual(bindRepositoryEvidence(store, proposal), proposal);
+      const malformedPath = structuredClone(proposal);
+      const altered = malformedPath.pages[0]!.sources[0]!;
+      altered.locator = locator.replace(/path=\S+/, "path=%GG");
+      assert.throws(() => validateProposal(config, store, malformedPath), /repository locator differs.*path/);
+      for (const replacement of ["repo=other", "repo=%ZZ", "repo=field%2fnotes", "repo=%70lain.repo-1",
+        "repo=plain.repo-1 branch=main", "repo=Field Notes"]) {
+        const bad = structuredClone(proposal);
+        const target = bad.pages[0]!;
+        const changed = { ...ref, locator: locator.replace(/^repo=\S+/, replacement) };
+        target.sources = target.claims[0]!.evidence = target.applicability!.evidence = [changed];
+        assert.throws(() => validateProposal(config, store, bad), /canonical capture observation binding|repository locator differs/);
+      }
+    }
+  } finally { db.close(); }
+});
+
+test("a focused Git task gets global rules and explicit dependencies without a sibling checkout's instructions or action aliases", () => {
+  const ws = workspaceSubject(config).id, local = `${ws}#local-garden`;
+  const rule = (slug: string, id: string, extra: Partial<KnowledgeApplicability> = {}) =>
+    page(slug, { applicability: applicability({ subjects: [{ id, aliases: [] }], ...extra }) });
+  publish([
+    rule("shared", ws), rule("target", project, { requires: ["linked-rule"], actions: [{ id: "ship", aliases: ["operate"] }] }),
+    rule("linked-rule", local, { required: false }),
+    rule("sibling", local, { actions: [{ id: "water", aliases: ["operate"] }] }),
+    rule("same-prefix", project + "s"),
+  ]);
+  const check = () => {
+    for (const options of [{ cwd: repo }, { cwd: root, subjects: [project] }]) {
+      const result = taskContext(store, "inspect", { ...options, actions: ["operate"] });
+      assert.deepEqual(slugs(result), ["target", "linked-rule", "shared"]);
+      assert.deepEqual(result.actions, ["ship"]);
+      assert.ok(!result.gaps.some(gap => gap.kind === "ambiguous_action"));
+      assert.deepEqual(result.entries[1]!.required_by, ["target"]);
+    }
+    assert.deepEqual(new Set(slugs(taskContext(store, "inspect", { cwd: root }))), new Set(["shared", "sibling"]));
+    assert.deepEqual(new Set(slugs(taskContext(store, "inspect", { cwd: repo, subjects: [ws] }))), new Set(["shared", "sibling"]));
+    assert.ok(slugs(taskContext(store, "inspect", { cwd: repo, subjects: [project, local] })).includes("sibling"));
+  };
+  check();
+  const db = store.connect();
+  try { db.exec("DELETE FROM context_directory"); } finally { db.close(); }
+  assert.equal(store.contextDirectory(), null);
+  check();
+});
+
+test("workspace rules honor repository component exclusions and keep other requested components", () => {
+  const ws = workspaceSubject(config).id, ui = `${project}#ui`;
+  const inside = join(repo, "servers/bff/entry"), adjacent = join(repo, "servers/bff-test");
+  mkdirSync(inside, { recursive: true });
+  mkdirSync(adjacent, { recursive: true });
+  publish([
+    page("anywhere", { applicability: applicability({ subjects: [{ id: ws, aliases: [] }] }) }),
+    page("except-api", { applicability: applicability({ subjects: [{ id: ws, aliases: [] }], excluded_subjects: [bff] }) }),
+    page("component", { applicability: applicability({ subjects: [{ id: bff, aliases: [] }] }) }),
+    page("consumer", { applicability: applicability({ subjects: [{ id: bff, aliases: [] }], requires: ["except-api"] }) }),
+    page("frontend", { applicability: applicability({ subjects: [{ id: ui, aliases: [] }] }) }),
+    page("neighbor", { applicability: applicability({ subjects: [{ id: bff + "-test", aliases: [] }] }) }),
+  ]);
+  const here = taskContext(store, "inspect", { cwd: inside });
+  assert.deepEqual(new Set(slugs(here)), new Set(["component", "consumer", "anywhere"]));
+  assert.ok(here.gaps.some(x => x.kind === "excluded_dependency" && x.pages.includes("except-api")));
+  assert.deepEqual(new Set(slugs(taskContext(store, "inspect", { cwd: adjacent }))), new Set(["anywhere", "except-api", "neighbor"]));
+  const both = taskContext(store, "inspect", { cwd: repo, subjects: [bff, ui] });
+  assert.deepEqual(new Set(slugs(both)), new Set(["anywhere", "except-api", "component", "consumer", "frontend"]));
+  assert.ok(!both.gaps.some(x => x.kind === "excluded_dependency"));
+  assert.ok(slugs(taskContext(store, "inspect", { cwd: repo })).includes("component"));
+});
+
+test("an unpublished checkout recognizes indexed slash components and excludes their siblings on full path segments", () => {
+  const local = join(root, "Local Notes"), closed = join(local, "closed/inner"), neighbor = join(local, "closed-extra");
+  mkdirSync(closed, { recursive: true });
+  mkdirSync(neighbor);
+  git(local, "init", "-b", "main");
+  const id = contextIdentity(config, local)!.id;
+  const rule = (slug: string, name: string, excluded_subjects: string[] = []) =>
+    page(slug, { applicability: applicability({ subjects: [{ id: name, aliases: [] }], excluded_subjects }) });
+  publish([
+    rule("all", workspaceSubject(config).id), rule("except", id, [id + "/closed"]),
+    rule("only-closed", id + "/closed"), rule("prefix-neighbor", id + "/closed-extra"),
+  ]);
+  assert.deepEqual(new Set(slugs(taskContext(store, "inspect", { cwd: closed }))), new Set(["all", "only-closed"]));
+  assert.deepEqual(new Set(slugs(taskContext(store, "inspect", { cwd: neighbor }))), new Set(["all", "except", "prefix-neighbor"]));
+  assert.deepEqual(new Set(slugs(taskContext(store, "inspect", { cwd: local }))), new Set(["all", "except", "only-closed", "prefix-neighbor"]));
+});

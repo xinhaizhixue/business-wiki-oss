@@ -80,8 +80,11 @@ the active library and reuses the normal compilation windows and current Wiki
 context. It takes the same Worker lease and publishes through the same gates,
 without converting the Event into a Source, resetting its queue state or rewinding
 its existing coverage. Private per-operation receipts track bounded windows and
-fresh model attempts; fallback completion and observed TraeX completion are separate
-claims. Cold-library and forced-provider stress profiles must be reported separately.
+fresh model attempts. `fallback_used` records whether any attempt used a provider
+other than the first choice for this operation, including a per-run selection.
+A replay pinned to Codex or Claude Code uses that provider as its first choice.
+`traex_complete` independently requires a fresh TraeX trace for the full record.
+Report cold-library and forced-provider stress profiles separately.
 
 ### Agent intelligence loop
 
@@ -434,7 +437,11 @@ Current pages, claims, edges and FTS indexes stay materialized for low-latency
 retrieval. Historical page JSON is stored once in content-addressed
 `page_objects`; each retained Generation contains only a slug-to-content-hash
 map. The exact rollback window is bounded by both `generation_history_limit`
-(50 by default) and `generation_history_max_bytes` (2 GiB by default). Older
+(50 by default) and `generation_history_max_bytes` (2 GiB by default).
+The byte budget counts the serialized JSON for every retained snapshot, including
+references to identical objects in different generations. SQLite reports bytes
+in the database encoding (UTF-8 by default). The newest two published snapshots
+and the current generation remain protected even if they exceed the budget. Older
 Generations retain compact lineage, time, reason and health metadata, while
 their derived page copies are removed. Immutable Source/Event evidence is not
 deleted by this maintenance.

@@ -1,5 +1,11 @@
 # Upgrades and recovery
 
+## Before upgrading to 0.9.17
+
+Back up each library and pause scheduled maintenance. History and event batches now measure the bytes of the serialized payload. Libraries with non-ASCII text may reach a byte limit sooner. In the upgraded workspace, run `business-wiki-oss storage --compact-history` without `--apply`. Review the retained and pruned counts before restarting maintenance. Adjust both `storage.generation_history_limit` and `storage.generation_history_max_bytes` if the preview would shorten a required rollback window. Each retained generation counts its logical page payload, including shared objects. The on-disk database can be smaller.
+
+A software rollback cannot recreate history that has already been compacted. Keep your backup until you have verified the retained revisions.
+
 Business Wiki uses a machine launcher and a private registry of active workspaces.
 An update acts on every registered, active workspace in **this distribution**. A
 package install alone does not register a workspace or change its integrations.
@@ -32,19 +38,38 @@ When ready, run `business-wiki-oss update` **once for the machine account**. Thi
 
 For a trusted mirror, pass `--registry "$TRUSTED_REGISTRY_URL"` to both commands that query or install the release, or set `BUSINESS_WIKI_OSS_NPM_REGISTRY`. Use HTTPS, or HTTP on loopback for a local registry. Keep credentials in the native npm configuration. Credentials, query parameters and fragments are rejected in registry URLs.
 
+### Upgrade from 0.9.16 to 0.9.17
+
+Keep a consistent backup and review every active registration before updating. If you have a portable Skill in a shared or frontend directory, save any changes to managed files separately. The updater preserves extra files but refuses to replace edited managed files.
+
+```sh
+business-wiki-oss instances
+business-wiki-oss update --check --package-version 0.9.17
+```
+
+After reviewing the source and version, run the update once, then check each registered workspace.
+
+```sh
+business-wiki-oss update --package-version 0.9.17
+"$HOME/.config/business-wiki-oss/bin/business-wiki-oss" version
+"$HOME/.config/business-wiki-oss/bin/business-wiki-oss" --registered-cwd "$PWD" status
+```
+
+Check a familiar task brief in the selected project. It should still include workspace rules and dependencies. For a source with a previous extraction error, inspect the original bytes and the [coverage guidance](guide.md#sources-and-privacy) before scheduling a retry.
+
 ### From a release candidate
 
 Earlier standalone builds such as `0.9.16-rc.5` used the `next` tag and had no default registry. For **registered** instances of `business-wiki-oss`, select the stable release explicitly. Unset `BUSINESS_WIKI_OSS_UPDATE_REMOTE` in this shell first if you previously configured Git updates.
 
 ```sh
 business-wiki-oss instances
-business-wiki-oss update --check --registry https://registry.npmjs.org --package-version 0.9.16
+business-wiki-oss update --check --registry https://registry.npmjs.org --package-version 0.9.17
 ```
 
 Confirm the returned package, version and registry before running the transaction.
 
 ```sh
-business-wiki-oss update --registry https://registry.npmjs.org --package-version 0.9.16
+business-wiki-oss update --registry https://registry.npmjs.org --package-version 0.9.17
 "$HOME/.config/business-wiki-oss/bin/business-wiki-oss" version
 ```
 
@@ -61,7 +86,7 @@ change invalidates results from the previous registry.
 # Disable background notices. Explicit checks still work.
 export BUSINESS_WIKI_OSS_UPDATE_NOTIFY=0
 business-wiki-oss update --check
-VERSION=0.9.16
+VERSION=0.9.17
 business-wiki-oss update --check --package-version "$VERSION"
 unset BUSINESS_WIKI_OSS_UPDATE_NOTIFY
 ```
@@ -79,10 +104,10 @@ if the registry or the upstream source itself is untrusted.**
 
 ### Git installation and updates
 
-The [official release tree](https://github.com/xinhaizhixue/business-wiki-oss/tree/v0.9.16) includes the generated runtime and UI. With npm 10.9.2, a global install from a GitHub URL can fail during Git dependency preparation with `ENOTEMPTY`, even in an empty prefix. Clone the release, compare the commit with the [release record](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v0.9.16) and install the checked-out files locally.
+The [official release tree](https://github.com/xinhaizhixue/business-wiki-oss/tree/v0.9.17) includes the generated runtime and UI. With npm 10.9.2, a global install from a GitHub URL can fail during Git dependency preparation with `ENOTEMPTY`, even in an empty prefix. Clone the release, compare the commit with the [release record](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v0.9.17) and install the checked-out files locally.
 
 ```sh
-git clone --branch v0.9.16 --single-branch https://github.com/xinhaizhixue/business-wiki-oss.git
+git clone --branch v0.9.17 --single-branch https://github.com/xinhaizhixue/business-wiki-oss.git
 cd business-wiki-oss
 git rev-parse HEAD
 npm install -g --install-links=true --ignore-scripts --offline .
@@ -92,14 +117,14 @@ business-wiki-oss version
 `--install-links=true` copies the package into the npm prefix so the installed command can run after the checkout moves. The install step can run offline. With npm 11.21.3, you can also install directly from GitHub.
 
 ```sh
-npm install -g --install-links=true --ignore-scripts "git+https://github.com/xinhaizhixue/business-wiki-oss.git#v0.9.16"
+npm install -g --install-links=true --ignore-scripts "git+https://github.com/xinhaizhixue/business-wiki-oss.git#v0.9.17"
 ```
 
 For **managed Git updates**, use the following check. For a stronger pin, replace the tag with a reviewed full commit ID.
 
 ```sh
 REMOTE=https://github.com/xinhaizhixue/business-wiki-oss.git
-REVISION=v0.9.16
+REVISION=v0.9.17
 business-wiki-oss update --check --remote "$REMOTE" --revision "$REVISION"
 ```
 
