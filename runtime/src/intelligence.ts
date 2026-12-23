@@ -7,7 +7,6 @@ import { formatContext, search, type SearchOptions } from "./retrieval.js";
 import { PAGE_FRESHNESS_SQL, verifiedForUse } from "./page-evidence.js";
 import { Store } from "./store.js";
 import { taskContextReader, renderTaskContext, type TaskContext } from "./task-context.js";
-import { contextIdentity } from "./context-identity.js";
 import { queryOutcomes, type QueryOutcome } from "./knowledge-outcomes.js";
 import { directoryGuidance, renderDirectoryGuidance, type DirectoryGuidance } from "./local-guidance.js";
 
@@ -377,7 +376,7 @@ function readPacket(store: Store, query: string, options: TaskBriefOptions, star
   // Reserve half the foreground packet for the concrete question's evidence.
   // Every requirement remains in the resumable receipt, including pending refs.
   const delivery = renderTaskContext(context, Math.max(700, Math.floor(maxChars * 0.5)), options.contextOffset ?? 0);
-  const identity = contextIdentity(store.config, options.cwd ?? store.config._workspace_root);
+  const identity = store.directoryIdentity(options.cwd ?? store.config._workspace_root);
   const currentDirectory = directoryGuidance(store.config, options.cwd ?? store.config._workspace_root);
   const contextRules = delivery.delivered.map(({ page, reason, required_by }) => ({
     slug: page.slug, title: page.title, status: page.status, freshness: page.freshness,

@@ -1,6 +1,6 @@
 import type { KnowledgeApplicability, PageRecord, SearchFilters } from "./contracts.js";
 import { actionMatcher, buildDirectory, nameMatcher, scopedActions, scopedMembers, taskCandidates } from "./context-directory.js";
-import { aliases, contextIdentity, explicitChoices, mentionedLiteral, normalizedName, subjectContains, workspaceSubject } from "./context-identity.js";
+import { aliases, explicitChoices, mentionedLiteral, normalizedName, subjectContains, workspaceSubject } from "./context-identity.js";
 import { verifiedForUse } from "./page-evidence.js";
 import { matchesFilters } from "./retrieval.js";
 import { Store } from "./store.js";
@@ -99,7 +99,7 @@ function resolveTaskContext(store: Store, query: string, options: TaskContextOpt
     const key = JSON.stringify([kind, pages, detail]);
     if (!gapKeys.has(key)) { gapKeys.add(key); gaps.push({ kind, pages, detail }); }
   };
-  const identity = contextIdentity(store.config, options.cwd ?? store.config._workspace_root);
+  const identity = store.directoryIdentity(options.cwd ?? store.config._workspace_root);
   const workspace = workspaceSubject(store.config);
   const descriptors = [...index.subjects];
   if (identity) descriptors.push(identity);

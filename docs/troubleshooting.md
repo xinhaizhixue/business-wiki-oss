@@ -2,6 +2,10 @@
 
 ## I have a source ID but no knowledge page
 
+An incomplete analysis, missing decision or invalid review is a failed attempt. Check the selected compiler and the validation error before retrying. An explicit `noop` with a reason and no proposed pages is a valid result. If an older version recorded a source as complete unexpectedly, inspect the source and its history before choosing whether to reprocess it. Upgrading does not replay previously completed material automatically.
+
+如果回复缺少分析、提案决定或审查结论，请先查看编译器状态和校验错误。合法的 `noop` 必须明确说明理由且不含页面变更。旧版已记为完成的资料不会在升级时自动重放，请核对原始资料和历史后再决定是否需要重新处理。
+
 Check `search --json --no-record` and `context source` first. Inspect the queue and coverage in `status`. A manual scheduler needs an explicit `work --receipt`. Review any model error, cooldown, unresolved issue or rejected proposal. A completed review can legitimately decline to publish. Verify the page and its sources before concluding that compilation succeeded.
 
 资料入库、模型编译、复核和发布是不同步骤。先查原文，再看“AI 工作状态”里的积压、冷却和失败原因。不要用反复重试覆盖授权或模型配置问题。
@@ -18,6 +22,10 @@ Run `instances` and compare `workspace_root` with the intended directory. Use `-
 
 连接了错误的实例时请先停止写入。显式选择器要放在命令前。刚初始化还未注册时，使用 `--brain-home` 直接打开本地实例。
 
+If you see a repository identity error, run `git -C "$PWD" status --short` in that checkout. Check that the process running the query can read the repository, Git is on its path and the worktree is valid. A timeout triggers one retry. Fix the checkout or its permissions and repeat the query. A genuine directory without Git and an initialized repository without a remote both work. Keep repository URLs and diagnostics private.
+
+若提示无法确认仓库身份，请核对当前目录的 Git 状态、权限和工作树连接。超时后程序会重试一次。修复后请重新查询。普通目录和没有远端的本地 Git 仓库仍可使用。
+
 ## The Agent is missing or uses another model
 
 Check the actual executable and version in the same environment that runs the Worker. A graphical application and a user service may have different paths. Inspect `agent`, `agent env status` and the active native profile. Pin a provider before a real probe. Check the failed role and exact provider in `probe-models`, even if some roles work. Keep endpoints and credentials out of issue reports. See [Agents](agents.md).
@@ -29,6 +37,10 @@ Check the actual executable and version in the same environment that runs the Wo
 Check that `install` was requested in that workspace and inspect its receipt. Review native Hook trust, restart the Agent and submit a new synthetic event. On Linux, check the recorded user timer and path units with `systemctl --user status`. On macOS inspect the recorded launchd label in the logged-in user's session. Do not remove unrelated jobs. For hosts without a user service manager select [manual scheduling](installation.md#select-integrations).
 
 安装 npm 包和 `init` 不会自动注册 Hook 或调度任务。人工调度请亲自执行 `work --receipt`，并检查是否产生了预期的证据与知识。
+
+Trust and enablement are separate. If the receipt reports `enabled: false` or requests review, open the client's Hook settings and inspect each command, event and source before deciding whether to enable it. A reinstall preserves existing decisions. If you removed a Hook yourself, an update leaves it absent. Choose an explicit install to add it again. If uninstall reports a shared group, back up the file and review the commands in the native client before changing their positions. The client may associate trust with the group and handler indices.
+
+已信任的 Hook 仍然可能被禁用。请在客户端逐条检查来源、事件和命令，再决定是否启用。自动升级会保留手动移除的状态。若要重新接入，请显式执行 `install`。卸载时若提示与其他命令共用分组，请先备份并核对顺序。某些客户端通过组号和命令位置关联已有授权。
 
 If a scheduler file has changed, save a copy and check the workspace, job name and path against `state/scheduler.json` inside the library. The installer protects unrelated jobs and edited files. Restore the verified original only if you own the job, then retry. Do not edit the receipt to force a match.
 

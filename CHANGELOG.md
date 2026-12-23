@@ -3,12 +3,15 @@
 ## [0.9.17](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v0.9.17)
 
 - Task briefs keep workspace rules and explicit dependencies while filtering out instructions and action aliases from unrelated projects. Component exclusions apply to each selected target.
+- A slow Git identity lookup gets one retry. If Git cannot identify a repository, the lookup stops so a project rule cannot silently move into another scope. Workspaces without Git and local repositories without a remote remain supported.
+- Agent setup keeps existing Hook positions, disabled handlers and trust decisions. Explicit installs check the user configuration version before trusting newly added Codex or TraeX commands. If a client cannot verify the result, the receipt asks for review.
 - Checkout paths can contain spaces. Evidence checks distinguish a literal percent sign from encoded text and match the captured repository label, including non-Latin names.
 - Files such as `春季.docx` keep their format. When processing previously unreadable files stored under just an extension, Business Wiki checks the original bytes before retrying extraction. A successful retry can restore image and PDF previews without moving the source.
 - Refreshing a portable Skill in a shared or native directory preserves extra files and refuses to overwrite edited managed files. Removing a frontend leaves its separately installed portable Skill intact.
 - History retention and event batches now count serialized bytes for multilingual content. A byte limit can be reached sooner. Back up your workspace and preview `business-wiki-oss storage --compact-history` before scheduled maintenance.
 - Hooks and the Worker now agree on event IDs for nested metadata with mixed-case keys. Verified retries across supported key orders keep the first event and its feedback. A repeated Stop for an identified turn keeps its original correction priority.
 - Prompt Hooks retain milliseconds. Corrections match the latest eligible query in the same physical directory, even when its path has an alias. The event and its feedback are saved together, so an interrupted import can be retried safely.
+- Incomplete or contradictory Agent replies trigger validation and retry. An empty response can no longer silently mark a source as processed. Agents can still explicitly report that no change is needed.
 - Queue replay reports whether a different provider was tried. A run pinned to Codex or Claude Code now reports its own provider as the first choice.
 
 See the [installation guide](docs/installation.md) and [upgrade and rollback instructions](docs/manual-upgrade.md).

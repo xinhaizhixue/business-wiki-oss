@@ -17,7 +17,7 @@ import type {
 } from "./contracts.js";
 import { evidenceIndexReady, indexPublication, publicationChecks, rebuildEvidenceIndex, PAGE_FRESHNESS_SQL } from "./page-evidence.js";
 import { buildDirectory, readDirectory, rebuildDirectory, type ContextDirectory } from "./context-directory.js";
-import { aliases, contextIdentity, explicitChoices, workspaceSubject, type AliasIndex } from "./context-identity.js";
+import { aliases, contextIdentity, explicitChoices, workspaceSubject, type AliasIndex, type ContextIdentity } from "./context-identity.js";
 import { pageFilterSql, type ProjectFilter } from "./retrieval-filter.js";
 import { SCHEMA } from "./schema.js";
 import {
@@ -82,6 +82,7 @@ export class Store {
   private borrowed?: DatabaseSync;
   private readTime?: number;
   private snapshotProject?: { cwd: string; filter: ProjectFilter };
+  private snapshotIdentity?: { cwd: string; value: ContextIdentity | null };
 
   get asOf(): number { return this.readTime ?? Date.now(); }
 
@@ -292,6 +293,15 @@ export class Store {
     }
   }
 
+  /** Share one lookup across context selection, project filtering and presentation.
+   * Each new snapshot, including pagination and publication retries, resolves again. */
+  directoryIdentity(cwd: string): ContextIdentity | null {
+    if (this.borrowed && this.snapshotIdentity?.cwd === cwd) return this.snapshotIdentity.value;
+    const value = contextIdentity(this.config, cwd);
+    if (this.borrowed) this.snapshotIdentity = { cwd, value };
+    return value;
+  }
+
   /** Resolve once in this read transaction. Never reuse another workspace's
    * identity or keep the selection across a publication or a retry. */
   projectFilter(name?: string, cwd = this.config._workspace_root, known?: AliasIndex): ProjectFilter | null {
@@ -300,7 +310,7 @@ export class Store {
     if (this.borrowed && prior?.cwd === cwd && prior.filter.name === name) return prior.filter;
     if (!known) {
       const directory = this.contextDirectory() ?? buildDirectory(this.contextCatalog());
-      const local = contextIdentity(this.config, cwd);
+      const local = this.directoryIdentity(cwd);
       known = aliases([...directory.subjects, ...(local ? [local] : []), workspaceSubject(this.config)]);
     }
     const filter = { name, choices: explicitChoices(name, known, "subject") };

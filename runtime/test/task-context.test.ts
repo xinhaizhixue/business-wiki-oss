@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import childProcess, { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,7 +11,7 @@ import { AgentRunner } from "../src/agent.js";
 import { agentInputPrompt } from "../src/agent-output.js";
 import { initializeWorkspace } from "../src/bootstrap.js";
 import { loadConfig } from "../src/config.js";
-import { canonicalRepositoryId, contextIdentity, workspaceSubject, mentionedLiteral, normalizedName } from "../src/context-identity.js";
+import { canonicalRepositoryId, contextIdentity, evidenceContextSubjects, workspaceSubject, mentionedLiteral, normalizedName } from "../src/context-identity.js";
 import { indexApplicability, contextIndexStatus } from "../src/context-index.js";
 import type { BusinessWikiConfig, KnowledgeApplicability, WikiPage, WikiProposal } from "../src/contracts.js";
 import { applyPackage, buildPackage, readPackage } from "../src/exchange.js";
@@ -139,6 +140,85 @@ test("repository identity survives checkout rename and worktrees; equal basename
   assert.deepEqual(slugs(taskContext(store, "继续", { cwd: worktree })), ["a"]);
   assert.equal(canonicalRepositoryId("https://user:password@code.example/team/catalog.git?token=private"), project);
   assert.equal(canonicalRepositoryId("/local/path"), null);
+});
+
+test("Git identity timeouts retry once, preserve scoped rules and never reuse an earlier request", t => {
+  publish([page("required-rule")]);
+  const nativeSpawn = childProcess.spawnSync;
+  let probes = 0;
+  let timeouts = 1;
+  const probe = t.mock.method(childProcess, "spawnSync", (...call: Parameters<typeof spawnSync>) => {
+    if (call[0] === "git" && call[1]?.includes("remote.origin.url")) {
+      probes++;
+      if (timeouts > 0) {
+        timeouts--;
+        return { error: Object.assign(new Error("synthetic timeout"), { code: "ETIMEDOUT" }), signal: "SIGTERM", status: null, stdout: "", stderr: "" };
+      }
+    }
+    return nativeSpawn(...call);
+  });
+  syncBuiltinESMExports();
+  try {
+    const brief = buildBrief(store, "继续", { cwd: repo });
+    assert.equal(brief.task_context.cwd_subject, project);
+    assert.deepEqual(brief.task_context.entries.map(entry => entry.slug), ["required-rule"]);
+    assert.equal(probes, 2, "one timeout and one successful lookup for the whole packet");
+    timeouts = 3;
+    assert.throws(() => buildBrief(store, "继续", { cwd: repo, record: true }), /repository identity.*timed out/i);
+    assert.equal(probes, 4, "persistent failure has a bounded retry");
+    timeouts = 0;
+    git(repo, "remote", "set-url", "origin", "git@code.example:other/catalog.git");
+    const next = buildBrief(store, "继续", { cwd: repo });
+    assert.equal(next.task_context.cwd_subject, other);
+    assert.equal(next.task_context.entry_count, 0);
+    assert.equal(probes, 5);
+  } finally {
+    probe.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+test("Git identity failures cannot produce a local subject, a successful receipt or compiler hints", () => {
+  publish([page("required-rule")]);
+  const path = join(repo, ".git", "config");
+  const saved = readFileSync(path);
+  const database = store.connect();
+  try {
+    const receipts = () => database.prepare("SELECT count(*) AS n FROM query_log").get()?.n;
+    const before = receipts();
+    writeFileSync(path, "[invalid section\n");
+    assert.throws(() => buildBrief(store, "继续", { cwd: repo, record: true }), /repository identity/i);
+    assert.equal(receipts(), before);
+    assert.throws(() => evidenceContextSubjects(config, [], repo), /repository identity/i);
+    assert.throws(() => store.projectFilter("catalog", repo), /repository identity/i);
+    assert.equal(contextIdentity(config, root)?.id, workspaceSubject(config).id);
+  } finally {
+    writeFileSync(path, saved);
+    database.close();
+  }
+  assert.equal(contextIdentity(config, repo)?.id, project);
+  git(repo, "remote", "remove", "origin");
+  assert.equal(contextIdentity(config, repo)?.id, `${workspaceSubject(config).id}#checkout`);
+});
+
+test("Git identity requires a successful local lookup even when a command fails silently", () => {
+  const nested = join(repo, "nested");
+  mkdirSync(join(nested, ".git"), { recursive: true });
+  assert.throws(() => contextIdentity(config, nested), /repository identity/i);
+  const bin = join(root, "commands");
+  mkdirSync(bin);
+  const previous = process.env.PATH;
+  process.env.PATH = bin;
+  try {
+    assert.equal(contextIdentity(config, root)?.id, workspaceSubject(config).id);
+    assert.throws(() => contextIdentity(config, repo), /repository identity/i);
+    writeFileSync(join(bin, "git"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
+    assert.throws(() => contextIdentity(config, repo), /repository identity/i);
+  } finally {
+    if (previous === undefined) delete process.env.PATH;
+    else process.env.PATH = previous;
+  }
+  assert.equal(contextIdentity(config, repo)?.id, project);
 });
 
 test("non-Git and short Unicode workspace names use persistent instance identity", () => {

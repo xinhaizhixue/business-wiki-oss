@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, realpathSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 
 import type { BusinessWikiConfig, ContextSubject, ContextAction, EvidenceRecord } from "./contracts.js";
@@ -65,6 +65,40 @@ export function workspaceSubject(config: BusinessWikiConfig): ContextIdentity {
   return { id, aliases: [...new Set([config.workspace?.name, config.workspace?.id, basename(root)].filter((value): value is string => Boolean(value)))], root, relative_path: "", kind: "workspace" };
 }
 
+function hasGitMarker(directory: string): boolean {
+  try {
+    return Boolean(lstatSync(join(directory, ".git"), { throwIfNoEntry: false }));
+  } catch (error) {
+    // Imported evidence may point at a file. Continue from its parent.
+    if ((error as NodeJS.ErrnoException).code === "ENOTDIR") return false;
+    throw new Error("Cannot verify repository identity. Check directory access and retry.");
+  }
+}
+
+function repositoryId(directory: string): string | null {
+  const environment: NodeJS.ProcessEnv = {
+    ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0",
+    // A damaged .git marker must never redirect a lookup to a parent checkout.
+    GIT_CEILING_DIRECTORIES: dirname(directory),
+  };
+  for (const key of Object.keys(environment)) if (["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"].includes(key) || /^GIT_CONFIG_(KEY|VALUE)_/.test(key)) delete environment[key];
+  // An explicit default makes an absent origin a successful, empty record.
+  // Never infer local scope from a failed process or forward private Git diagnostics.
+  const args = ["--no-optional-locks", "-C", directory, "config", "--local", "--default", "", "--get", "remote.origin.url"];
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const result = spawnSync("git", args, { encoding: "utf8", timeout: 2000, maxBuffer: 16_384, env: environment });
+    if ((result.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT") {
+      if (attempt === 0) continue;
+      throw new Error("Repository identity lookup timed out. Retry when Git is responsive.");
+    }
+    if (!result.error && !result.signal && result.status === 0 && !result.stderr && result.stdout.endsWith("\n")) {
+      return canonicalRepositoryId(result.stdout);
+    }
+    break;
+  }
+  throw new Error("Cannot verify repository identity. Check Git availability, permissions and local configuration, then retry.");
+}
+
 export function contextIdentity(config: BusinessWikiConfig, cwd: string): ContextIdentity | null {
   let workspace: ContextIdentity;
   let directory: string;
@@ -77,15 +111,12 @@ export function contextIdentity(config: BusinessWikiConfig, cwd: string): Contex
     directory = linked.root;
     persistentRepository = basename(linked.commonDir) === ".git" ? dirname(linked.commonDir) : linked.commonDir;
   }
-  while (directory !== workspace.root && !existsSync(join(directory, ".git"))) directory = dirname(directory);
-  if (!existsSync(join(directory, ".git"))) return { ...workspace, relative_path: relative(workspace.root, current).replaceAll("\\", "/") };
-  const environment: NodeJS.ProcessEnv = { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" };
-  for (const key of Object.keys(environment)) if (["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"].includes(key) || /^GIT_CONFIG_(KEY|VALUE)_/.test(key)) delete environment[key];
-  const result = spawnSync("git", ["--no-optional-locks", "-C", directory, "config", "--local", "--get", "remote.origin.url"], {
-    encoding: "utf8", timeout: 2000, maxBuffer: 16_384,
-    env: environment,
-  });
-  const canonical = result.status === 0 ? canonicalRepositoryId(result.stdout) : null;
+  while (!hasGitMarker(directory)) {
+    if (directory === workspace.root) return { ...workspace, relative_path: relative(workspace.root, current).replaceAll("\\", "/") };
+    if (persistentRepository) throw new Error("Cannot verify linked repository identity. Retry after checking the worktree.");
+    directory = dirname(directory);
+  }
+  const canonical = repositoryId(directory);
   // Unpublished repositories remain scoped to their persistent workspace and relative path.
   const id = canonical ?? `${workspace.id}#${relative(workspace.root, persistentRepository ?? directory).replaceAll("\\", "/") || "."}`;
   return { id, aliases: [...new Set([basename(directory), ...(canonical ? [canonical.slice(5), canonical.split("/").at(-1)!] : [])])], root: directory, relative_path: relative(directory, current).replaceAll("\\", "/"), kind: "repository" };

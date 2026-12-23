@@ -78,11 +78,41 @@ function array(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
 }
 
-function riskValue(value: unknown): "low" | "medium" | "high" {
-  const text = String(value ?? "").trim().toLocaleLowerCase();
-  if (text === "low" || text.startsWith("low")) return "low";
-  if (text === "high" || text.startsWith("high") || text.includes(" high risk")) return "high";
-  return "medium";
+// Check the response envelope before normalization. A successful process
+// exit only tells us that the provider returned. It cannot establish that
+// the provider reviewed the evidence or decided to skip it.
+function required(value: JsonObject, key: string, aliases: string[]): unknown {
+  const keys = [key, ...aliases].filter(name => value && Object.hasOwn(value, name));
+  const first = keys[0];
+  if (!first) throw new ValidationError([`$: missing required property ${key}`]);
+  const field = value[first];
+  if (keys.length > 1 && keys.some(name => stableJson(value[name]) !== stableJson(field))) {
+    throw new ValidationError([`$.${key}: conflicting field names`]);
+  }
+  return field;
+}
+
+function requiredText(value: JsonObject, key: string, ...aliases: string[]): string {
+  const text = required(value, key, aliases);
+  if (typeof text !== "string" || !text.trim()) throw new ValidationError([`$.${key}: expected nonempty text`]);
+  return text;
+}
+
+function requiredList(value: JsonObject, key: string, limit: number, ...aliases: string[]): unknown[] {
+  const items = required(value, key, aliases);
+  if (!Array.isArray(items) || items.length > limit) throw new ValidationError([`$.${key}: expected an array of up to ${limit} items`]);
+  for (const [index, item] of items.entries()) {
+    if (typeof item === "string" ? !item.trim() : !item || typeof item !== "object" || Array.isArray(item)) {
+      throw new ValidationError([`$.${key}[${index}]: invalid list item`]);
+    }
+  }
+  return items;
+}
+
+function riskValue(value: JsonObject): "low" | "medium" | "high" {
+  const text = requiredText(value, "risk").trim().toLowerCase().replace(/[ -]risk$/, "");
+  if (text === "low" || text === "medium" || text === "high") return text;
+  throw new ValidationError(["$.risk: expected low, medium or high"]);
 }
 
 function confidenceValue(value: unknown, risk: "low" | "medium" | "high"): number {
@@ -159,14 +189,19 @@ export function bindApplicabilityEvidence(sources: EvidenceReference[], applicab
 }
 
 export function normalizeProposal(value: JsonObject): WikiProposal {
-  const rawDecision = String(value.decision ?? "noop").trim().toLocaleLowerCase();
+  const rawDecision = requiredText(value, "decision").trim().toLowerCase();
   const translated = ({ update: "publish", create: "publish", accept: "publish", skip: "noop", reject: "quarantine" } as Record<string, string>)[rawDecision] ?? rawDecision;
-  const decision = new Set(["publish", "provisional", "disputed", "quarantine", "noop"]).has(translated)
-    ? (translated as WikiProposal["decision"])
-    : "provisional";
-  const risk = riskValue(value.risk);
+  if (!["publish", "provisional", "disputed", "quarantine", "noop"].includes(translated)) {
+    throw new ValidationError(["$.decision: unknown proposal decision"]);
+  }
+  const decision = translated as WikiProposal["decision"];
+  const risk = riskValue(value);
+  const reason = requiredText(value, "reason");
+  const proposed = requiredList(value, "pages", 24);
+  if (decision === "noop" && proposed.length) throw new ValidationError(["$.pages: noop cannot contain page changes"]);
   const pages: WikiPage[] = [];
-  for (const rawCandidate of array(value.pages)) {
+  for (const rawCandidate of proposed) {
+    if (typeof rawCandidate === "string") throw new ValidationError(["$.pages: expected page objects"]);
     const candidate = object(rawCandidate);
     const rawType = String(candidate.page_type ?? candidate.type ?? "business-concept").trim().toLocaleLowerCase();
     const pageType = PAGE_TYPES.has(rawType) ? rawType : PAGE_TYPE_ALIASES[rawType] ?? "business-concept";
@@ -253,7 +288,7 @@ export function normalizeProposal(value: JsonObject): WikiProposal {
     });
   }
   const issues: WikiProposal["issues"] = [];
-  for (const rawIssue of array(value.issues)) {
+  for (const rawIssue of requiredList(value, "issues", 40)) {
     if (typeof rawIssue === "string") {
       issues.push({ kind: "agent-note", severity: "info", message: rawIssue.slice(0, 2000), related_slugs: [] });
       continue;
@@ -272,9 +307,9 @@ export function normalizeProposal(value: JsonObject): WikiProposal {
   return {
     decision,
     risk,
-    reason: String(value.reason ?? "Agent-proposed Wiki update").slice(0, 2000),
-    pages: decision === "noop" ? [] : pages.slice(0, 24),
-    issues: issues.slice(0, 40),
+    reason: reason.slice(0, 2000),
+    pages,
+    issues,
   };
 }
 
@@ -359,20 +394,27 @@ function stringList(value: unknown, ...keys: string[]): string[] {
 }
 
 export function normalizeReview(value: JsonObject): ProposalReview {
-  const raw = String(value.verdict ?? value.decision ?? value.status ?? "revise").trim().toLocaleLowerCase();
+  const raw = requiredText(value, "verdict", "decision", "status").trim().toLowerCase();
   const translated = ({ approved: "accept", approve: "accept", pass: "accept", passed: "accept", ok: "accept", accepted: "accept", revision: "revise", "needs-revision": "revise", needs_revision: "revise", reject: "quarantine", rejected: "quarantine", disputed: "dispute" } as Record<string, string>)[raw] ?? raw;
-  const verdict = new Set(["accept", "revise", "dispute", "quarantine"]).has(translated) ? (translated as ProposalReview["verdict"]) : "revise";
+  if (!["accept", "revise", "dispute", "quarantine"].includes(translated)) {
+    throw new ValidationError(["$.verdict: unknown review verdict"]);
+  }
+  const unsupported = requiredList(value, "unsupported_claims", 40, "unsupported", "claims_without_evidence");
+  const conflicts = requiredList(value, "conflicts", 40, "contradictions");
+  const actions = requiredList(value, "required_actions", 40, "actions", "recommendations", "issues");
   return {
-    verdict,
-    reason: String(value.reason ?? value.summary ?? "Independent review completed.").slice(0, 4000),
-    unsupported_claims: stringList(value.unsupported_claims ?? value.unsupported ?? value.claims_without_evidence, "claim", "text", "message", "description"),
-    conflicts: stringList(value.conflicts ?? value.contradictions, "conflict", "text", "message", "description"),
-    required_actions: stringList(value.required_actions ?? value.actions ?? value.recommendations ?? value.issues, "action", "text", "message", "description"),
+    verdict: translated as ProposalReview["verdict"],
+    reason: requiredText(value, "reason", "summary").slice(0, 4000),
+    unsupported_claims: stringList(unsupported, "claim", "text", "message", "description"),
+    conflicts: stringList(conflicts, "conflict", "text", "message", "description"),
+    required_actions: stringList(actions, "action", "text", "message", "description"),
   };
 }
 
 export function normalizeAnalysis(value: JsonObject): InvestigatorAnalysis {
-  const rawItems = Array.isArray(value.durable_items) ? value.durable_items : array(value.durable_knowledge);
+  const summary = requiredText(value, "summary", "investigator_notes");
+  const risk = riskValue(value);
+  const rawItems = requiredList(value, "durable_items", 50, "durable_knowledge");
   const durableItems: InvestigatorAnalysis["durable_items"] = [];
   const locatorPattern = /^((?:src|evt)-[A-Za-z0-9-]+)(?::|@)?(.*)$/;
   for (const rawItem of rawItems) {
@@ -391,8 +433,8 @@ export function normalizeAnalysis(value: JsonObject): InvestigatorAnalysis {
       const reference = normalizeReference(rawEvidence, new Map());
       if (reference) evidence.push(reference);
     }
-    const finding = String(item.finding ?? item.claim ?? "").trim();
-    if (!finding || evidence.length === 0) continue;
+    const finding = requiredText(item, "finding", "claim").trim();
+    if (!evidence.length) throw new ValidationError(["$.durable_items: each finding requires evidence"]);
     const memoryScope = normalizeMemoryScope(item.memory_scope ?? item.scope, String(item.kind ?? ""));
     let retention = normalizeRetention(item.retention);
     let retentionUntil = String(item.retention_until ?? item.expires_at ?? "").trim().slice(0, 64);
@@ -410,14 +452,11 @@ export function normalizeAnalysis(value: JsonObject): InvestigatorAnalysis {
       retention_until: retentionUntil,
     });
   }
-  const contradictions = array(value.contradictions);
-  const explicitRisk = String(value.risk ?? "").trim().toLocaleLowerCase();
-  let risk = new Set(["low", "medium", "high"]).has(explicitRisk) ? (explicitRisk as InvestigatorAnalysis["risk"]) : riskValue(explicitRisk);
-  if (!explicitRisk && contradictions.some((item) => object(item).severity === "high")) risk = "high";
-  const pages = Array.isArray(value.existing_pages_to_update) ? value.existing_pages_to_update : array(value.relevant_existing_pages);
-  const ignored = Array.isArray(value.ignored_material) ? value.ignored_material : array(value.material_to_ignore);
+  const contradictions = requiredList(value, "contradictions", 30);
+  const pages = requiredList(value, "existing_pages_to_update", 30, "relevant_existing_pages");
+  const ignored = requiredList(value, "ignored_material", 30, "material_to_ignore");
   return {
-    summary: String(value.summary ?? value.investigator_notes ?? "Investigator found durable knowledge.").slice(0, 3000),
+    summary: summary.slice(0, 3000),
     risk,
     durable_items: durableItems.slice(0, 50),
     existing_pages_to_update: pages.map((item) => safeSlug(String(object(item).slug ?? object(item).page_title_hint ?? item))).slice(0, 30),

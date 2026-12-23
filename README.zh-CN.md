@@ -8,6 +8,8 @@
 
 [0.9.17 版](CHANGELOG.md)修正了任务简报混入相邻项目规则的问题。中文文件名的资料能正确识别格式，更新通用 Skill 时也会保留你另外添加的文件。同一秒内连续查询后立即纠错，反馈会关联到同一目录最近一次有效命中。导入中断后可重试，反馈不会重复记录。历史容量和事件队列现在按 UTF-8 字节数计算。恢复定时维护前，请先[检查历史保留设置](docs/guide.zh-CN.md#压缩派生的知识代次历史)。
 
+重装 Agent 集成时会保留已禁用的 Hook 和已有信任设置。若回执提示需要复核，请在[客户端中核对命令](docs/troubleshooting.md#hooks-or-scheduling-are-inactive)。Git 读取失败时，按项目检索会暂停，以免把知识归入错误的项目。
+
 ## 安装与试用
 
 需要 macOS 或 Linux、Node.js 22.17 及以上版本和 npm。保存和搜索本地资料无需 Git 仓库、模型账号或飞书授权。
@@ -39,6 +41,8 @@ business-wiki-oss --brain-home "$PWD/.business-wiki-oss" ui --host 127.0.0.1 --o
 每个知识库可以单独选择。打开 **管理与设置 → 编译 Agent 与模型 → 后台编译 Agent**，选择后点击 **保存选择**。前台可以继续用另一款工具。
 
 默认 `auto` 依次尝试 TraeX、Codex、Claude Code，跳过不可用或冷却中的工具。同一份资料可能交给下一个工具。资料只允许交给一家服务时，请在首次运行 Worker 前固定选择。指定工具不可用时任务会保留，等待恢复。
+
+Worker 会先校验每一步回复，再记录处理进度。回复缺失必要字段时会按策略重试或切换编译器。只有明确给出无需更新的结论，资料才会按此结论完成处理。
 
 也可在命令行运行 `business-wiki-oss agent --provider codex`。将 `codex` 替换成 `claude`、`traex` 或 `auto` 即可切换。运行 `business-wiki-oss agent` 查看保存的策略和当前可用的工具。
 

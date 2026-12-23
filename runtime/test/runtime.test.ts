@@ -3050,7 +3050,8 @@ test("update notices compare prereleases and suppress stale, disabled or older r
 
 test("legacy briefs expose unindexed applicability and retain explicit cwd without keyword-based authority", () => {
   const repo = join(workspace, "example-project");
-  mkdirSync(join(repo, ".git"), { recursive: true });
+  const initialized = spawnSync("git", ["init", "-q", repo], { encoding: "utf8" });
+  assert.equal(initialized.status, 0, initialized.stderr);
   const nested = join(repo, "ui", "src");
   mkdirSync(nested, { recursive: true });
   const store = new Store(loadConfig(brainHome), { readOnly: false });

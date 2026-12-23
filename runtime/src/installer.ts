@@ -1,5 +1,6 @@
 import { DISTRIBUTION, distributionHome } from "./distribution.js";
 import { VERSION } from "./version.js";
+import { parse as parseToml } from "smol-toml";
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import {
@@ -204,8 +205,10 @@ class AppServer {
       stdio: ["pipe", "pipe", "pipe"],
     });
     if (!this.child.stdout || !this.child.stdin) throw new Error(`${frontend} app-server stdio is unavailable`);
-    this.child.stdout.on("data", (chunk: Buffer) => {
-      this.buffer += chunk.toString("utf8");
+    this.child.stderr?.resume();
+    this.child.stdout.setEncoding("utf8");
+    this.child.stdout.on("data", (chunk: string) => {
+      this.buffer += chunk;
       for (;;) {
         const index = this.buffer.indexOf("\n");
         if (index < 0) break;
@@ -226,13 +229,16 @@ class AppServer {
         }
       }
     });
-    this.child.on("close", () => {
+    const disconnected = () => {
       for (const pending of this.pending.values()) {
         clearTimeout(pending.timer);
         pending.reject(new Error(`${frontend} app-server exited before responding`));
       }
       this.pending.clear();
-    });
+    };
+    this.child.on("error", disconnected);
+    this.child.stdin.on("error", disconnected);
+    this.child.on("close", disconnected);
   }
 
   request(method: string, params: JsonObject, timeoutMs = 15_000): Promise<JsonObject> {
@@ -263,134 +269,237 @@ class AppServer {
   }
 }
 
-function matchingHooks(response: JsonObject, target: string, expected: Record<string, string>): Record<string, JsonObject> {
-  const matches = new Map<string, JsonObject[]>((Object.keys(expected)).map((event) => [event, []]));
+interface HookSlot {
+  command: string;
+  key: string;
+  added: boolean;
+}
+type Slots = Record<string, HookSlot>;
+
+function hookFile(path: string): Buffer | null {
+  const file = lstatSync(path, { throwIfNoEntry: false });
+  if (!file) return null;
+  if (!file.isFile() || file.nlink !== 1 || file.uid !== process.getuid?.()) {
+    throw new Error("Expected a regular Agent configuration file owned by the current user.");
+  }
+  return readFileSync(path);
+}
+
+function unchanged(path: string, before: Buffer | null): boolean {
+  const now = hookFile(path);
+  return before === null ? now === null : now !== null && now.equals(before);
+}
+
+function hookDocument(original: Buffer | null, frontend: Frontend): { document: JsonObject; hooks: JsonObject } {
+  const doc: unknown = original ? JSON.parse(original.toString("utf8")) : {};
+  if (!doc || typeof doc !== "object" || Array.isArray(doc)) throw new Error("Invalid Agent settings document.");
+  const document = doc as JsonObject;
+  if (frontend === "claude" && "disableAllHooks" in document && typeof document.disableAllHooks !== "boolean") {
+    throw new Error("Review the disableAllHooks setting before installing Hooks.");
+  }
+  if (!("hooks" in document)) document.hooks = {};
+  if (!document.hooks || typeof document.hooks !== "object" || Array.isArray(document.hooks)) {
+    throw new Error("Expected an object of Agent Hook groups.");
+  }
+  const hooks = document.hooks as JsonObject;
+  for (const event of EVENTS) {
+    if (event in hooks && !Array.isArray(hooks[event])) throw new Error(`Expected an array of Hook groups for ${event}.`);
+  }
+  return { document, hooks };
+}
+
+function hookKey(target: string, event: string, group: number, index: number): string {
+  const name = event.replace(/([a-z])([A-Z])/g, "$1_$2").toLowerCase();
+  return `${target}:${name}:${group}:${index}`;
+}
+
+function matchingHooks(response: JsonObject, target: string, expected: Slots): Record<string, JsonObject> {
+  const matches = new Map<string, JsonObject[]>(Object.keys(expected).map(event => [event, []]));
   const data = Array.isArray(response.data) ? response.data : [];
-  for (const entryValue of data) {
-    const entry = entryValue && typeof entryValue === "object" ? (entryValue as JsonObject) : {};
-    for (const hookValue of Array.isArray(entry.hooks) ? entry.hooks : []) {
-      const hook = hookValue && typeof hookValue === "object" ? (hookValue as JsonObject) : {};
-      for (const [event, command] of Object.entries(expected)) {
-        let samePath = false;
-        try {
-          samePath = isAbsolute(String(hook.sourcePath ?? "")) && realpathSync(String(hook.sourcePath)) === realpathSync(target);
-        } catch {
-          samePath = false;
-        }
-        if (samePath && hook.source === "user" && hook.pluginId == null && hook.eventName === EVENT_NAMES[event] && hook.handlerType === "command" && hook.command === command && Number(hook.timeoutSec) === 2 && hook.isManaged === false) {
-          matches.get(event)?.push(hook);
-        }
+  for (const item of data) {
+    const entry = objectModel(item);
+    for (const value of Array.isArray(entry.hooks) ? entry.hooks : []) {
+      const hook = objectModel(value);
+      for (const [event, slot] of Object.entries(expected)) {
+        if (hook.sourcePath !== target || hook.source !== "user" || hook.pluginId != null ||
+            hook.eventName !== EVENT_NAMES[event] || hook.handlerType !== "command" || hook.command !== slot.command) continue;
+        if (hook.key !== slot.key || hook.timeoutSec !== 2 || hook.isManaged !== false ||
+            typeof hook.enabled !== "boolean" || typeof hook.currentHash !== "string" ||
+            !/^sha256:[0-9a-f]{64}$/.test(hook.currentHash) ||
+            (slot.added && (hook.async === true || hook.matcher != null))) throw new Error("Hook identity changed");
+        matches.get(event)!.push(hook);
       }
     }
   }
-  const invalid = [...matches].filter(([, values]) => values.length !== 1).map(([event]) => event);
-  if (invalid.length > 0) throw new Error(`Agent did not resolve exactly one expected user hook for: ${invalid.join(", ")}`);
+  if ([...matches.values()].some(values => values.length !== 1)) throw new Error("Ambiguous Hook list");
   return Object.fromEntries([...matches].map(([event, values]) => [event, values[0]!]));
 }
 
-async function trustHooks(config: BusinessWikiConfig, target: string, expected: Record<string, string>, frontend: Frontend): Promise<Record<string, unknown>> {
+// A per-user decision may exist even if its previous handler was removed.
+// Never replace a decision on the strength of a client's default status.
+function hasDecision(config: JsonObject, key: string): boolean {
+  const hooks = config.hooks;
+  if (hooks === undefined) return false;
+  if (hooks === null || typeof hooks !== "object" || Array.isArray(hooks)) return true;
+  const state = (hooks as JsonObject).state;
+  return state !== undefined && (state === null || typeof state !== "object" || Array.isArray(state) || Object.hasOwn(state, key));
+}
+
+function hookWarning(enabled?: boolean, changed = false): JsonObject {
+  return {
+    trusted: false, trust_changed: changed, ...(enabled === undefined ? {} : { enabled }),
+    trust_warning: enabled === false ? "A Hook is disabled. Review the Agent's Hook settings to enable it."
+      : "Review Hook permissions in the Agent. Existing decisions are preserved.",
+  };
+}
+
+async function trustHooks(config: BusinessWikiConfig, target: string, expected: Slots, frontend: Frontend, installed: Buffer): Promise<JsonObject> {
   const binary = providerExecutable(config, frontend);
-  if (!binary) throw new Error(`${frontend} executable was not found`);
+  if (!binary) return hookWarning();
+  const settings = integrationPaths(frontend).config;
+  const original = hookFile(settings);
   const client = new AppServer(binary, config._workspace_root, frontend);
+  let changed = false;
   try {
     await client.request("initialize", { clientInfo: { name: "business-wiki-oss-installer", version: "2" }, capabilities: { experimentalApi: true } });
     client.notify("initialized", {});
-    let hooks = matchingHooks(await client.request("hooks/list", { cwds: [config._workspace_root] }), target, expected);
-    const changed = Object.values(hooks).some((hook) => hook.trustStatus !== "trusted");
-    if (changed) {
-      await client.request("config/batchWrite", {
-        filePath: integrationPaths(frontend).config,
+    const list = async () => matchingHooks(await client.request("hooks/list", { cwds: [config._workspace_root] }), target, expected);
+    const hooks = await list();
+    if (Object.values(hooks).some(h => h.enabled !== true)) return hookWarning(false);
+    const pending = Object.entries(hooks).filter(([, h]) => h.trustStatus !== "trusted");
+    if (pending.length) {
+      // Only an explicit installation of a new, unresolved handler is allowed
+      // to establish trust. Updates and repairs never renew prior decisions.
+      if (pending.some(([event, h]) => !expected[event]!.added || h.trustStatus !== "untrusted")) return hookWarning();
+      const configRead = await client.request("config/read", { includeLayers: true });
+      const layers = (Array.isArray(configRead.layers) ? configRead.layers : []).map(objectModel);
+      const user = layers.filter(layer => objectModel(layer.name).type === "user");
+      const version = user[0]?.version;
+      if (user.length !== 1 || objectModel(user[0]?.name).file !== settings || user[0]?.disabledReason != null ||
+          typeof version !== "string" || !/^sha256:[0-9a-f]{64}$/.test(version)) return hookWarning();
+      const local = original ? parseToml(original.toString("utf8")) as JsonObject : {};
+      for (const [event] of pending) {
+        const { key } = expected[event]!;
+        if (hasDecision(local, key) || layers.some(layer => hasDecision(objectModel(layer.config), key))) return hookWarning();
+      }
+      if (!unchanged(target, installed) || !unchanged(settings, original)) return hookWarning();
+      const write = await client.request("config/batchWrite", {
+        filePath: settings, expectedVersion: version,
         edits: [{
           keyPath: "hooks.state",
-          value: Object.fromEntries(Object.values(hooks).map((hook) => [String(hook.key), { enabled: true, trusted_hash: hook.currentHash }])),
+          value: Object.fromEntries(pending.map(([event, h]) => [expected[event]!.key, { enabled: true, trusted_hash: h.currentHash }])),
           mergeStrategy: "upsert",
         }],
         reloadUserConfig: true,
       });
+      changed = true;
+      if (write.status !== "ok" || write.filePath !== settings || write.overriddenMetadata != null) return hookWarning(undefined, changed);
     }
-    hooks = matchingHooks(await client.request("hooks/list", { cwds: [config._workspace_root] }), target, expected);
-    const untrusted = Object.entries(hooks).filter(([, hook]) => hook.trustStatus !== "trusted").map(([event]) => event);
-    if (untrusted.length > 0) throw new Error(`hook trust verification failed for: ${untrusted.join(", ")}`);
-    return { trusted: true, trust_changed: changed, keys: Object.fromEntries(Object.entries(hooks).map(([event, hook]) => [event, hook.key])) };
+    const verified = await list();
+    if (!unchanged(target, installed) || (!changed && !unchanged(settings, original))) return hookWarning(undefined, changed);
+    if (Object.values(verified).some(h => h.enabled !== true)) return hookWarning(false, changed);
+    if (Object.entries(verified).some(([event, h]) => h.trustStatus !== "trusted" || h.currentHash !== hooks[event]!.currentHash)) {
+      return hookWarning(undefined, changed);
+    }
+    return { trusted: true, enabled: true, trust_changed: changed, keys: Object.fromEntries(Object.entries(expected).map(([event, slot]) => [event, slot.key])) };
+  } catch {
+    // The response may contain private settings. Keep the local definition
+    // usable on clients without a compatible trust API and report review.
+    return hookWarning(undefined, changed);
   } finally {
     client.close();
   }
 }
 
-export async function installHooks(config: BusinessWikiConfig, frontend: Frontend): Promise<Record<string, unknown>> {
+export async function installHooks(config: BusinessWikiConfig, frontend: Frontend, refreshing = false): Promise<Record<string, unknown>> {
   const target = integrationPaths(frontend).hooks;
-  mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
-  let document: JsonObject = { hooks: {} };
-  let original: Buffer | null = null;
-  if (existsSync(target)) {
-    original = readFileSync(target);
-    document = JSON.parse(original.toString("utf8")) as JsonObject;
-  }
-  const hooks = document.hooks && typeof document.hooks === "object" && !Array.isArray(document.hooks) ? (document.hooks as JsonObject) : {};
-  const expected = Object.fromEntries(EVENTS.map((event) => [event, hookCommand(event, frontend)]));
+  const original = hookFile(target);
+  const { document, hooks } = hookDocument(original, frontend);
+  const expected: Slots = {};
   const installed: Array<Record<string, unknown>> = [];
+  let changed = false;
   for (const event of EVENTS) {
-    const groups = Array.isArray(hooks[event]) ? (hooks[event] as unknown[]) : [];
-    const kept: unknown[] = [];
-    for (const groupValue of groups) {
-      if (!groupValue || typeof groupValue !== "object" || Array.isArray(groupValue)) {
-        kept.push(groupValue);
-        continue;
+    const groups = (hooks[event] ?? []) as unknown[];
+    const command = hookCommand(event, frontend);
+    let key: string | undefined;
+    for (const [i, value] of groups.entries()) {
+      const group = objectModel(value);
+      if (!Array.isArray(group.hooks)) continue;
+      for (const [j, item] of group.hooks.entries()) {
+        const handler = objectModel(item);
+        if (!businessWikiHook(handler.command, frontend, event)) continue;
+        if (key || handler.type !== "command") throw new Error(`Review duplicate or custom ${event} Hook definitions before installing.`);
+        key = hookKey(target, event, i, j);
+        // Retain the exact position, including user-defined matchers and
+        // neighbouring commands. An older spelling never receives new trust.
+        if (handler.command !== command) { handler.command = command; changed = true; }
       }
-      const group = groupValue as JsonObject;
-      if (!Array.isArray(group.hooks) || group.hooks.length === 0) { kept.push(groupValue); continue; }
-      const handlers = (Array.isArray(group.hooks) ? group.hooks : []).filter((handler) => !businessWikiHook((handler as JsonObject)?.command, frontend, event));
-      if (handlers.length > 0) kept.push({ ...group, hooks: handlers });
     }
-    kept.push({ hooks: [{ type: "command", command: expected[event], timeout: 2 }] });
-    hooks[event] = kept;
-    installed.push({ event, command: expected[event] });
+    const added = key === undefined;
+    if (added) {
+      if (refreshing) continue;
+      key = hookKey(target, event, groups.length, 0);
+      groups.push({ hooks: [{ type: "command", command, timeout: 2 }] });
+      hooks[event] = groups;
+      changed = true;
+    }
+    expected[event] = { command, key: key!, added };
+    installed.push({ event, command });
   }
-  document.hooks = hooks;
-  const encoded = Buffer.from(`${JSON.stringify(document, null, 2)}\n`, "utf8");
-  const changed = !original || !original.equals(encoded);
   let backup: string | null = null;
+  const encoded = !changed && original ? original : Buffer.from(`${JSON.stringify(document, null, 2)}\n`, "utf8");
   if (changed && original) {
     backup = `${target}.business-wiki-oss-backup-${utcNow().replaceAll(":", "")}`;
     atomicWrite(backup, original, 0o600);
   }
-  if (changed) atomicWrite(target, encoded, 0o600);
-  let trust: Record<string, unknown>;
-  try {
-    trust = frontend === "claude" ? { trust_required: false, enabled: document.disableAllHooks !== true } : await trustHooks(config, target, expected, frontend);
-  } catch (error) {
-    // New/old Agent versions do not all expose app-server hook trust. The hook
-    // file itself is valid and remains installed; report the degraded trust
-    // verification instead of making an otherwise usable installation fail.
-    trust = { trusted: false, trust_changed: false, trust_warning: error instanceof Error ? error.message : String(error) };
+  if (changed) {
+    if (!unchanged(target, original)) throw new Error("Agent Hooks changed while installing. Review and retry.");
+    atomicWrite(target, encoded, 0o600);
+  }
+  let trust: JsonObject;
+  if (installed.length !== EVENTS.length) trust = hookWarning(false);
+  else if (frontend === "claude") trust = { trust_required: false, enabled: document.disableAllHooks !== true };
+  else {
+    try { trust = await trustHooks(config, target, expected, frontend, encoded); }
+    catch { trust = hookWarning(); }
   }
   return { target, frontend, changed, backup, installed, ...trust };
 }
 
-export function uninstallHooks(frontend: Frontend): Record<string, unknown> {
+function hookRemoval(frontend: Frontend) {
   const target = integrationPaths(frontend).hooks;
-  if (!existsSync(target)) return { changed: false, target, frontend };
-  const document = JSON.parse(readFileSync(target, "utf8")) as JsonObject;
-  const hooks = document.hooks && typeof document.hooks === "object" && !Array.isArray(document.hooks) ? (document.hooks as JsonObject) : {};
+  const original = hookFile(target);
+  const { document, hooks } = hookDocument(original, frontend);
   let changed = false;
-  for (const [event, groupsValue] of Object.entries(hooks)) {
-    if (!Array.isArray(groupsValue)) continue;
+  for (const event of EVENTS) {
+    const groups = hooks[event];
+    if (!Array.isArray(groups)) continue;
     const kept: unknown[] = [];
-    for (const groupValue of groupsValue) {
-      if (!groupValue || typeof groupValue !== "object" || Array.isArray(groupValue)) {
-        kept.push(groupValue);
-        continue;
+    // The two app-server clients use both group and handler indices as
+    // preference keys. An empty group reserves a position before a neighbour.
+    for (const [index, value] of groups.entries()) {
+      const group = objectModel(value);
+      const entries = group.hooks;
+      if (!Array.isArray(entries)) { kept.push(value); continue; }
+      const handlers = entries.filter(item => !businessWikiHook(objectModel(item).command, frontend, event));
+      if (handlers.length === entries.length) { kept.push(value); continue; }
+      if (frontend !== "claude" && handlers.some((item, i) => entries[i] !== item)) {
+        throw new Error(`Review the shared ${event} Hook group before removing commands. A user handler would change position.`);
       }
-      const group = groupValue as JsonObject;
-      if (!Array.isArray(group.hooks) || group.hooks.length === 0) { kept.push(groupValue); continue; }
-      const originalHandlers = group.hooks;
-      const handlers = originalHandlers.filter((handler) => !businessWikiHook((handler as JsonObject)?.command, frontend, event));
-      changed ||= handlers.length !== originalHandlers.length;
-      if (handlers.length > 0) kept.push({ ...group, hooks: handlers });
+      changed = true;
+      if (handlers.length || (frontend !== "claude" && index < groups.length - 1)) kept.push({ ...group, hooks: handlers });
     }
     hooks[event] = kept;
   }
-  if (changed) atomicWrite(target, `${JSON.stringify({ ...document, hooks }, null, 2)}\n`, 0o600);
+  return { target, original, changed, document };
+}
+
+export function uninstallHooks(frontend: Frontend): Record<string, unknown> {
+  const { target, original, changed, document } = hookRemoval(frontend);
+  if (changed) {
+    if (!unchanged(target, original)) throw new Error("Agent Hooks changed during removal. Review and retry.");
+    atomicWrite(target, `${JSON.stringify(document, null, 2)}\n`, 0o600);
+  }
   return { changed, target, frontend };
 }
 
@@ -585,7 +694,7 @@ export async function installInstance(
   const skills = [];
   for (const frontend of frontends) {
     if (deferred.includes(frontend)) continue;
-    hooks.push(await installHooks(config, frontend));
+    hooks.push(await installHooks(config, frontend, refresh));
     skills.push(installSkill(frontend));
   }
   if (options.frontends !== "none") skills.push(...refreshManagedSkills(new Set(frontends)));
@@ -637,12 +746,13 @@ export async function installInstance(
 export async function uninstallInstance(config: BusinessWikiConfig): Promise<Record<string, unknown>> {
   const installation = readJsonDocument(join(config._brain_home, "state", "install.json"));
   const owned = installation.owner === DISTRIBUTION && installation.instance_id === instanceId(config);
+  const requested = owned ? knownFrontends(installation.frontends) : [];
+  const unused = unusedFrontends(requested, instanceId(config));
+  for (const frontend of unused) hookRemoval(frontend);
   const scheduler = uninstallScheduler(config);
   const desktop = owned && objectModel(installation.desktop).name
     ? configureClaudeDesktop(config, true) : { changed: false, reason: "desktop-not-managed" };
   const registration = await unregisterInstance(config);
-  const requested = owned ? knownFrontends(installation.frontends) : [];
-  const unused = unusedFrontends(requested, instanceId(config));
   const hooks: Record<string, unknown>[] = [];
   const skills: Record<string, unknown>[] = [];
   for (const frontend of unused) {
