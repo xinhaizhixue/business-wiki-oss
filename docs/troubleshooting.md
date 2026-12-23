@@ -6,6 +6,12 @@ Check `search --json --no-record` and `context source` first. Inspect the queue 
 
 资料入库、模型编译、复核和发布是不同步骤。先查原文，再看“AI 工作状态”里的积压、冷却和失败原因。不要用反复重试覆盖授权或模型配置问题。
 
+## A source has no preview or extracted text
+
+Check the original file and its recorded hash. A previous import of a non-Latin filename may have stored just an extension such as `.pdf`. In 0.9.17, the next processing attempt can retry a failed extraction with no text after checking the stored bytes. Keep the original file in place. Review [coverage and provider access](guide.md#sources-and-privacy) before allowing model calls. A checksum error requires an intact backup.
+
+如果带中文名的文件缺少预览或正文，先核对原件和摘要。早期版本有时只保留下 `.pdf` 等扩展名。升级到 0.9.17 后，下次处理提取失败且正文为空的资料时会核验原件并重试。请保留原件路径，调用模型前先确认资料范围和授权。摘要不符时请查找完好的备份。
+
 ## Which workspace did I open?
 
 Run `instances` and compare `workspace_root` with the intended directory. Use `--registered-cwd "$PWD" status` before the command. An initialized directory can use `--brain-home "$PWD/.business-wiki-oss" status` directly. A bound or foreign installation must remain separate. Use a reviewed export if you need to move knowledge.
@@ -43,6 +49,12 @@ An invalid `ui-token` file prevents LAN startup. Stop that instance, preserve th
 Check `business-wiki-oss instances`. With only `init` and no active registrations, rerun the [npm install command](installation.md#choose-one-installation-source). Registered stable installations use `business-wiki-oss update --check`. If an earlier candidate reports a missing channel, [specify the registry and stable version](manual-upgrade.md#from-a-release-candidate). With npm 10.9.2, a GitHub URL install can fail with `ENOTEMPTY`. Use a [local checkout](manual-upgrade.md#git-installation-and-updates) or install directly with npm 11.21.3.
 
 先用 `business-wiki-oss instances` 检查活动实例。只用过 `init` 且没有活动实例时，重新执行 npm 安装命令即可。已注册的正式版可用 `business-wiki-oss update --check`。旧候选版提示缺少更新源时，指定 npm 仓库和正式版本号。npm 10.9.2 从 GitHub 直装报 `ENOTEMPTY` 时，请[先克隆再安装](guide.zh-CN.md#通过-git-安装与更新)，也可使用 npm 11.21.3 直装。
+
+## An update reports a locally modified Skill file
+
+Keep a copy of your edits outside the Skill directory. Compare the reported file with the version you installed. Restore that managed file from a trusted copy of the same version, then retry. Put personal instructions in a separate file. Deleting the ownership marker can prevent future updates.
+
+更新提示通用 Skill 文件有本地改动时，先在目录外备份改动。对照原安装版本，从可信的同版本副本恢复报错的受管文件，再重试更新。个人说明可另存为独立文件。请保留归属标记，避免后续更新无法识别目录。
 
 ## Upgrade or recovery failed
 
