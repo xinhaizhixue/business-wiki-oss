@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,6 +8,7 @@ import test, { afterEach, beforeEach } from "node:test";
 
 import { initializeWorkspace } from "../src/bootstrap.js";
 import { loadConfig } from "../src/config.js";
+import { sha256, stableJson } from "../src/util.js";
 import { Store } from "../src/store.js";
 import { importEventSpool } from "../src/spool.js";
 
@@ -229,4 +230,110 @@ test("second-precision captured events cannot mark a later hit in that second", 
     assert.equal(db.prepare("SELECT query_id FROM query_feedback").get()?.query_id, hit);
     assert.equal(db.prepare("SELECT created_at FROM events").get()?.created_at, timestamp);
   } finally { db.close(); }
+});
+
+test("a directory alias is bound at query time and a later retarget cannot redirect feedback", () => {
+  const store = new Store(loadConfig(brain), { readOnly: false });
+  const first = join(root, "first");
+  const second = join(root, "second");
+  const alias = join(root, "current");
+  mkdirSync(first);
+  mkdirSync(second);
+  symlinkSync(first, alias, "dir");
+  const at = Date.now();
+  const prior = addHit(store, at - 50, alias);
+  unlinkSync(alias);
+  symlinkSync(second, alias, "dir");
+  const current = addHit(store, at - 25, alias);
+  const instant = new Date(at).toISOString();
+  assert.equal(store.markRecentQueryCorrected(realpathSync(first), instant)?.query_id, prior);
+  assert.equal(store.markRecentQueryCorrected(alias, instant)?.query_id, current);
+  assert.equal(store.markRecentQueryCorrected(realpathSync(second), instant), null);
+});
+
+function legacyValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(legacyValue);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b))
+    .map(([key, item]) => [key, legacyValue(item)]));
+}
+
+function captureNested() {
+  const run = hook("codex", "UserPromptSubmit", {
+    prompt: "以后按这个色序印刷", metadata: { Region: "lake", active: true, index: [{ z: 1, A: "星" }] },
+  });
+  assert.equal(run.status, 0, run.stderr);
+  const dir = join(brain, "state", "event-spool");
+  const names = readdirSync(dir);
+  assert.equal(names.length, 1);
+  const file = join(dir, names[0]!);
+  const event = JSON.parse(readFileSync(file, "utf8"));
+  const { capture_schema_version, event_type, session_id, cwd, payload } = event;
+  const material = { capture_schema_version, event_type, session_id, cwd, payload };
+  const legacy = "evt-" + sha256(JSON.stringify(legacyValue(material))).slice(0, 24);
+  const canonical = "evt-" + sha256(stableJson(material)).slice(0, 24);
+  assert.notEqual(legacy, canonical);
+  return { canonical, legacy, dir, file, event };
+}
+
+test("prompt capture and import agree on nested mixed-case keys and correction phrases", () => {
+  const store = new Store(loadConfig(brain), { readOnly: false });
+  const {canonical, event} = captureNested();
+  assert.equal(event.id, canonical);
+  const query = addHit(store, Date.parse(event.created_at) - 50);
+  const outcome = importEventSpool(store.config, store);
+  assert.deepEqual(outcome.errors, []);
+  assert.equal(outcome.inserted, 1);
+  const db = store.connect();
+  try {
+    assert.equal(db.prepare("SELECT id FROM events").get()?.id, canonical);
+    assert.equal(db.prepare("SELECT query_id FROM query_feedback WHERE source='hook-auto'").get()?.query_id, query);
+  } finally { db.close(); }
+});
+
+for (const legacyFirst of [true, false]) {
+  test(`legacy hook and canonical delivery coalesce without changing the first receipt (legacy first: ${legacyFirst})`, () => {
+    const store = new Store(loadConfig(brain), { readOnly: false });
+    const {canonical, legacy, event, dir, file} = captureNested();
+    unlinkSync(file);
+    const when = event.created_at.replace(/\.\d{3}Z$/, "+00:00");
+    const hit = addHit(store, Date.parse(when) - 100);
+    const previous = { ...event, id: legacy, created_at: when };
+    const current = { ...event, id: canonical };
+    const order = legacyFirst ? [previous, current] : [current, previous];
+    for (const [index, item] of order.entries()) {
+      const json = item.id === legacy ? JSON.stringify(legacyValue(item)) : stableJson(item);
+      writeFileSync(join(dir, item.id + ".json"), json + "\n", { mode: 0o600 });
+      const receipt = importEventSpool(store.config, store);
+      assert.deepEqual(receipt.errors, []);
+      assert.equal(receipt.inserted, 1 - index);
+      assert.equal(receipt.replayed, index);
+      assert.equal(receipt.remaining, 0);
+    }
+    const db = store.connect();
+    try {
+      const events = db.prepare("SELECT id,created_at FROM events").all();
+      assert.equal(events.length, 1);
+      assert.equal(events[0]?.id, order[0]!.id);
+      assert.equal(events[0]?.created_at, order[0]!.created_at);
+      const receipt = db.prepare("SELECT query_id FROM query_feedback WHERE source='hook-auto'").all();
+      assert.deepEqual(receipt.map(x => x.query_id), [hit]);
+    } finally { db.close(); }
+  });
+}
+
+test("a historical event identifier cannot authorize changed payloads or new timestamp formats", () => {
+  const store = new Store(loadConfig(brain), { readOnly: false });
+  const {legacy, event, dir, file} = captureNested();
+  unlinkSync(file);
+  const p = join(dir, legacy + ".json");
+  const previous = { ...event, id: legacy, created_at: "2025-03-01T10:30:00+00:00" };
+  for (const record of [{...previous, payload: {...previous.payload, prompt: "changed"}}, {...previous, created_at: "2025-03-01T10:30:00.001Z"}]) {
+    writeFileSync(p, JSON.stringify(legacyValue(record)) + "\n", { mode: 0o600 });
+    const result = importEventSpool(store.config, store);
+    assert.equal(result.inserted, 0);
+    assert.match(JSON.stringify(result.errors), /identity mismatch/);
+    assert.equal(result.remaining, 1);
+  }
+  assert.equal(store.eventBatchStats().count, 0);
 });

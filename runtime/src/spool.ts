@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 
 import type { BusinessWikiConfig } from "./contracts.js";
 import { pathContains } from "./config.js";
+import { directCorrection, priorHookId } from "./capture-identity.js";
 import { Store } from "./store.js";
 import { atomicWrite, sha256, stableJson } from "./util.js";
 import { remember } from "./sources.js";
@@ -11,7 +12,8 @@ import { redactEvidence } from "./storage-policy.js";
 import { redactText } from "./util.js";
 
 const EVENT_FILE = /^evt-[0-9a-f]{24}\.json$/;
-const CORRECTION_MARKERS = ["不对", "错了", "纠正", "应该是", "不是这样", "remember this", "correction", "that's wrong"];
+// Pre-v2 Stop priority is part of the historical capture format.
+const LEGACY_CORRECTION_MARKERS = ["不对", "错了", "纠正", "应该是", "不是这样", "remember this", "correction", "that's wrong"];
 const REMEMBER_EVENT = "BusinessWikiRemember";
 const MAX_REMEMBER_BYTES = 2_000_000;
 
@@ -81,23 +83,14 @@ function expectedPriority(event: SpooledEvent): number {
   if (event.event_type === "Stop") {
     if (event.capture_schema_version === undefined) {
       const serialized = stableJson(event.payload).toLocaleLowerCase();
-      return CORRECTION_MARKERS.some((marker) => serialized.includes(marker)) ? 10 : 3;
+      return LEGACY_CORRECTION_MARKERS.some((marker) => serialized.includes(marker)) ? 10 : 3;
     }
     return event.payload._business_wiki_pending_correction === true ? 10 : 3;
   }
   return 1;
 }
 
-function directCorrection(event: SpooledEvent): boolean {
-  if (event.event_type !== "UserPromptSubmit") return false;
-  const content = ["prompt", "user_prompt", "message", "text"]
-    .map((key) => String(event.payload[key] ?? ""))
-    .join("\n")
-    .toLocaleLowerCase();
-  return CORRECTION_MARKERS.some((marker) => content.includes(marker));
-}
-
-function validate(config: BusinessWikiConfig, path: string, value: unknown): SpooledEvent {
+function validate(config: BusinessWikiConfig, path: string, value: unknown): { event: SpooledEvent; alternateId?: string } {
   const metadata = lstatSync(path);
   if (!metadata.isFile() || metadata.isSymbolicLink() || (metadata.mode & 0o077) !== 0) {
     throw new Error(`unsafe spool file permissions: ${path}`);
@@ -131,7 +124,11 @@ function validate(config: BusinessWikiConfig, path: string, value: unknown): Spo
   };
   if (event.capture_schema_version !== undefined) material.capture_schema_version = event.capture_schema_version;
   const expectedId = `evt-${sha256(stableJson(material)).slice(0, 24)}`;
-  if (event.id !== expectedId || path.split("/").at(-1) !== `${expectedId}.json`) throw new Error("spool event identity mismatch");
+  const prior = priorHookId(material);
+  const legacy = prior !== undefined && event.id === prior && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00$/.test(event.created_at);
+  if ((event.id !== expectedId && !legacy) || path.split("/").at(-1) !== `${event.id}.json`) {
+    throw new Error("spool event identity mismatch");
+  }
   const capture = config.capture as { enabled_events?: unknown } | undefined;
   if (event.event_type === REMEMBER_EVENT) rememberedPayload(event);
   else if (!Array.isArray(capture?.enabled_events) || !capture.enabled_events.map(String).includes(event.event_type)) {
@@ -140,7 +137,8 @@ function validate(config: BusinessWikiConfig, path: string, value: unknown): Spo
   if (event.priority !== expectedPriority(event)) throw new Error("spool event priority mismatch");
   if (!Number.isFinite(Date.parse(event.created_at)) || !/^\d{4}-\d{2}/.test(event.created_at)) throw new Error("invalid spool creation time");
   if (!pathContains(config._workspace_root, resolve(event.cwd))) throw new Error("spool cwd is outside workspace");
-  return event;
+  const alternateId = event.id === expectedId ? prior : expectedId;
+  return alternateId && alternateId !== event.id ? { event, alternateId } : { event };
 }
 
 export function pendingSpoolCount(config: BusinessWikiConfig): number {
@@ -182,7 +180,7 @@ export function importEventSpool(config: BusinessWikiConfig, store: Store): Reco
         closeSync(descriptor);
       }
       if (data.length > Math.max(maximum, MAX_REMEMBER_BYTES * 6 + 16 * 1024)) throw new Error("spool record exceeds size limit");
-      const event = validate(config, path, JSON.parse(data.toString("utf8")));
+      const { event, alternateId } = validate(config, path, JSON.parse(data.toString("utf8")));
       if (event.event_type !== REMEMBER_EVENT && data.length > maximum) throw new Error("spool record exceeds size limit");
       if (event.event_type === REMEMBER_EVENT) {
         const payload = rememberedPayload(event);
@@ -193,7 +191,10 @@ export function importEventSpool(config: BusinessWikiConfig, store: Store): Reco
         result.removed += 1;
         continue;
       }
-      const imported = store.importSpooledEvent(event, { localCorrection: directCorrection(event) });
+      const imported = store.importSpooledEvent(event, {
+        localCorrection: directCorrection(event.event_type, event.payload),
+        ...(alternateId ? { alternateId } : {}),
+      });
       writeEventRaw(config, imported.event);
       unlinkSync(path);
       result.removed += 1;

@@ -6,7 +6,7 @@
 
 Suppose a print studio moves a proof to another wall. An old drawing still shows the previous location. A search should find both records. A task brief should distinguish the current rule from the old one, show that it applies only to paper samples and let you inspect the underlying note. Try the [Night Garden exercise](examples/night-garden/README.md) to follow both source revisions without a model.
 
-[Version 0.9.17](CHANGELOG.md) keeps task briefs focused on the selected project, fixes evidence handling for non-Latin filenames and preserves your additions to portable Skills during updates. History and event queue budgets now count UTF-8 bytes. [Check your retention settings](docs/manual-upgrade.md#before-upgrading-to-0917) before resuming scheduled maintenance.
+[Version 0.9.17](CHANGELOG.md) keeps task briefs focused on the selected project, fixes evidence handling for non-Latin filenames and preserves your additions to portable Skills during updates. Prompt corrections keep their timing and directory, and interrupted imports can be retried without duplicating feedback. History and event queue budgets now count UTF-8 bytes. [Check your retention settings](docs/manual-upgrade.md#before-upgrading-to-0917) before resuming scheduled maintenance.
 
 ## Install and try it
 

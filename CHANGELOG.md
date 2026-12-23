@@ -7,7 +7,8 @@
 - Files such as `春季.docx` keep their format. When processing previously unreadable files stored under just an extension, Business Wiki checks the original bytes before retrying extraction. A successful retry can restore image and PDF previews without moving the source.
 - Refreshing a portable Skill in a shared or native directory preserves extra files and refuses to overwrite edited managed files. Removing a frontend leaves its separately installed portable Skill intact.
 - History retention and event batches now count serialized bytes for multilingual content. A byte limit can be reached sooner. Back up your workspace and preview `business-wiki-oss storage --compact-history` before scheduled maintenance.
-- Prompt Hooks retain milliseconds so quick corrections can refer to the latest matching search. The event and its feedback are saved together, so an interrupted import can be retried safely.
+- Hooks and the Worker now agree on event IDs for nested metadata with mixed-case keys. When both old and new deliveries can be verified, a retry keeps the first event and its feedback.
+- Prompt Hooks retain milliseconds. Corrections match the latest eligible query in the same physical directory, even when its path has an alias. The event and its feedback are saved together, so an interrupted import can be retried safely.
 - Queue replay reports whether a different provider was tried. A run pinned to Codex or Claude Code now reports its own provider as the first choice.
 
 See the [installation guide](docs/installation.md) and [upgrade and rollback instructions](docs/manual-upgrade.md).

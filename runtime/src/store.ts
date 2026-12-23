@@ -1,6 +1,8 @@
 import { plaintextDeclaration } from "./storage-policy.js";
 import { randomUUID } from "node:crypto";
-import { join, resolve } from "node:path";
+import { realpathSync } from "node:fs";
+import { isAbsolute, join, resolve } from "node:path";
+import { pathContains } from "./config.js";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 
 import type {
@@ -43,6 +45,19 @@ function parseJson<T>(value: unknown, fallback: T): T {
 function applicabilityFields(value: unknown): Pick<PageRecord, "applicability"> {
   const parsed = parseJson<KnowledgeApplicability | null>(value, null);
   return parsed ? { applicability: parsed } : {};
+}
+
+// Hooks capture the physical cwd. Resolve each local query once, at the time it
+// is recorded. Re-resolving a historical alias at replay could redirect feedback.
+function queryDirectory(value: string | undefined, workspace: string): string {
+  if (!value || !isAbsolute(value)) return value ?? "";
+  try {
+    const physical = realpathSync(value);
+    return pathContains(workspace, physical) ? physical : value;
+  } catch {
+    // A query may describe a directory no longer present on this host.
+    return value;
+  }
 }
 
 function text(value: unknown): string {
@@ -536,7 +551,7 @@ export class Store {
           JSON.stringify([...new Set(input.sourceIds)].slice(0, 100)),
           input.mode,
           JSON.stringify(input.filters),
-          input.cwd ?? "",
+          queryDirectory(input.cwd, this.config._workspace_root),
           input.frontend ?? "ts-cli",
           (input.generation === undefined ? this.getStateFrom(database, "current_generation") : input.generation) ?? "",
           input.resultSlugs.length + input.sourceIds.length,
@@ -1306,15 +1321,19 @@ export class Store {
     payload: Record<string, unknown>;
     priority: number;
     created_at: string;
-  }, options: { localCorrection?: boolean } = {}): { inserted: boolean; event: typeof event } {
+  }, options: { localCorrection?: boolean; alternateId?: string } = {}): { inserted: boolean; event: typeof event } {
     if (this.readOnly) throw new Error("event import requires a writable Store");
     const payload = stableJson(event.payload);
     const database = this.connect();
     try {
       database.exec("BEGIN IMMEDIATE");
-      const row = database
-        .prepare("SELECT event_type,session_id,cwd,payload_json,priority,created_at FROM events WHERE id=?")
-        .get(event.id) as Row | undefined;
+      // Preserve the first native receipt across older and current v2 encodings.
+      // Both the lookup and the full material comparison run under the write lock.
+      const rows = database
+        .prepare("SELECT id,event_type,session_id,cwd,payload_json,priority,created_at FROM events WHERE id IN (?,?)")
+        .all(event.id, options.alternateId ?? event.id) as Row[];
+      if (rows.length > 1) throw new Error("conflicting stored event identities");
+      const row = rows[0];
       if (row) {
         const expected = [event.event_type, event.session_id ?? null, event.cwd, payload, event.priority];
         const actual = [text(row.event_type), row.session_id == null ? null : text(row.session_id), text(row.cwd), text(row.payload_json), numberValue(row.priority)];
@@ -1323,7 +1342,7 @@ export class Store {
         return {
           inserted: false,
           event: {
-            id: event.id,
+            id: text(row.id),
             event_type: text(row.event_type),
             session_id: row.session_id == null ? null : text(row.session_id),
             cwd: text(row.cwd),
@@ -1491,7 +1510,7 @@ export class Store {
     const database = this.connect();
     try {
       database.exec("BEGIN IMMEDIATE");
-      const result = this.correctInTransaction(database, cwd, correctedAt);
+      const result = this.correctInTransaction(database, queryDirectory(cwd, this.config._workspace_root), correctedAt);
       database.exec("COMMIT");
       return result;
     } catch (error) {

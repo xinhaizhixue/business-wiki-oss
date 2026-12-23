@@ -34,6 +34,10 @@ If a scheduler file has changed, save a copy and check the workspace, job name a
 
 调度配置有本地改动时，先保留副本。核实作业归属、路径和内容，确认属于当前实例后再恢复原文件并重试。不要手改回执或覆盖其他任务。
 
+## A captured event reports an identity mismatch
+
+Keep the pending file and back up your library. Do not edit the event ID, timestamp, payload or file name. In 0.9.17, new Hooks and the Worker use the same key order. A normal retry also checks the original format of older v2 Hook events against the current locale. If an older event with mixed-case or non-ASCII metadata came from a different locale, retry with the original locale on a protected copy. A failed verification leaves the event pending. If the mismatch persists, retain both the original file and the database for investigation. Share only a synthetic reproduction.
+
 ## Browser, network or authorization errors
 
 Use `ui --host 127.0.0.1` and the printed port. If `--strict-port` failed, choose another port. A non-loopback listener requires its own current access link. Keep it private. A stale cookie or a token for a different distribution must fail. For Feishu or Lark check the brand, native profile, selected account, granted scopes, application approval and resource permissions independently. Reauthorize only the affected member. See [Feishu and Lark](lark.md).

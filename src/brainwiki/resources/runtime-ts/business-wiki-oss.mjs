@@ -38004,7 +38004,7 @@ function discoverNativeLarkProvider(config, options2 = {}) {
 }
 
 // runtime/src/cli.ts
-import { chmodSync as chmodSync14, existsSync as existsSync36, readFileSync as readFileSync45, realpathSync as realpathSync20, writeFileSync as writeFileSync12, statSync as statSync11 } from "node:fs";
+import { chmodSync as chmodSync14, existsSync as existsSync36, readFileSync as readFileSync45, realpathSync as realpathSync21, writeFileSync as writeFileSync12, statSync as statSync11 } from "node:fs";
 
 // runtime/src/query-usage.ts
 function parse(value) {
@@ -44213,12 +44213,12 @@ import {
   mkdirSync as mkdirSync8,
   readFileSync as readFileSync19,
   readdirSync as readdirSync4,
-  realpathSync as realpathSync12,
+  realpathSync as realpathSync13,
   renameSync as renameSync5,
   rmSync as rmSync9
 } from "node:fs";
 import { homedir as homedir9 } from "node:os";
-import { dirname as dirname13, isAbsolute as isAbsolute7, join as join21, resolve as resolve14 } from "node:path";
+import { dirname as dirname13, isAbsolute as isAbsolute8, join as join21, resolve as resolve14 } from "node:path";
 
 // runtime/src/assets.ts
 import { existsSync as existsSync11, lstatSync as lstatSync9, realpathSync as realpathSync9, readFileSync as readFileSync13 } from "node:fs";
@@ -44268,12 +44268,12 @@ import {
   mkdirSync as mkdirSync4,
   readFileSync as readFileSync15,
   readdirSync as readdirSync3,
-  realpathSync as realpathSync10,
+  realpathSync as realpathSync11,
   renameSync as renameSync3,
   rmSync as rmSync6,
   writeFileSync as writeFileSync4
 } from "node:fs";
-import { basename as basename4, dirname as dirname9, isAbsolute as isAbsolute6, join as join19, relative as relative6, resolve as resolve13 } from "node:path";
+import { basename as basename4, dirname as dirname9, isAbsolute as isAbsolute7, join as join19, relative as relative6, resolve as resolve13 } from "node:path";
 
 // runtime/src/publisher.ts
 import { randomUUID as randomUUID4 } from "node:crypto";
@@ -44684,7 +44684,8 @@ ${entry}
 
 // runtime/src/store.ts
 import { randomUUID as randomUUID5 } from "node:crypto";
-import { join as join18, resolve as resolve12 } from "node:path";
+import { realpathSync as realpathSync10 } from "node:fs";
+import { isAbsolute as isAbsolute6, join as join18, resolve as resolve12 } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 // runtime/src/schema.ts
@@ -45188,6 +45189,15 @@ function applicabilityFields(value) {
   const parsed = parseJson2(value, null);
   return parsed ? { applicability: parsed } : {};
 }
+function queryDirectory(value, workspace) {
+  if (!value || !isAbsolute6(value)) return value ?? "";
+  try {
+    const physical = realpathSync10(value);
+    return pathContains(workspace, physical) ? physical : value;
+  } catch {
+    return value;
+  }
+}
 function text3(value) {
   return value == null ? "" : String(value);
 }
@@ -45623,7 +45633,7 @@ var Store = class _Store {
         JSON.stringify([...new Set(input.sourceIds)].slice(0, 100)),
         input.mode,
         JSON.stringify(input.filters),
-        input.cwd ?? "",
+        queryDirectory(input.cwd, this.config._workspace_root),
         input.frontend ?? "ts-cli",
         (input.generation === void 0 ? this.getStateFrom(database2, "current_generation") : input.generation) ?? "",
         input.resultSlugs.length + input.sourceIds.length,
@@ -46266,7 +46276,9 @@ var Store = class _Store {
     const database2 = this.connect();
     try {
       database2.exec("BEGIN IMMEDIATE");
-      const row2 = database2.prepare("SELECT event_type,session_id,cwd,payload_json,priority,created_at FROM events WHERE id=?").get(event.id);
+      const rows = database2.prepare("SELECT id,event_type,session_id,cwd,payload_json,priority,created_at FROM events WHERE id IN (?,?)").all(event.id, options2.alternateId ?? event.id);
+      if (rows.length > 1) throw new Error("conflicting stored event identities");
+      const row2 = rows[0];
       if (row2) {
         const expected = [event.event_type, event.session_id ?? null, event.cwd, payload, event.priority];
         const actual = [text3(row2.event_type), row2.session_id == null ? null : text3(row2.session_id), text3(row2.cwd), text3(row2.payload_json), numberValue2(row2.priority)];
@@ -46275,7 +46287,7 @@ var Store = class _Store {
         return {
           inserted: false,
           event: {
-            id: event.id,
+            id: text3(row2.id),
             event_type: text3(row2.event_type),
             session_id: row2.session_id == null ? null : text3(row2.session_id),
             cwd: text3(row2.cwd),
@@ -46410,7 +46422,7 @@ var Store = class _Store {
     const database2 = this.connect();
     try {
       database2.exec("BEGIN IMMEDIATE");
-      const result2 = this.correctInTransaction(database2, cwd, correctedAt);
+      const result2 = this.correctInTransaction(database2, queryDirectory(cwd, this.config._workspace_root), correctedAt);
       database2.exec("COMMIT");
       return result2;
     } catch (error) {
@@ -46839,7 +46851,7 @@ function rootId(path, used) {
   return candidate;
 }
 function discoverRoots(workspace) {
-  const root2 = realpathSync10(workspace);
+  const root2 = realpathSync11(workspace);
   const used = /* @__PURE__ */ new Set();
   if (existsSync13(join19(root2, ".git"))) return [{ id: rootId(".", used), path: ".", kind: "git", watch: true }];
   const result2 = [];
@@ -46855,7 +46867,7 @@ function discoverRoots(workspace) {
 function explicitRoots(workspace, values2) {
   const used = /* @__PURE__ */ new Set();
   return values2.map((value) => {
-    const path = realpathSync10(isAbsolute6(value) ? value : resolve13(workspace, value));
+    const path = realpathSync11(isAbsolute7(value) ? value : resolve13(workspace, value));
     if (!within(path, workspace) || !lstatSync11(path).isDirectory()) throw new Error(`workspace root is outside or missing: ${value}`);
     const relativePath3 = relative6(workspace, path) || ".";
     return { id: rootId(relativePath3, used), path: relativePath3, kind: existsSync13(join19(path, ".git")) ? "git" : "directory", watch: true };
@@ -46895,8 +46907,8 @@ function writeLaunchers(brainHome) {
   privateDirectory2(directory);
   const machineLauncher2 = resolve13(distributionHome(), "bin", "business-wiki-oss");
   const command2 = existsSync13(machineLauncher2) ? `exec ${shellQuote(machineLauncher2)} --brain-home ${shellQuote(brainHome)} "$@"` : (() => {
-    const node = realpathSync10(process.execPath);
-    const runtime = realpathSync10(process.argv[1] ?? "");
+    const node = realpathSync11(process.execPath);
+    const runtime = realpathSync11(process.argv[1] ?? "");
     return `exec ${shellQuote(node)} ${shellQuote(runtime)} --brain-home ${shellQuote(brainHome)} "$@"`;
   })();
   const brainctl2 = join19(directory, "brainctl");
@@ -46964,7 +46976,7 @@ function initializeWorkspace(workspaceInput, options2 = {}) {
   if (options2.agentProvider !== void 0 && !["auto", "traex", "codex", "claude"].includes(options2.agentProvider)) {
     throw new Error("Choose --agent auto, traex, codex or claude for background compilation.");
   }
-  const workspace = realpathSync10(resolve13(workspaceInput));
+  const workspace = realpathSync11(resolve13(workspaceInput));
   if (!lstatSync11(workspace).isDirectory()) throw new Error(`workspace is not a directory: ${workspace}`);
   const brainHome = join19(workspace, INSTANCE_DIRECTORY);
   assertLocalInstance(brainHome);
@@ -47094,7 +47106,7 @@ function refreshInstance(config) {
 }
 
 // runtime/src/registry.ts
-import { chmodSync as chmodSync4, existsSync as existsSync14, lstatSync as lstatSync12, mkdirSync as mkdirSync6, readFileSync as readFileSync17, realpathSync as realpathSync11 } from "node:fs";
+import { chmodSync as chmodSync4, existsSync as existsSync14, lstatSync as lstatSync12, mkdirSync as mkdirSync6, readFileSync as readFileSync17, realpathSync as realpathSync12 } from "node:fs";
 import { basename as basename5, dirname as dirname11 } from "node:path";
 
 // runtime/src/lease.ts
@@ -47222,14 +47234,14 @@ function instanceId(config) {
     if (!/^[0-9a-f]{16,32}$/.test(configured)) throw new Error("instance_id must be 16-32 lowercase hexadecimal characters");
     return configured;
   }
-  return sha256(realpathSync11(config._brain_home)).slice(0, 16);
+  return sha256(realpathSync12(config._brain_home)).slice(0, 16);
 }
 async function registerInstance(config, active2 = true) {
   const lease = new ExclusiveLease(`${registryPath()}.lock`, "Business Wiki registry");
   return lease.run(async () => {
     const value = readRegistry();
-    const brainHome = realpathSync11(config._brain_home);
-    const workspaceRoot = realpathSync11(config._workspace_root);
+    const brainHome = realpathSync12(config._brain_home);
+    const workspaceRoot = realpathSync12(config._workspace_root);
     const identifier2 = instanceId(config);
     const conflict = value.instances.find((item) => item.instance_id === identifier2 && item.brain_home !== brainHome);
     if (conflict) throw new Error("instance_id is already registered to another workspace");
@@ -47254,7 +47266,7 @@ async function unregisterInstance(config) {
   const lease = new ExclusiveLease(`${registryPath()}.lock`, "Business Wiki registry");
   return lease.run(async () => {
     const value = readRegistry();
-    const brainHome = realpathSync11(config._brain_home);
+    const brainHome = realpathSync12(config._brain_home);
     const before2 = value.instances.length;
     value.instances = value.instances.filter((item) => item.brain_home !== brainHome);
     writeRegistry(value);
@@ -47262,7 +47274,7 @@ async function unregisterInstance(config) {
   });
 }
 function registeredInstance(brainHome) {
-  const expected = realpathSync11(brainHome);
+  const expected = realpathSync12(brainHome);
   return readRegistry().instances.find((item) => item.brain_home === expected) ?? null;
 }
 function activeInstances() {
@@ -47676,7 +47688,7 @@ function isOwnedRefresh(config, prior, requested) {
   const candidate = objectModel(journal.candidate);
   if (journal.phase !== "installing" || typeof candidate.bundle !== "string" || typeof candidate.resources !== "string" || !process.argv[1]) return false;
   try {
-    return realpathSync12(candidate.bundle) === realpathSync12(process.argv[1]) && realpathSync12(candidate.resources) === realpathSync12(packageResources());
+    return realpathSync13(candidate.bundle) === realpathSync13(process.argv[1]) && realpathSync13(candidate.resources) === realpathSync13(packageResources());
   } catch {
     return false;
   }
@@ -47744,7 +47756,7 @@ function installMachineLauncher(options2 = {}) {
   if (existsSync16(resources)) renameSync5(resources, resourcesBackup);
   renameSync5(resourcesTemporary, resources);
   rmSync9(resourcesBackup, { recursive: true, force: true });
-  const node = realpathSync12(process.execPath);
+  const node = realpathSync13(process.execPath);
   const launcher = machineLauncher();
   atomicWrite(launcher, `#!/bin/sh
 set -eu
@@ -47854,7 +47866,7 @@ function matchingHooks(response, target, expected) {
       for (const [event, command2] of Object.entries(expected)) {
         let samePath = false;
         try {
-          samePath = isAbsolute7(String(hook.sourcePath ?? "")) && realpathSync12(String(hook.sourcePath)) === realpathSync12(target);
+          samePath = isAbsolute8(String(hook.sourcePath ?? "")) && realpathSync13(String(hook.sourcePath)) === realpathSync13(target);
         } catch {
           samePath = false;
         }
@@ -48009,7 +48021,7 @@ function installSkill(frontend) {
   return installSkillDirectory(integrationPaths(frontend).skill, frontend);
 }
 function installPortableSkill(directory) {
-  if (!isAbsolute7(directory)) throw new Error("portable Skill directory must be an absolute path");
+  if (!isAbsolute8(directory)) throw new Error("portable Skill directory must be an absolute path");
   const target = resolve14(directory), source = packageResource("skill"), markerName = ".business-wiki-oss-managed.json";
   const files = (root2) => {
     const result2 = {};
@@ -48042,7 +48054,7 @@ function installPortableSkill(directory) {
     if (marker.owner !== "business-wiki-oss" || marker.integration !== "skill-and-cli" || !marker.files || typeof marker.files !== "object" || Array.isArray(marker.files)) throw new Error("refusing to replace an unmanaged portable Skill directory");
     previous = marker.files;
     for (const [name, hash] of Object.entries(previous)) {
-      if (!name || name.split(/[\\/]/).some((part) => !part || part === "." || part === "..") || isAbsolute7(name) || name === markerName || !/^[a-f0-9]{64}$/.test(hash)) throw new Error("invalid portable Skill ownership record");
+      if (!name || name.split(/[\\/]/).some((part) => !part || part === "." || part === "..") || isAbsolute8(name) || name === markerName || !/^[a-f0-9]{64}$/.test(hash)) throw new Error("invalid portable Skill ownership record");
       if (present[name] !== void 0 && present[name] !== hash) throw new Error(`refusing to overwrite a locally modified Skill file: ${name}`);
       if (existsSync16(join21(target, name)) && !lstatSync14(join21(target, name)).isFile()) throw new Error(`portable Skill file is now a directory: ${name}`);
     }
@@ -48338,13 +48350,13 @@ import {
   mkdtempSync as mkdtempSync2,
   readFileSync as readFileSync22,
   readdirSync as readdirSync6,
-  realpathSync as realpathSync14,
+  realpathSync as realpathSync15,
   rmSync as rmSync11,
   statSync as statSync6
 } from "node:fs";
 import { backup, DatabaseSync as DatabaseSync2 } from "node:sqlite";
 import { homedir as homedir10, tmpdir as tmpdir2 } from "node:os";
-import { basename as basename7, dirname as dirname15, isAbsolute as isAbsolute8, join as join24, resolve as resolve17 } from "node:path";
+import { basename as basename7, dirname as dirname15, isAbsolute as isAbsolute9, join as join24, resolve as resolve17 } from "node:path";
 
 // runtime/src/release-channel.ts
 var RELEASE_CHANNEL = Object.freeze({
@@ -48576,7 +48588,7 @@ import {
   mkdirSync as mkdirSync9,
   readFileSync as readFileSync21,
   readdirSync as readdirSync5,
-  realpathSync as realpathSync13,
+  realpathSync as realpathSync14,
   renameSync as renameSync6,
   rmSync as rmSync10,
   statSync as statSync5
@@ -48861,7 +48873,7 @@ async function ensureSourceMaterialized(config, store, sourceId2) {
   if (!source) return null;
   const path = resolve16(config._brain_home, String(source.stored_path));
   if (existsSync18(path)) {
-    if (!within(realpathSync13(path), realpathSync13(config._brain_home)) || !lstatSync16(path).isFile())
+    if (!within(realpathSync14(path), realpathSync14(config._brain_home)) || !lstatSync16(path).isFile())
       throw new Error("raw evidence is not a regular local file");
     return path;
   }
@@ -48937,7 +48949,7 @@ async function exportSourceBytes(store, id2, storedPath) {
   const candidate = resolve16(home, storedPath);
   if (!within(candidate, home)) throw new Error("source bytes are missing or unsafe");
   if (existsSync18(candidate)) {
-    if (!lstatSync16(candidate).isFile() || !within(realpathSync13(candidate), realpathSync13(home))) throw new Error("source bytes are missing or unsafe");
+    if (!lstatSync16(candidate).isFile() || !within(realpathSync14(candidate), realpathSync14(home))) throw new Error("source bytes are missing or unsafe");
     return readFileSync21(candidate);
   }
   const db = store.connect();
@@ -48949,7 +48961,7 @@ async function exportSourceBytes(store, id2, storedPath) {
   }
   if (!row2) throw new Error("raw evidence or its archive cannot be found");
   const path = resolve16(home, String(row2.archive_path));
-  if (!within(path, home) || !lstatSync16(path).isFile() || !within(realpathSync13(path), realpathSync13(home))) throw new Error("unsafe source archive");
+  if (!within(path, home) || !lstatSync16(path).isFile() || !within(realpathSync14(path), realpathSync14(home))) throw new Error("unsafe source archive");
   const bytes = readFileSync21(path);
   if (sha256(bytes) !== row2.archive_sha256) throw new Error("physical archive checksum failed");
   const zip = await import_jszip.default.loadAsync(bytes, { checkCRC32: true });
@@ -49133,7 +49145,7 @@ function finalizeCandidateLauncher(candidate) {
   return installMachineLauncher({ bundle: candidate.bundle, resources: candidate.resources, version: candidate.version });
 }
 function installCandidateInstance(candidate, config, manual, frontends, skillDirectory) {
-  run(realpathSync14(process.execPath), ["--no-warnings", candidate.bundle, "--brain-home", config._brain_home, "install", "--frontends", frontends, ...manual ? ["--manual-scheduler"] : [], ...skillDirectory ? ["--skill-directory", skillDirectory] : []], {
+  run(realpathSync15(process.execPath), ["--no-warnings", candidate.bundle, "--brain-home", config._brain_home, "install", "--frontends", frontends, ...manual ? ["--manual-scheduler"] : [], ...skillDirectory ? ["--skill-directory", skillDirectory] : []], {
     cwd: config._workspace_root,
     timeoutMs: 18e4,
     env: { ...process.env, BUSINESS_WIKI_OSS_PACKAGE_RESOURCES: candidate.resources }
@@ -49164,7 +49176,7 @@ function validatePackagedCandidate(checkout) {
   if (!existsSync19(bundle) || !lstatSync17(bundle).isFile() || receipt.sha256 !== sha256(readFileSync22(bundle))) {
     throw new Error("candidate runtime build receipt failed integrity validation");
   }
-  const smoke = run(realpathSync14(process.execPath), ["--no-warnings", bundle, "version"], { cwd: checkout, timeoutMs: 3e4, env: environment });
+  const smoke = run(realpathSync15(process.execPath), ["--no-warnings", bundle, "version"], { cwd: checkout, timeoutMs: 3e4, env: environment });
   const value = JSON.parse(smoke.stdout);
   if (value.primary_runtime !== "typescript" || value.name !== manifest.name || value.version !== manifest.version) {
     throw new Error("candidate smoke did not start the expected TypeScript release");
@@ -49191,7 +49203,7 @@ function npmRelease(selector, registry) {
 }
 function npmCandidate(target, release, registry) {
   mkdirSync10(target, { recursive: true, mode: 448 });
-  target = realpathSync14(target);
+  target = realpathSync15(target);
   run(executable2("npm"), ["install", "--prefix", target, "--ignore-scripts", "--package-lock=true", "--lockfile-version=3", "--omit=dev", "--omit=optional", "--no-audit", "--no-fund", `--registry=${registry}`, `${NPM_PACKAGE}@${release.version}`], { timeoutMs: 3e5, cwd: target });
   const checkout = join24(target, "node_modules", "business-wiki-oss");
   const manifest = readJson(join24(checkout, "package.json"));
@@ -49263,7 +49275,7 @@ async function snapshotDatabase(target, root2, name, entries, compatible) {
 }
 var INSTANCE_FILES = ["config.json", "state/wiki.db", "state/install.json", "state/installation.json", "state/scheduler.json", "state/agent-runtime-environment.json", "state/agent-runtime-environment-traex-last.json", "state/agent-runtime-environment-codex-last.json", "state/agent-runtime-environment-claude-last.json", "state/agent-environment.json", "prompts", "schema", "automation", "bin"];
 function portableSkillTarget(value) {
-  if (typeof value !== "string" || !isAbsolute8(value)) throw new Error("invalid portable Skill installation directory");
+  if (typeof value !== "string" || !isAbsolute9(value)) throw new Error("invalid portable Skill installation directory");
   const directory = resolve17(value);
   if (existsSync19(directory)) {
     const marker = readJson(join24(directory, ".business-wiki-oss-managed.json"));
@@ -49356,7 +49368,7 @@ function readSnapshot(root2) {
   }
   for (const [index, target] of [...integrations].entries()) targets.set(target, `integrations/${index}`);
   if (snapshot.entries.length !== targets.size) throw new Error("rollback snapshot is incomplete");
-  const canonical2 = realpathSync14(root2);
+  const canonical2 = realpathSync15(root2);
   for (const entry of snapshot.entries) {
     const expected = targets.get(entry.target);
     targets.delete(entry.target);
@@ -49366,7 +49378,7 @@ function readSnapshot(root2) {
     }
     if (!entry.existed) continue;
     const source = preserved ? entry.target : entry.snapshot;
-    if (!existsSync19(source) || (entry.directory ? !lstatSync17(source).isDirectory() : !lstatSync17(source).isFile()) || !preserved && !pathContains(canonical2, realpathSync14(source))) {
+    if (!existsSync19(source) || (entry.directory ? !lstatSync17(source).isDirectory() : !lstatSync17(source).isFile()) || !preserved && !pathContains(canonical2, realpathSync15(source))) {
       throw new Error("required rollback source is missing or unsafe: " + source);
     }
   }
@@ -49558,7 +49570,7 @@ async function updateRuntime(options2 = {}) {
       assertNoPendingRecovery();
       const configs = registeredConfigs();
       const pin = options2.pinProvider;
-      const target = pin ? configs.find((item) => realpathSync14(item._brain_home) === realpathSync14(pin.brainHome)) : void 0;
+      const target = pin ? configs.find((item) => realpathSync15(item._brain_home) === realpathSync15(pin.brainHome)) : void 0;
       if (pin && !target) throw new Error("--pin-provider target is not an active registered instance");
       const schedulers = /* @__PURE__ */ new Map();
       const stoppedSchedulers = [];
@@ -49650,7 +49662,7 @@ async function updateRuntime(options2 = {}) {
             throw new Error("post-update provider verification failed");
           if (smoke.status !== 0) throw new Error("post-update launcher failed: " + redactText(smoke.stderr).slice(-1200));
           const observed = JSON.parse(smoke.stdout);
-          if (observed.version !== candidate.version || realpathSync14(String(observed.brain_home)) !== realpathSync14(config._brain_home))
+          if (observed.version !== candidate.version || realpathSync15(String(observed.brain_home)) !== realpathSync15(config._brain_home))
             throw new Error("managed launcher resolved a different instance or version");
           const status = observed.installation?.frontend_status;
           checked.push({
@@ -49917,6 +49929,42 @@ function queryOutput(packet, compact2) {
   return { ...wire, compact: true, markdown: packet.markdown };
 }
 
+// runtime/src/capture-identity.ts
+var CORRECTION_MARKERS = [
+  "\u4E0D\u5BF9",
+  "\u9519\u4E86",
+  "\u7EA0\u6B63",
+  "\u5E94\u8BE5\u662F",
+  "\u5B9E\u9645\u4E0A",
+  "\u4F60\u8BB0\u9519\u4E86",
+  "\u6B63\u786E\u7684\u662F",
+  "\u4EE5\u540E\u6309",
+  "\u4E0D\u662F\u8FD9\u6837",
+  "remember this",
+  "correction",
+  "that's wrong"
+];
+function directCorrection(event, payload) {
+  if (event !== "UserPromptSubmit") return false;
+  const content = ["prompt", "user_prompt", "message", "text"].map((key2) => typeof payload[key2] === "string" ? payload[key2] : "").join("\n").toLocaleLowerCase();
+  return CORRECTION_MARKERS.some((marker) => content.includes(marker));
+}
+function priorHookValue(value) {
+  if (Array.isArray(value)) return value.map(priorHookValue);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value).sort(([left], [right]) => left.localeCompare(right)).map(([key2, item]) => [key2, priorHookValue(item)])
+    );
+  }
+  return value;
+}
+function priorHookId(material) {
+  if (material.capture_schema_version !== 2 || material.event_type === "BusinessWikiRemember") return void 0;
+  const agent = material.payload?._business_wiki_agent;
+  if (agent !== "codex" && agent !== "traex" && agent !== "claude") return void 0;
+  return `evt-${sha256(JSON.stringify(priorHookValue(material))).slice(0, 24)}`;
+}
+
 // runtime/src/hook.ts
 import { randomBytes as randomBytes4 } from "node:crypto";
 import {
@@ -49929,7 +49977,7 @@ import {
   mkdirSync as mkdirSync13,
   openSync as openSync4,
   readFileSync as readFileSync24,
-  realpathSync as realpathSync15,
+  realpathSync as realpathSync16,
   unlinkSync as unlinkSync3,
   writeFileSync as writeFileSync9
 } from "node:fs";
@@ -50095,32 +50143,6 @@ var MAX_INPUT_BYTES = 4 * 1024 * 1024;
 var COLLECTOR_CONTROL_MARKER = "[BUSINESS-WIKI-COLLECTOR-CONTROL]";
 var CORRECTION_PENDING_KEY = "_business_wiki_pending_correction";
 var AGENT_PAYLOAD_KEY = "_business_wiki_agent";
-var CORRECTION_MARKERS = [
-  "\u4E0D\u5BF9",
-  "\u9519\u4E86",
-  "\u7EA0\u6B63",
-  "\u5E94\u8BE5\u662F",
-  "\u5B9E\u9645\u4E0A",
-  "\u4F60\u8BB0\u9519\u4E86",
-  "\u6B63\u786E\u7684\u662F",
-  "\u4EE5\u540E\u6309",
-  "\u4E0D\u662F\u8FD9\u6837",
-  "remember this",
-  "correction",
-  "that's wrong"
-];
-function stableValue(value) {
-  if (Array.isArray(value)) return value.map(stableValue);
-  if (value && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value).sort(([left], [right]) => left.localeCompare(right)).map(([key2, item]) => [key2, stableValue(item)])
-    );
-  }
-  return value;
-}
-function stableJson2(value) {
-  return JSON.stringify(stableValue(value));
-}
 function redactValue2(value, key2 = "") {
   const sensitive = /^(?:access|refresh|id)?token$|secret|password|authorization|cookie/i.test(key2.replaceAll(/[-_]/g, ""));
   if (sensitive && value != null) return "[REDACTED]";
@@ -50136,7 +50158,7 @@ function payloadCwd(payload) {
     const value = payload[key2];
     if (typeof value === "string" && value) {
       try {
-        return realpathSync15(resolve18(value));
+        return realpathSync16(resolve18(value));
       } catch {
         return resolve18(value);
       }
@@ -50150,11 +50172,6 @@ function sessionId(payload) {
     if (typeof value === "string" && value) return value;
   }
   return null;
-}
-function directCorrection(event, payload) {
-  if (event !== "UserPromptSubmit") return false;
-  const content = ["prompt", "user_prompt", "message", "text"].map((key2) => typeof payload[key2] === "string" ? payload[key2] : "").join("\n").toLocaleLowerCase();
-  return CORRECTION_MARKERS.some((marker) => content.includes(marker));
 }
 function privateDirectory4(path) {
   if (existsSync22(path) && lstatSync19(path).isSymbolicLink()) throw new Error(`unsafe hook directory: ${path}`);
@@ -50224,7 +50241,7 @@ function captureHook(eventType, agent, managed = false) {
   const limit = Math.max(1, Math.min(Number(capture?.max_event_bytes ?? 262144), MAX_INPUT_BYTES));
   let safePayload = redactValue2(original);
   delete safePayload[CORRECTION_PENDING_KEY];
-  let encoded = Buffer.from(stableJson2(safePayload));
+  let encoded = Buffer.from(stableJson(safePayload));
   if (encoded.length > limit) {
     safePayload = {
       _truncated: true,
@@ -50235,12 +50252,12 @@ function captureHook(eventType, agent, managed = false) {
   }
   const session = sessionId(original);
   const turn = typeof original.turn_id === "string" && original.turn_id ? original.turn_id : null;
-  const correctionKey = session ? stableJson2({ agent, session_id: session, turn_id: turn }) : null;
+  const correctionKey = session ? stableJson({ agent, session_id: session, turn_id: turn }) : null;
   const state3 = join27(brainHome, "state");
   privateDirectory4(state3);
   const ignoredDirectory = join27(state3, "ignored-collector-sessions");
   privateDirectory4(ignoredDirectory);
-  const controlIdentity = stableJson2({ event_type: eventType, session_id: session, cwd, payload: safePayload });
+  const controlIdentity = stableJson({ event_type: eventType, session_id: session, cwd, payload: safePayload });
   const ignoredMarker = session ? join27(ignoredDirectory, `${sha256(`${agent}:${session}`).slice(0, 32)}.marker`) : null;
   if (controlIdentity.includes(COLLECTOR_CONTROL_MARKER)) {
     if (ignoredMarker) createOnce(ignoredMarker, `${(/* @__PURE__ */ new Date()).toISOString()}
@@ -50260,7 +50277,7 @@ function captureHook(eventType, agent, managed = false) {
     cwd,
     payload: safePayload
   };
-  const eventId = `evt-${sha256(stableJson2(material)).slice(0, 24)}`;
+  const eventId = `evt-${sha256(stableJson(material)).slice(0, 24)}`;
   const createdAt = (/* @__PURE__ */ new Date()).toISOString();
   const event = {
     id: eventId,
@@ -50274,7 +50291,7 @@ function captureHook(eventType, agent, managed = false) {
   const temporary = join27(spool, `.${eventId}.${process.pid}.${randomBytes4(8).toString("hex")}.tmp`);
   const descriptor = openSync4(temporary, "wx", 384);
   try {
-    writeFileSync9(descriptor, `${stableJson2(event)}
+    writeFileSync9(descriptor, `${stableJson(event)}
 `);
     fsyncSync(descriptor);
   } finally {
@@ -51532,18 +51549,18 @@ var PDFiumModule = /* @__PURE__ */ (() => {
         return parts;
       },
       normalize: (path) => {
-        var isAbsolute13 = PATH.isAbs(path), trailingSlash = path.slice(-1) === "/";
+        var isAbsolute14 = PATH.isAbs(path), trailingSlash = path.slice(-1) === "/";
         path = PATH.normalizeArray(
           path.split("/").filter((p) => !!p),
-          !isAbsolute13
+          !isAbsolute14
         ).join("/");
-        if (!path && !isAbsolute13) {
+        if (!path && !isAbsolute14) {
           path = ".";
         }
         if (path && trailingSlash) {
           path += "/";
         }
-        return (isAbsolute13 ? "/" : "") + path;
+        return (isAbsolute14 ? "/" : "") + path;
       },
       dirname: (path) => {
         var result2 = PATH.splitPath(path), root2 = result2[0], dir = result2[1];
@@ -62153,7 +62170,7 @@ import { closeSync as closeSync5, constants as constants4, existsSync as existsS
 import { randomBytes as randomBytes5 } from "node:crypto";
 import { join as join30, resolve as resolve19 } from "node:path";
 var EVENT_FILE = /^evt-[0-9a-f]{24}\.json$/;
-var CORRECTION_MARKERS2 = ["\u4E0D\u5BF9", "\u9519\u4E86", "\u7EA0\u6B63", "\u5E94\u8BE5\u662F", "\u4E0D\u662F\u8FD9\u6837", "remember this", "correction", "that's wrong"];
+var LEGACY_CORRECTION_MARKERS = ["\u4E0D\u5BF9", "\u9519\u4E86", "\u7EA0\u6B63", "\u5E94\u8BE5\u662F", "\u4E0D\u662F\u8FD9\u6837", "remember this", "correction", "that's wrong"];
 var REMEMBER_EVENT = "BusinessWikiRemember";
 var MAX_REMEMBER_BYTES = 2e6;
 function rememberedPayload(event) {
@@ -62214,16 +62231,11 @@ function expectedPriority(event) {
   if (event.event_type === "Stop") {
     if (event.capture_schema_version === void 0) {
       const serialized = stableJson(event.payload).toLocaleLowerCase();
-      return CORRECTION_MARKERS2.some((marker) => serialized.includes(marker)) ? 10 : 3;
+      return LEGACY_CORRECTION_MARKERS.some((marker) => serialized.includes(marker)) ? 10 : 3;
     }
     return event.payload._business_wiki_pending_correction === true ? 10 : 3;
   }
   return 1;
-}
-function directCorrection2(event) {
-  if (event.event_type !== "UserPromptSubmit") return false;
-  const content = ["prompt", "user_prompt", "message", "text"].map((key2) => String(event.payload[key2] ?? "")).join("\n").toLocaleLowerCase();
-  return CORRECTION_MARKERS2.some((marker) => content.includes(marker));
 }
 function validate2(config, path, value) {
   const metadata = lstatSync21(path);
@@ -62250,7 +62262,11 @@ function validate2(config, path, value) {
   };
   if (event.capture_schema_version !== void 0) material.capture_schema_version = event.capture_schema_version;
   const expectedId = `evt-${sha256(stableJson(material)).slice(0, 24)}`;
-  if (event.id !== expectedId || path.split("/").at(-1) !== `${expectedId}.json`) throw new Error("spool event identity mismatch");
+  const prior = priorHookId(material);
+  const legacy = prior !== void 0 && event.id === prior && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00$/.test(event.created_at);
+  if (event.id !== expectedId && !legacy || path.split("/").at(-1) !== `${event.id}.json`) {
+    throw new Error("spool event identity mismatch");
+  }
   const capture = config.capture;
   if (event.event_type === REMEMBER_EVENT) rememberedPayload(event);
   else if (!Array.isArray(capture?.enabled_events) || !capture.enabled_events.map(String).includes(event.event_type)) {
@@ -62259,7 +62275,8 @@ function validate2(config, path, value) {
   if (event.priority !== expectedPriority(event)) throw new Error("spool event priority mismatch");
   if (!Number.isFinite(Date.parse(event.created_at)) || !/^\d{4}-\d{2}/.test(event.created_at)) throw new Error("invalid spool creation time");
   if (!pathContains(config._workspace_root, resolve19(event.cwd))) throw new Error("spool cwd is outside workspace");
-  return event;
+  const alternateId = event.id === expectedId ? prior : expectedId;
+  return alternateId && alternateId !== event.id ? { event, alternateId } : { event };
 }
 function pendingSpoolCount(config) {
   return readdirSync7(secureDirectory(config)).filter((name) => EVENT_FILE.test(name)).length;
@@ -62291,7 +62308,7 @@ function importEventSpool(config, store) {
         closeSync5(descriptor);
       }
       if (data.length > Math.max(maximum, MAX_REMEMBER_BYTES * 6 + 16 * 1024)) throw new Error("spool record exceeds size limit");
-      const event = validate2(config, path, JSON.parse(data.toString("utf8")));
+      const { event, alternateId } = validate2(config, path, JSON.parse(data.toString("utf8")));
       if (event.event_type !== REMEMBER_EVENT && data.length > maximum) throw new Error("spool record exceeds size limit");
       if (event.event_type === REMEMBER_EVENT) {
         const payload = rememberedPayload(event);
@@ -62303,7 +62320,10 @@ function importEventSpool(config, store) {
         result2.removed += 1;
         continue;
       }
-      const imported = store.importSpooledEvent(event, { localCorrection: directCorrection2(event) });
+      const imported = store.importSpooledEvent(event, {
+        localCorrection: directCorrection(event.event_type, event.payload),
+        ...alternateId ? { alternateId } : {}
+      });
       writeEventRaw(config, imported.event);
       unlinkSync4(path);
       result2.removed += 1;
@@ -62326,9 +62346,9 @@ import {
   mkdirSync as mkdirSync15,
   readFileSync as readFileSync28,
   readdirSync as readdirSync8,
-  realpathSync as realpathSync16
+  realpathSync as realpathSync17
 } from "node:fs";
-import { basename as basename11, extname as extname3, isAbsolute as isAbsolute9, join as join31, relative as relative11, resolve as resolve20 } from "node:path";
+import { basename as basename11, extname as extname3, isAbsolute as isAbsolute10, join as join31, relative as relative11, resolve as resolve20 } from "node:path";
 function safeFilename(value, fallback) {
   const name = basename11(value).replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
   return name && extname3(name) ? name : fallback;
@@ -62352,14 +62372,14 @@ function repositoryRoots(config) {
     for (const [index, raw] of config.roots.entries()) {
       const id2 = String(raw.id ?? raw.name ?? `root-${index + 1}`);
       const configured = String(raw.path ?? raw.root ?? id2);
-      roots2.push({ id: id2, path: realpathSync16(isAbsolute9(configured) ? configured : resolve20(config._workspace_root, configured)) });
+      roots2.push({ id: id2, path: realpathSync17(isAbsolute10(configured) ? configured : resolve20(config._workspace_root, configured)) });
     }
   }
   if (roots2.length === 0 && Array.isArray(config.repositories)) {
     for (const value of config.repositories) {
       const configured = String(value);
-      const path = isAbsolute9(configured) ? configured : resolve20(config._workspace_root, configured);
-      if (existsSync24(path)) roots2.push({ id: basename11(path), path: realpathSync16(path) });
+      const path = isAbsolute10(configured) ? configured : resolve20(config._workspace_root, configured);
+      if (existsSync24(path)) roots2.push({ id: basename11(path), path: realpathSync17(path) });
     }
   }
   return roots2;
@@ -62368,7 +62388,7 @@ function observeLocalSource(config, store, sourceId2, originalUri, contentHash, 
   if (originalUri.includes("://") || !existsSync24(originalUri)) return null;
   let path;
   try {
-    path = realpathSync16(originalUri);
+    path = realpathSync17(originalUri);
   } catch {
     return null;
   }
@@ -62542,7 +62562,7 @@ async function storeBytes(config, store, data, options2) {
   };
 }
 async function addPath(config, store, sourcePath, options2 = {}) {
-  const path = realpathSync16(resolve20(sourcePath));
+  const path = realpathSync17(resolve20(sourcePath));
   const metadata = lstatSync22(path);
   if (metadata.isSymbolicLink()) throw new Error("source path must not be a symlink");
   if (metadata.isDirectory()) {
@@ -64348,9 +64368,9 @@ import {
   lstatSync as lstatSync23,
   readFileSync as readFileSync31,
   readdirSync as readdirSync9,
-  realpathSync as realpathSync17
+  realpathSync as realpathSync18
 } from "node:fs";
-import { basename as basename12, extname as extname4, isAbsolute as isAbsolute10, join as join34, resolve as resolve21 } from "node:path";
+import { basename as basename12, extname as extname4, isAbsolute as isAbsolute11, join as join34, resolve as resolve21 } from "node:path";
 function connectorResult(id2, type) {
   return { id: id2, type, discovered: 0, inserted: 0, provenance_updated: 0, skipped: 0, errors: [] };
 }
@@ -64381,11 +64401,11 @@ var DirectoryConnector = class {
     const result2 = connectorResult(context2.id, this.type);
     const configured = String(context2.definition.path ?? "");
     if (!configured) throw new Error(`connector ${context2.id} requires path`);
-    const requested = isAbsolute10(configured) ? configured : resolve21(context2.config._workspace_root, configured);
+    const requested = isAbsolute11(configured) ? configured : resolve21(context2.config._workspace_root, configured);
     if (lstatSync23(requested).isSymbolicLink()) throw new Error("connector directory must not be a symlink");
-    const path = realpathSync17(requested);
+    const path = realpathSync18(requested);
     const allowedRoot = String(context2.definition.allowed_root ?? context2.config._workspace_root);
-    const resolvedAllowed = realpathSync17(isAbsolute10(allowedRoot) ? allowedRoot : resolve21(context2.config._workspace_root, allowedRoot));
+    const resolvedAllowed = realpathSync18(isAbsolute11(allowedRoot) ? allowedRoot : resolve21(context2.config._workspace_root, allowedRoot));
     if (!within(path, resolvedAllowed)) throw new Error(`connector ${context2.id} path escapes allowed_root`);
     const privatePath = (candidate) => within(candidate, context2.config._brain_home) || /(?:^|\/)\.(?:business-wiki(?:-oss)?|git)(?:\/|$)/i.test(candidate);
     if (privatePath(path)) throw new Error("a directory connector cannot read Wiki state or Git metadata");
@@ -64430,7 +64450,7 @@ var DirectoryConnector = class {
       const details = lstatSync23(file);
       const identity2 = `${details.size}:${details.mtimeMs}:${details.ino}`;
       const key2 = relativePath2(path, file);
-      if (!details.isFile() || realpathSync17(file) !== file) {
+      if (!details.isFile() || realpathSync18(file) !== file) {
         result2.errors.push({ item: key2, error: "connector file changed during traversal" });
         continue;
       }
@@ -64631,7 +64651,7 @@ var ProcessConnector = class {
     const result2 = connectorResult(context2.id, this.type);
     const requested = String(context2.definition.executable ?? "");
     if (!requested || lstatSync23(requested).isSymbolicLink()) throw new Error("connector executable must be a regular file");
-    const executable3 = realpathSync17(requested);
+    const executable3 = realpathSync18(requested);
     const metadata = lstatSync23(executable3);
     if (!metadata.isFile() || metadata.isSymbolicLink()) throw new Error("connector executable must be a regular file");
     if (typeof process.getuid === "function" && metadata.uid !== process.getuid()) throw new Error("connector executable must be owned by the current user");
@@ -66437,7 +66457,7 @@ ${links.length ? links.map((link) => `- [[${link}]]`).join("\n") : "\u672C\u76EE
 // runtime/src/lark.ts
 import { createHmac, randomBytes as randomBytes8 } from "node:crypto";
 import { spawnSync as spawnSync7 } from "node:child_process";
-import { existsSync as existsSync28, lstatSync as lstatSync27, mkdtempSync as mkdtempSync3, readFileSync as readFileSync36, realpathSync as realpathSync18, rmSync as rmSync15 } from "node:fs";
+import { existsSync as existsSync28, lstatSync as lstatSync27, mkdtempSync as mkdtempSync3, readFileSync as readFileSync36, realpathSync as realpathSync19, rmSync as rmSync15 } from "node:fs";
 import { join as join40, relative as relative12, resolve as resolve23, sep as sep4 } from "node:path";
 
 // runtime/src/lark-replay.ts
@@ -67855,7 +67875,7 @@ function readMinuteTranscript(root2, path, cwd) {
   try {
     if (typeof path !== "string") throw new Error();
     const target = resolve23(path.includes(sep4) ? cwd : root2, path);
-    if (!target.startsWith(root2 + sep4) || realpathSync18(target) !== target) throw new Error();
+    if (!target.startsWith(root2 + sep4) || realpathSync19(target) !== target) throw new Error();
     const stat = lstatSync27(target);
     if (!stat.isFile() || stat.nlink !== 1 || process.getuid && stat.uid !== process.getuid()) throw new Error();
     if (stat.size > 16 * 1024 * 1024) throw new LarkReadError("budget", "Lark transcript exceeds the read budget");
@@ -67866,10 +67886,10 @@ function readMinuteTranscript(root2, path, cwd) {
   }
 }
 function minuteContent(client, token) {
-  const state3 = realpathSync18(join40(client.config._brain_home, "state"));
+  const state3 = realpathSync19(join40(client.config._brain_home, "state"));
   const output = mkdtempSync3(join40(state3, "lark-minutes-"));
   try {
-    const home = realpathSync18(client.account?.cwd ?? client.config._workspace_root);
+    const home = realpathSync19(client.account?.cwd ?? client.config._workspace_root);
     const cwd = output.startsWith(home + sep4) ? home : state3;
     const data = client.run([
       "minutes",
@@ -68806,7 +68826,7 @@ async function compileReviewedEvents(store, options2 = {}) {
 
 // runtime/src/workspace-observer.ts
 import { spawnSync as spawnSync8 } from "node:child_process";
-import { existsSync as existsSync29, lstatSync as lstatSync28, readFileSync as readFileSync38, realpathSync as realpathSync19, statSync as statSync9 } from "node:fs";
+import { existsSync as existsSync29, lstatSync as lstatSync28, readFileSync as readFileSync38, realpathSync as realpathSync20, statSync as statSync9 } from "node:fs";
 import { basename as basename13, join as join42, resolve as resolve24 } from "node:path";
 function object14(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
@@ -68938,13 +68958,13 @@ async function discoverReferencedSources(config, store) {
   const unresolved = [];
   for (const item of grouped.values()) {
     const localOrigins = item.origins.filter((origin) => !origin.includes("://") && existsSync29(origin) && within(resolve24(origin), config._workspace_root));
-    for (const origin of localOrigins) if (lstatSync28(origin).isFile()) paths.add(realpathSync19(origin));
+    for (const origin of localOrigins) if (lstatSync28(origin).isFile()) paths.add(realpathSync20(origin));
     for (const match of item.text.matchAll(REFERENCE)) {
       const reference2 = match[1];
       if (!reference2) continue;
       const candidates3 = [resolve24(config._workspace_root, reference2), ...localOrigins.map((origin) => resolve24(join42(origin, ".."), reference2)), ...rootSpecs(config).map((spec) => resolve24(rootPath(config, spec.path), reference2))];
       const found = candidates3.find((candidate) => within(candidate, config._workspace_root) && existsSync29(candidate) && lstatSync28(candidate).isFile() && DOC_NAMES.has(basename13(candidate)));
-      if (found) paths.add(realpathSync19(found));
+      if (found) paths.add(realpathSync20(found));
       else if (unresolved.length < 20) unresolved.push(reference2);
       if (paths.size >= scanLimit + referenceLimit) break;
     }
@@ -70321,7 +70341,7 @@ import {
   rmSync as rmSync16,
   writeFileSync as writeFileSync11
 } from "node:fs";
-import { dirname as dirname19, isAbsolute as isAbsolute12, join as join45, resolve as resolve26 } from "node:path";
+import { dirname as dirname19, isAbsolute as isAbsolute13, join as join45, resolve as resolve26 } from "node:path";
 function object16(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
 }
@@ -70347,7 +70367,7 @@ function signingMaterial(config) {
   const settings2 = federationConfig(config);
   const configured = String(settings2.signing_private_key ?? "");
   if (!configured) throw new Error("federation.signing_private_key is required");
-  const path = isAbsolute12(configured) ? configured : resolve26(config._workspace_root, configured);
+  const path = isAbsolute13(configured) ? configured : resolve26(config._workspace_root, configured);
   const privateKey = createPrivateKey(secureFile(path, true));
   const publicKey = createPublicKey(privateKey);
   return { privateKey, keyId: keyId(publicKey) };
@@ -70478,7 +70498,7 @@ function trustedKey(config, id2) {
   if (!entry) throw new Error(`untrusted federation publisher: ${id2}`);
   const configured = String(entry.public_key ?? "");
   if (!configured) throw new Error(`trusted publisher ${id2} has no public key`);
-  const path = isAbsolute12(configured) ? configured : resolve26(config._workspace_root, configured);
+  const path = isAbsolute13(configured) ? configured : resolve26(config._workspace_root, configured);
   const publicKey = createPublicKey(secureFile(path, false));
   if (keyId(publicKey) !== id2) throw new Error(`trusted publisher key ID mismatch: ${id2}`);
   return publicKey;
@@ -73907,7 +73927,7 @@ async function main() {
   if (parsed.brainHome) assertLocalInstance(parsed.brainHome);
   if (scopedQuery && parsed.brainHome && parsed.registeredCwd) {
     const registered = resolveActiveBrainHome(parsed.registeredCwd, void 0, { linkedWorktrees: true });
-    if (registered && registered !== realpathSync20(parsed.brainHome)) throw new Error("the specified library conflicts with the registered task directory");
+    if (registered && registered !== realpathSync21(parsed.brainHome)) throw new Error("the specified library conflicts with the registered task directory");
   }
   const command2 = parsed.command;
   if (command2 === "__update-notice") {
