@@ -40,6 +40,8 @@ business-wiki-oss --brain-home "$PWD/.business-wiki-oss" ui --host 127.0.0.1 --o
 
 默认 `auto` 依次尝试 TraeX、Codex、Claude Code，跳过不可用或冷却中的工具。同一份资料可能交给下一个工具。资料只允许交给一家服务时，请在首次运行 Worker 前固定选择。指定工具不可用时任务会保留，等待恢复。
 
+Worker 会先校验每一步回复，再记录处理进度。回复缺失必要字段时会按策略重试或切换编译器。只有明确给出无需更新的结论，资料才会按此结论完成处理。
+
 也可在命令行运行 `business-wiki-oss agent --provider codex`。将 `codex` 替换成 `claude`、`traex` 或 `auto` 即可切换。运行 `business-wiki-oss agent` 查看保存的策略和当前可用的工具。
 
 ## 选择需要的能力

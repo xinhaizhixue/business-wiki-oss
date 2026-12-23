@@ -40,6 +40,8 @@ Each library has its own policy. Run `business-wiki-oss agent --provider codex` 
 
 The default `auto` policy tries TraeX, Codex and Claude Code in order, skipping unavailable clients and those in cooldown. The same material may reach more than one provider. If only one is approved, pin it before starting a Worker. A pinned client keeps pending work queued on failure. You can keep using a different frontend.
 
+The Worker validates each reply before it records progress. If a reply is incomplete, it can retry or try the next approved compiler. A valid review can still conclude that no page needs to change.
+
 ## Choose how much to automate
 
 | Goal | Start with | What changes |

@@ -9,6 +9,7 @@
 - History retention and event batches now count serialized bytes for multilingual content. A byte limit can be reached sooner. Back up your workspace and preview `business-wiki-oss storage --compact-history` before scheduled maintenance.
 - Hooks and the Worker now agree on event IDs for nested metadata with mixed-case keys. Verified retries across supported key orders keep the first event and its feedback. A repeated Stop for an identified turn keeps its original correction priority.
 - Prompt Hooks retain milliseconds. Corrections match the latest eligible query in the same physical directory, even when its path has an alias. The event and its feedback are saved together, so an interrupted import can be retried safely.
+- Incomplete or contradictory Agent replies trigger validation and retry. An empty response can no longer silently mark a source as processed. Agents can still explicitly report that no change is needed.
 - Queue replay reports whether a different provider was tried. A run pinned to Codex or Claude Code now reports its own provider as the first choice.
 
 See the [installation guide](docs/installation.md) and [upgrade and rollback instructions](docs/manual-upgrade.md).

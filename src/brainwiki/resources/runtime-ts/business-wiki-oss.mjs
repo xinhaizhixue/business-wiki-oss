@@ -7025,8 +7025,8 @@ var require_discriminator = __commonJS({
           if (!tagRequired)
             throw new Error(`discriminator: "${tagName}" must be required`);
           return oneOfMapping;
-          function hasRequired({ required }) {
-            return Array.isArray(required) && required.includes(tagName);
+          function hasRequired({ required: required2 }) {
+            return Array.isArray(required2) && required2.includes(tagName);
           }
           function addMappings(sch, i) {
             if (sch.const) {
@@ -40137,7 +40137,7 @@ function buildDirectory(pages) {
   const subjectNames = /* @__PURE__ */ new Map();
   const members = /* @__PURE__ */ new Map(), links = /* @__PURE__ */ new Map();
   const actions = [], legacy = [];
-  const required = [];
+  const required2 = [];
   let indexed = 0;
   function add(map2, key2, value) {
     const list3 = map2.get(key2);
@@ -40157,7 +40157,7 @@ function buildDirectory(pages) {
       continue;
     }
     indexed++;
-    if (app.required) required.push(page.slug);
+    if (app.required) required2.push(page.slug);
     for (const subject of [...app.subjects, ...app.excluded_subjects.map((id2) => ({ id: id2, aliases: [] }))]) {
       let names = subjectNames.get(subject.id);
       if (!names) subjectNames.set(subject.id, names = /* @__PURE__ */ new Set());
@@ -40181,7 +40181,7 @@ function buildDirectory(pages) {
     actions,
     legacy,
     indexed,
-    roots: { required, optionalCount: indexed - required.length }
+    roots: { required: required2, optionalCount: indexed - required2.length }
   };
 }
 function readDirectory(db, generation2) {
@@ -42558,9 +42558,9 @@ function roleConfig(config, selected, role) {
 async function requiredEnvironment(config, selected) {
   const resolved = await resolveAgentEnvironment(config, selected);
   const environment = resolved.environment;
-  const required = providerConfig(config, selected).required_environment;
-  if (required && typeof required === "object" && !Array.isArray(required)) {
-    for (const [key2, value] of Object.entries(required)) {
+  const required2 = providerConfig(config, selected).required_environment;
+  if (required2 && typeof required2 === "object" && !Array.isArray(required2)) {
+    for (const [key2, value] of Object.entries(required2)) {
       if (/(?:^|_)RELAY_ENABLED$/i.test(key2)) continue;
       environment[key2] = String(value);
     }
@@ -42681,10 +42681,10 @@ function codexStrictResponseSchema(raw) {
   const schema = Object.fromEntries(Object.entries(source).map(([key2, value]) => [key2, codexStrictResponseSchema(value)]));
   if (source.type === "array" || Array.isArray(source.type) && source.type.includes("array")) delete schema.uniqueItems;
   if (!source.properties || typeof source.properties !== "object" || Array.isArray(source.properties)) return schema;
-  const required = new Set(Array.isArray(source.required) ? source.required.map(String) : []);
+  const required2 = new Set(Array.isArray(source.required) ? source.required.map(String) : []);
   const properties = Object.fromEntries(Object.entries(source.properties).map(([name, value]) => {
     const transformed = codexStrictResponseSchema(value);
-    return [name, required.has(name) ? transformed : nullableSchema(transformed)];
+    return [name, required2.has(name) ? transformed : nullableSchema(transformed)];
   }));
   schema.properties = properties;
   schema.required = Object.keys(properties);
@@ -42697,13 +42697,13 @@ function canonicalCodexResponse(value, rawSchema) {
   if (Array.isArray(value)) return value.map((item) => canonicalCodexResponse(item, schema.items));
   if (!value || typeof value !== "object") return value;
   const properties = schema.properties && typeof schema.properties === "object" && !Array.isArray(schema.properties) ? schema.properties : {};
-  const required = new Set(Array.isArray(schema.required) ? schema.required.map(String) : []);
+  const required2 = new Set(Array.isArray(schema.required) ? schema.required.map(String) : []);
   return Object.fromEntries(Object.entries(value).flatMap(([key2, item]) => {
     const property2 = properties[key2];
     if (!property2 || typeof property2 !== "object" || Array.isArray(property2)) return [[key2, item]];
     const declared = property2;
     const nonNullable = typeof declared.type === "string" && declared.type !== "null" || Array.isArray(declared.type) && !declared.type.includes("null") || Array.isArray(declared.enum) && !declared.enum.includes(null);
-    if (item === null && !required.has(key2) && nonNullable) return [];
+    if (item === null && !required2.has(key2) && nonNullable) return [];
     return [[key2, canonicalCodexResponse(item, property2)]];
   }));
 }
@@ -63059,11 +63059,35 @@ function object8(value) {
 function array(value) {
   return Array.isArray(value) ? value : [];
 }
+function required(value, key2, aliases2) {
+  const keys2 = [key2, ...aliases2].filter((name) => value && Object.hasOwn(value, name));
+  const first2 = keys2[0];
+  if (!first2) throw new ValidationError([`$: missing required property ${key2}`]);
+  const field2 = value[first2];
+  if (keys2.length > 1 && keys2.some((name) => stableJson(value[name]) !== stableJson(field2))) {
+    throw new ValidationError([`$.${key2}: conflicting field names`]);
+  }
+  return field2;
+}
+function requiredText(value, key2, ...aliases2) {
+  const text5 = required(value, key2, aliases2);
+  if (typeof text5 !== "string" || !text5.trim()) throw new ValidationError([`$.${key2}: expected nonempty text`]);
+  return text5;
+}
+function requiredList(value, key2, limit, ...aliases2) {
+  const items2 = required(value, key2, aliases2);
+  if (!Array.isArray(items2) || items2.length > limit) throw new ValidationError([`$.${key2}: expected an array of up to ${limit} items`]);
+  for (const [index, item] of items2.entries()) {
+    if (typeof item === "string" ? !item.trim() : !item || typeof item !== "object" || Array.isArray(item)) {
+      throw new ValidationError([`$.${key2}[${index}]: invalid list item`]);
+    }
+  }
+  return items2;
+}
 function riskValue(value) {
-  const text5 = String(value ?? "").trim().toLocaleLowerCase();
-  if (text5 === "low" || text5.startsWith("low")) return "low";
-  if (text5 === "high" || text5.startsWith("high") || text5.includes(" high risk")) return "high";
-  return "medium";
+  const text5 = requiredText(value, "risk").trim().toLowerCase().replace(/[ -]risk$/, "");
+  if (text5 === "low" || text5 === "medium" || text5 === "high") return text5;
+  throw new ValidationError(["$.risk: expected low, medium or high"]);
 }
 function confidenceValue(value, risk) {
   if (typeof value === "number" && Number.isFinite(value)) return Math.max(0, Math.min(1, value));
@@ -63130,12 +63154,19 @@ function bindApplicabilityEvidence(sources, applicability) {
   return { ...cloneJson(applicability), evidence: uniqueReferences(bound, 24) };
 }
 function normalizeProposal(value) {
-  const rawDecision = String(value.decision ?? "noop").trim().toLocaleLowerCase();
+  const rawDecision = requiredText(value, "decision").trim().toLowerCase();
   const translated = { update: "publish", create: "publish", accept: "publish", skip: "noop", reject: "quarantine" }[rawDecision] ?? rawDecision;
-  const decision = (/* @__PURE__ */ new Set(["publish", "provisional", "disputed", "quarantine", "noop"])).has(translated) ? translated : "provisional";
-  const risk = riskValue(value.risk);
+  if (!["publish", "provisional", "disputed", "quarantine", "noop"].includes(translated)) {
+    throw new ValidationError(["$.decision: unknown proposal decision"]);
+  }
+  const decision = translated;
+  const risk = riskValue(value);
+  const reason = requiredText(value, "reason");
+  const proposed = requiredList(value, "pages", 24);
+  if (decision === "noop" && proposed.length) throw new ValidationError(["$.pages: noop cannot contain page changes"]);
   const pages = [];
-  for (const rawCandidate of array(value.pages)) {
+  for (const rawCandidate of proposed) {
+    if (typeof rawCandidate === "string") throw new ValidationError(["$.pages: expected page objects"]);
     const candidate = object8(rawCandidate);
     const rawType = String(candidate.page_type ?? candidate.type ?? "business-concept").trim().toLocaleLowerCase();
     const pageType = PAGE_TYPES.has(rawType) ? rawType : PAGE_TYPE_ALIASES[rawType] ?? "business-concept";
@@ -63218,7 +63249,7 @@ function normalizeProposal(value) {
     });
   }
   const issues = [];
-  for (const rawIssue of array(value.issues)) {
+  for (const rawIssue of requiredList(value, "issues", 40)) {
     if (typeof rawIssue === "string") {
       issues.push({ kind: "agent-note", severity: "info", message: rawIssue.slice(0, 2e3), related_slugs: [] });
       continue;
@@ -63237,9 +63268,9 @@ function normalizeProposal(value) {
   return {
     decision,
     risk,
-    reason: String(value.reason ?? "Agent-proposed Wiki update").slice(0, 2e3),
-    pages: decision === "noop" ? [] : pages.slice(0, 24),
-    issues: issues.slice(0, 40)
+    reason: reason.slice(0, 2e3),
+    pages,
+    issues
   };
 }
 function claimKey2(text5) {
@@ -63310,19 +63341,26 @@ function stringList(value, ...keys2) {
   }).map((item) => item.trim().slice(0, 2e3)).filter(Boolean).slice(0, 40);
 }
 function normalizeReview(value) {
-  const raw = String(value.verdict ?? value.decision ?? value.status ?? "revise").trim().toLocaleLowerCase();
+  const raw = requiredText(value, "verdict", "decision", "status").trim().toLowerCase();
   const translated = { approved: "accept", approve: "accept", pass: "accept", passed: "accept", ok: "accept", accepted: "accept", revision: "revise", "needs-revision": "revise", needs_revision: "revise", reject: "quarantine", rejected: "quarantine", disputed: "dispute" }[raw] ?? raw;
-  const verdict = (/* @__PURE__ */ new Set(["accept", "revise", "dispute", "quarantine"])).has(translated) ? translated : "revise";
+  if (!["accept", "revise", "dispute", "quarantine"].includes(translated)) {
+    throw new ValidationError(["$.verdict: unknown review verdict"]);
+  }
+  const unsupported = requiredList(value, "unsupported_claims", 40, "unsupported", "claims_without_evidence");
+  const conflicts = requiredList(value, "conflicts", 40, "contradictions");
+  const actions = requiredList(value, "required_actions", 40, "actions", "recommendations", "issues");
   return {
-    verdict,
-    reason: String(value.reason ?? value.summary ?? "Independent review completed.").slice(0, 4e3),
-    unsupported_claims: stringList(value.unsupported_claims ?? value.unsupported ?? value.claims_without_evidence, "claim", "text", "message", "description"),
-    conflicts: stringList(value.conflicts ?? value.contradictions, "conflict", "text", "message", "description"),
-    required_actions: stringList(value.required_actions ?? value.actions ?? value.recommendations ?? value.issues, "action", "text", "message", "description")
+    verdict: translated,
+    reason: requiredText(value, "reason", "summary").slice(0, 4e3),
+    unsupported_claims: stringList(unsupported, "claim", "text", "message", "description"),
+    conflicts: stringList(conflicts, "conflict", "text", "message", "description"),
+    required_actions: stringList(actions, "action", "text", "message", "description")
   };
 }
 function normalizeAnalysis(value) {
-  const rawItems = Array.isArray(value.durable_items) ? value.durable_items : array(value.durable_knowledge);
+  const summary = requiredText(value, "summary", "investigator_notes");
+  const risk = riskValue(value);
+  const rawItems = requiredList(value, "durable_items", 50, "durable_knowledge");
   const durableItems = [];
   const locatorPattern = /^((?:src|evt)-[A-Za-z0-9-]+)(?::|@)?(.*)$/;
   for (const rawItem of rawItems) {
@@ -63341,8 +63379,8 @@ function normalizeAnalysis(value) {
       const reference2 = normalizeReference(rawEvidence, /* @__PURE__ */ new Map());
       if (reference2) evidence2.push(reference2);
     }
-    const finding = String(item.finding ?? item.claim ?? "").trim();
-    if (!finding || evidence2.length === 0) continue;
+    const finding = requiredText(item, "finding", "claim").trim();
+    if (!evidence2.length) throw new ValidationError(["$.durable_items: each finding requires evidence"]);
     const memoryScope = normalizeMemoryScope(item.memory_scope ?? item.scope, String(item.kind ?? ""));
     let retention = normalizeRetention(item.retention);
     let retentionUntil = String(item.retention_until ?? item.expires_at ?? "").trim().slice(0, 64);
@@ -63360,14 +63398,11 @@ function normalizeAnalysis(value) {
       retention_until: retentionUntil
     });
   }
-  const contradictions = array(value.contradictions);
-  const explicitRisk = String(value.risk ?? "").trim().toLocaleLowerCase();
-  let risk = (/* @__PURE__ */ new Set(["low", "medium", "high"])).has(explicitRisk) ? explicitRisk : riskValue(explicitRisk);
-  if (!explicitRisk && contradictions.some((item) => object8(item).severity === "high")) risk = "high";
-  const pages = Array.isArray(value.existing_pages_to_update) ? value.existing_pages_to_update : array(value.relevant_existing_pages);
-  const ignored = Array.isArray(value.ignored_material) ? value.ignored_material : array(value.material_to_ignore);
+  const contradictions = requiredList(value, "contradictions", 30);
+  const pages = requiredList(value, "existing_pages_to_update", 30, "relevant_existing_pages");
+  const ignored = requiredList(value, "ignored_material", 30, "material_to_ignore");
   return {
-    summary: String(value.summary ?? value.investigator_notes ?? "Investigator found durable knowledge.").slice(0, 3e3),
+    summary: summary.slice(0, 3e3),
     risk,
     durable_items: durableItems.slice(0, 50),
     existing_pages_to_update: pages.map((item) => safeSlug(String(object8(item).slug ?? object8(item).page_title_hint ?? item))).slice(0, 30),
@@ -70031,9 +70066,9 @@ async function readPackage(input) {
   const zip = await import_jszip3.default.loadAsync(raw, { checkCRC32: true, createFolders: false });
   const names = Object.keys(zip.files);
   if (names.some((name) => !safeMember(name))) throw new Error("knowledge package contains unsafe member paths");
-  const required = ["manifest.json", "sources.jsonl", "events.jsonl", "snapshot/pages.jsonl"];
-  if (required.some((name) => !zip.file(name))) throw new Error("knowledge package is missing required records");
-  if (names.some((name) => !required.includes(name) && !name.startsWith("blobs/") && !zip.files[name]?.dir)) {
+  const required2 = ["manifest.json", "sources.jsonl", "events.jsonl", "snapshot/pages.jsonl"];
+  if (required2.some((name) => !zip.file(name))) throw new Error("knowledge package is missing required records");
+  if (names.some((name) => !required2.includes(name) && !name.startsWith("blobs/") && !zip.files[name]?.dir)) {
     throw new Error("knowledge package contains unsupported members");
   }
   const manifest = JSON.parse(await zip.file("manifest.json").async("string"));
@@ -70044,7 +70079,7 @@ async function readPackage(input) {
   const fileManifest = manifest.files;
   const payloads = /* @__PURE__ */ new Map();
   let expanded = 0;
-  for (const name of required.slice(1)) {
+  for (const name of required2.slice(1)) {
     const value = await zip.file(name).async("uint8array");
     expanded += value.byteLength;
     const expected = fileManifest?.[name];

@@ -9,7 +9,10 @@ import { AgentOutputSyntaxError, agentInputPrompt, validationFeedbackPrompt } fr
 import { initializeWorkspace } from "../src/bootstrap.js";
 import { loadConfig } from "../src/config.js";
 import type { BusinessWikiConfig } from "../src/contracts.js";
-import { normalizeProposal } from "../src/normalization.js";
+import { addText } from "../src/ingest.js";
+import { Pipeline } from "../src/pipeline.js";
+import { Store } from "../src/store.js";
+import { normalizeAnalysis, normalizeProposal, normalizeReview } from "../src/normalization.js";
 import { providerFailureCategory, queueFailureCategory } from "../src/retry-policy.js";
 import { ValidationError, validateWithSchema } from "../src/validation.js";
 import { runWithEvidenceAliases } from "../src/evidence-aliases.js";
@@ -302,4 +305,98 @@ test("single-quoted objects stay invalid and receive a precise correction reques
   useTraex(binary("reject-python",`writeFileSync(output,${JSON.stringify(python)});`));
   await assert.rejects(new AgentRunner(config).run("extractor","Never repair the model's text locally","proposal.schema.json",{validate}),/not valid JSON/);
   assert.equal(receipts().filter(log=>log.validation_status==="passed").length,0);
+});
+
+const emptyAnalysis = {
+  summary: "The report has no new findings.", risk: "low", durable_items: [],
+  existing_pages_to_update: [], contradictions: [], ignored_material: [],
+};
+const acceptedReview = {
+  verdict: "accept", reason: "The evidence supports this.", unsupported_claims: [], conflicts: [], required_actions: [],
+};
+const deliberateNoop = {
+  decision: "noop", risk: "low", reason: "No additional measurements.", pages: [], issues: [],
+};
+
+for (const [role, normalize, complete] of [
+  ["investigator", normalizeAnalysis, emptyAnalysis],
+  ["extractor", normalizeProposal, deliberateNoop],
+  ["skeptic", normalizeReview, acceptedReview],
+] as const) {
+  test(`${role} cannot fill missing outputs from defaults or coerce the wrong types`, () => {
+    assert.deepEqual(normalize(complete), complete);
+    assert.throws(() => normalize({ unrelated: true }), ValidationError);
+    for (const [key, original] of Object.entries(complete)) {
+      const partial: Record<string, unknown> = { ...complete };
+      delete partial[key];
+      assert.throws(() => normalize(partial), ValidationError, key);
+      for (const invalid of [null, false, 1, {}, ...(typeof original === "string" ? [[], "  "] : [""])]) {
+        assert.throws(() => normalize({ ...complete, [key]: invalid }), ValidationError, key);
+      }
+    }
+  });
+}
+
+test("unknown outcomes and discarded page changes require a corrected response", () => {
+  assert.throws(() => normalizeProposal({ ...proposal(), decision: "not-sure" }), ValidationError);
+  assert.throws(() => normalizeProposal({ ...proposal(), decision: "noop" }), ValidationError);
+  assert.throws(() => normalizeProposal({ ...proposal(), pages: Array(25).fill(proposal().pages[0]) }), ValidationError);
+  assert.throws(() => normalizeProposal({ ...deliberateNoop, risk: "no idea" }), ValidationError);
+  assert.throws(() => normalizeReview({ ...acceptedReview, verdict: "invalid" }), ValidationError);
+  assert.throws(() => normalizeReview({ ...acceptedReview, decision: "reject" }), ValidationError);
+  assert.throws(() => normalizeAnalysis({ ...emptyAnalysis, durable_items: [{ finding: "lost" }] }), ValidationError);
+});
+
+test("explicit legacy field names and decisions still work", () => {
+  assert.deepEqual(normalizeProposal({ ...deliberateNoop, decision: "skip" }), deliberateNoop);
+  assert.deepEqual(normalizeReview({ status: "approved", summary: acceptedReview.reason,
+    unsupported: [], contradictions: [], recommendations: [] }), acceptedReview);
+  assert.deepEqual(normalizeAnalysis({ investigator_notes: emptyAnalysis.summary, risk: "low risk",
+    durable_knowledge: [], relevant_existing_pages: [], contradictions: [], material_to_ignore: [] }), emptyAnalysis);
+});
+
+test("empty JSON from a fixed provider remains queued until an explicit decision succeeds", async () => {
+  const store = new Store(config, { readOnly: false });
+  store.initialize();
+  const source = await addText(config, store, "The indoor temperature is already logged.", "Follow-up", "document");
+  const original = readFileSync(join(config._brain_home, source.stored_path));
+  useTraex(binary("unusable-reply", `writeFileSync(output, '{"unusable":true}');`));
+  const run = () => new Pipeline(config, store, new AgentRunner(config)).processItems("sources", store.claimSources(1));
+  await assert.rejects(run());
+  const inspect = () => {
+    const db = store.connect();
+    try {
+      const row = db.prepare("SELECT status,processed_at FROM sources WHERE id=?").get(source.source_id)!;
+      const errors = db.prepare("SELECT count(*) AS n FROM queue_failures").get()!;
+      const publications = db.prepare("SELECT count(*) AS n FROM pages").get()!;
+      return { status: row.status, processed_at: row.processed_at, failures: Number(errors.n), pages: Number(publications.n) };
+    } finally { db.close(); }
+  };
+  const before = inspect();
+  assert.equal(before.status, "queued");
+  assert.equal(before.processed_at, null);
+  assert.ok(before.failures > 0);
+  assert.equal(before.pages, 0);
+  assert.equal(receipts().filter(r => r.validation_status === "failed" && r.validation_error_category === "invalid-output").length, 2);
+  useTraex(binary("complete-reply", `const answer=input.includes("analysis.schema.json")?${JSON.stringify(emptyAnalysis)}:
+    input.includes("review.schema.json")?${JSON.stringify(acceptedReview)}:${JSON.stringify(deliberateNoop)};
+writeFileSync(output,JSON.stringify(answer));`));
+  store.retryItems({ table: "sources" });
+  const result = await run();
+  assert.equal(result.decision, "noop");
+  assert.equal(inspect().status, "done");
+  assert.equal(store.readyWorkCount(), 0);
+  assert.deepEqual(readFileSync(join(config._brain_home, source.stored_path)), original);
+});
+
+test("invalid provider JSON triggers correction and fallback before accepting a decision", async () => {
+  useTraex(binary("incomplete", `writeFileSync(output, '{"pages":[]}');`));
+  config.agent = { provider: "auto" };
+  config.codex = { executable: binary("explicit-decision", `writeFileSync(output,JSON.stringify(${JSON.stringify(deliberateNoop)}));`),
+    roles: { extractor: { preferred_models: [] } } };
+  const result = await new AgentRunner(config).run("extractor", "Synthetic evidence", "proposal.schema.json", { validate, sensitive: true });
+  assert.deepEqual(result, deliberateNoop);
+  const logs = receipts();
+  assert.equal(logs.filter(r => r.provider === "traex" && r.validation_status === "failed").length, 2);
+  assert.equal(logs.filter(r => r.provider === "codex" && r.validation_status === "passed").length, 1);
 });

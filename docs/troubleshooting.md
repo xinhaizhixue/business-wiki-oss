@@ -2,6 +2,10 @@
 
 ## I have a source ID but no knowledge page
 
+An incomplete analysis, missing decision or invalid review is a failed attempt. Check the selected compiler and the validation error before retrying. An explicit `noop` with a reason and no proposed pages is a valid result. If an older version recorded a source as complete unexpectedly, inspect the source and its history before choosing whether to reprocess it. Upgrading does not replay previously completed material automatically.
+
+如果回复缺少分析、提案决定或审查结论，请先查看编译器状态和校验错误。合法的 `noop` 必须明确说明理由且不含页面变更。旧版已记为完成的资料不会在升级时自动重放，请核对原始资料和历史后再决定是否需要重新处理。
+
 Check `search --json --no-record` and `context source` first. Inspect the queue and coverage in `status`. A manual scheduler needs an explicit `work --receipt`. Review any model error, cooldown, unresolved issue or rejected proposal. A completed review can legitimately decline to publish. Verify the page and its sources before concluding that compilation succeeded.
 
 资料入库、模型编译、复核和发布是不同步骤。先查原文，再看“AI 工作状态”里的积压、冷却和失败原因。不要用反复重试覆盖授权或模型配置问题。
