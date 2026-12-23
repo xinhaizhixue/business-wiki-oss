@@ -941,7 +941,7 @@ business-wiki-oss storage --compact-history --history-limit 50
 business-wiki-oss storage --compact-history --history-limit 50 --apply
 ```
 
-默认精确回滚窗口同时受 50 个知识代次和 2 GiB 限制。该操作不会删除来源或事件证据。
+默认精确回滚窗口同时受 50 个知识代次和 2 GiB 限制。0.9.17 开始按页面 JSON 的实际字节计算，每代引用的共享页面都会计入该代的逻辑容量。最近两个已发布代次和当前代次受保护。中文等多字节内容可能更早触及容量上限。升级前请备份并暂停定时维护，升级后先运行不带 `--apply` 的预览，根据需要同时调整 `storage.generation_history_limit` 和 `storage.generation_history_max_bytes`，再恢复维护。回滚程序版本无法找回已整理掉的历史正文。该操作不会删除来源或事件证据。
 首次完整整理数据库后，每日有界维护可避免历史重新膨胀。搜索读取当前页面、全文索引和语义索引，
 不读取历史页面对象，因此返回智能体的知识量受结果条数和字符预算约束，而非数据库大小。
 

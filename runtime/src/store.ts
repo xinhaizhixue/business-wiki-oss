@@ -1274,7 +1274,7 @@ export class Store {
     try {
       const row = database
         .prepare(
-          `SELECT COUNT(*) count, COALESCE(SUM(LENGTH(payload_json)),0) bytes,
+          `SELECT COUNT(*) count, COALESCE(SUM(OCTET_LENGTH(payload_json)),0) bytes,
              COALESCE(MIN(created_at),'') oldest, COALESCE(MAX(created_at),'') newest,
              COALESCE(MAX(priority),0) priority
            FROM events WHERE status='queued' AND available_at <= ?`,

@@ -46241,7 +46241,7 @@ var Store = class _Store {
     const database2 = this.connect();
     try {
       const row2 = database2.prepare(
-        `SELECT COUNT(*) count, COALESCE(SUM(LENGTH(payload_json)),0) bytes,
+        `SELECT COUNT(*) count, COALESCE(SUM(OCTET_LENGTH(payload_json)),0) bytes,
              COALESCE(MIN(created_at),'') oldest, COALESCE(MAX(created_at),'') newest,
              COALESCE(MAX(priority),0) priority
            FROM events WHERE status='queued' AND available_at <= ?`
@@ -65513,11 +65513,11 @@ function generationHistoryPlan(config, store, requestedLimit = 50, requestedMaxi
     let retainedBytes = 0;
     const generationBytes = hasObjectHistory ? database2.prepare(
       `SELECT COALESCE(
-             (SELECT SUM(LENGTH(page_json)) FROM page_versions WHERE generation_id=?),
-             (SELECT SUM(LENGTH(objects.page_json)) FROM generation_page_map mapping JOIN page_objects objects ON objects.slug=mapping.slug AND objects.content_hash=mapping.content_hash WHERE mapping.generation_id=?),
+             (SELECT SUM(OCTET_LENGTH(page_json)) FROM page_versions WHERE generation_id=?),
+             (SELECT SUM(OCTET_LENGTH(objects.page_json)) FROM generation_page_map mapping JOIN page_objects objects ON objects.slug=mapping.slug AND objects.content_hash=mapping.content_hash WHERE mapping.generation_id=?),
              0
            ) bytes`
-    ) : database2.prepare("SELECT COALESCE(SUM(LENGTH(page_json)),0) bytes FROM page_versions WHERE generation_id=?");
+    ) : database2.prepare("SELECT COALESCE(SUM(OCTET_LENGTH(page_json)),0) bytes FROM page_versions WHERE generation_id=?");
     for (const row2 of published) {
       if (retained.length >= historyLimit) break;
       const id2 = String(row2.id);
@@ -65529,7 +65529,7 @@ function generationHistoryPlan(config, store, requestedLimit = 50, requestedMaxi
     }
     if (current && !retained.includes(current)) retained.unshift(current);
     const keep = [...new Set(retained)].slice(0, historyLimit + 1);
-    const versionStats = database2.prepare("SELECT COUNT(*) count,SUM(LENGTH(page_json)) bytes FROM page_versions").get();
+    const versionStats = database2.prepare("SELECT COUNT(*) count,SUM(OCTET_LENGTH(page_json)) bytes FROM page_versions").get();
     const keepPlaceholders = keep.map(() => "?").join(",");
     const mapStats = hasObjectHistory ? database2.prepare(`SELECT COUNT(*) count FROM generation_page_map WHERE generation_id NOT IN (${keepPlaceholders || "''"})`).get(...keep) : { count: 0 };
     const verificationErrors = [];

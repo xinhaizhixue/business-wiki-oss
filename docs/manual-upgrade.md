@@ -1,5 +1,11 @@
 # Upgrades and recovery
 
+## Before upgrading to 0.9.17
+
+Back up each library and pause scheduled maintenance. History and event batches now measure the bytes of the serialized payload. Libraries with non-ASCII text may reach a byte limit sooner. In the upgraded workspace, run `business-wiki-oss storage --compact-history` without `--apply`. Review the retained and pruned counts before restarting maintenance. Adjust both `storage.generation_history_limit` and `storage.generation_history_max_bytes` if the preview would shorten a required rollback window. Each retained generation counts its logical page payload, including shared objects. The on-disk database can be smaller.
+
+A software rollback cannot recreate history that has already been compacted. Keep your backup until you have verified the retained revisions.
+
 Business Wiki uses a machine launcher and a private registry of active workspaces.
 An update acts on every registered, active workspace in **this distribution**. A
 package install alone does not register a workspace or change its integrations.

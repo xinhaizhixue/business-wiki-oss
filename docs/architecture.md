@@ -437,7 +437,11 @@ Current pages, claims, edges and FTS indexes stay materialized for low-latency
 retrieval. Historical page JSON is stored once in content-addressed
 `page_objects`; each retained Generation contains only a slug-to-content-hash
 map. The exact rollback window is bounded by both `generation_history_limit`
-(50 by default) and `generation_history_max_bytes` (2 GiB by default). Older
+(50 by default) and `generation_history_max_bytes` (2 GiB by default).
+The byte budget counts the serialized JSON for every retained snapshot, including
+references to identical objects in different generations. SQLite reports bytes
+in the database encoding (UTF-8 by default). The newest two published snapshots
+and the current generation remain protected even if they exceed the budget. Older
 Generations retain compact lineage, time, reason and health metadata, while
 their derived page copies are removed. Immutable Source/Event evidence is not
 deleted by this maintenance.

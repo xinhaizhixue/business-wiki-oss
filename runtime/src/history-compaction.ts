@@ -112,15 +112,17 @@ export function generationHistoryPlan(
       .all() as Row[];
     const retained: string[] = [];
     let retainedBytes = 0;
+    // SQLite LENGTH on TEXT counts characters. Budget the serialized payload
+    // for each generation, even when two maps point to the same stored object.
     const generationBytes = hasObjectHistory
       ? database.prepare(
           `SELECT COALESCE(
-             (SELECT SUM(LENGTH(page_json)) FROM page_versions WHERE generation_id=?),
-             (SELECT SUM(LENGTH(objects.page_json)) FROM generation_page_map mapping JOIN page_objects objects ON objects.slug=mapping.slug AND objects.content_hash=mapping.content_hash WHERE mapping.generation_id=?),
+             (SELECT SUM(OCTET_LENGTH(page_json)) FROM page_versions WHERE generation_id=?),
+             (SELECT SUM(OCTET_LENGTH(objects.page_json)) FROM generation_page_map mapping JOIN page_objects objects ON objects.slug=mapping.slug AND objects.content_hash=mapping.content_hash WHERE mapping.generation_id=?),
              0
            ) bytes`,
         )
-      : database.prepare("SELECT COALESCE(SUM(LENGTH(page_json)),0) bytes FROM page_versions WHERE generation_id=?");
+      : database.prepare("SELECT COALESCE(SUM(OCTET_LENGTH(page_json)),0) bytes FROM page_versions WHERE generation_id=?");
     for (const row of published) {
       if (retained.length >= historyLimit) break;
       const id = String(row.id);
@@ -133,7 +135,7 @@ export function generationHistoryPlan(
     if (current && !retained.includes(current)) retained.unshift(current);
     const keep = [...new Set(retained)].slice(0, historyLimit + 1);
     const versionStats = database
-      .prepare("SELECT COUNT(*) count,SUM(LENGTH(page_json)) bytes FROM page_versions")
+      .prepare("SELECT COUNT(*) count,SUM(OCTET_LENGTH(page_json)) bytes FROM page_versions")
       .get() as Row;
     const keepPlaceholders = keep.map(() => "?").join(",");
     const mapStats = hasObjectHistory
