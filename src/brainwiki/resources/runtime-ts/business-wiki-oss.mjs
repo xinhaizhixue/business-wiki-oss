@@ -45677,14 +45677,17 @@ var Store = class _Store {
     }
     const database2 = this.connect();
     try {
-      const query = database2.prepare("SELECT id, query FROM query_log WHERE id=?").get(queryId);
-      if (!query) throw new Error("unknown Business Wiki query trace");
-      const feedbackId = `feedback-${randomUUID5().replaceAll("-", "").slice(0, 24)}`;
-      database2.prepare("INSERT INTO query_feedback(id, query_id, rating, note, source, created_at) VALUES(?, ?, ?, ?, ?, ?)").run(feedbackId, queryId, normalized, note.slice(0, 4e3), source.slice(0, 80), (/* @__PURE__ */ new Date()).toISOString());
-      return { feedback_id: feedbackId, query_id: queryId, query: text3(query.query), rating: normalized };
+      return this.insertFeedback(database2, queryId, normalized, note, source);
     } finally {
       this.release(database2);
     }
+  }
+  insertFeedback(database2, queryId, normalized, note, source) {
+    const query = database2.prepare("SELECT id, query FROM query_log WHERE id=?").get(queryId);
+    if (!query) throw new Error("unknown Business Wiki query trace");
+    const feedbackId = `feedback-${randomUUID5().replaceAll("-", "").slice(0, 24)}`;
+    database2.prepare("INSERT INTO query_feedback(id, query_id, rating, note, source, created_at) VALUES(?, ?, ?, ?, ?, ?)").run(feedbackId, queryId, normalized, note.slice(0, 4e3), source.slice(0, 80), (/* @__PURE__ */ new Date()).toISOString());
+    return { feedback_id: feedbackId, query_id: queryId, query: text3(query.query), rating: normalized };
   }
   recordRunbookOutcome(pageSlug, outcome, environment = "", note = "") {
     if (this.readOnly) throw new Error("cannot record a Runbook outcome through a read-only Store");
@@ -46257,7 +46260,7 @@ var Store = class _Store {
       this.release(database2);
     }
   }
-  importSpooledEvent(event) {
+  importSpooledEvent(event, options2 = {}) {
     if (this.readOnly) throw new Error("event import requires a writable Store");
     const payload = stableJson(event.payload);
     const database2 = this.connect();
@@ -46282,10 +46285,13 @@ var Store = class _Store {
           }
         };
       }
+      const captured = Date.parse(event.created_at);
+      const available = captured <= Date.now() ? isoTimestamp(captured) : event.created_at;
       database2.prepare(
         `INSERT INTO events(id,event_type,session_id,cwd,payload_json,priority,status,available_at,created_at)
            VALUES(?,?,?,?,?,?,'queued',?,?)`
-      ).run(event.id, event.event_type, event.session_id ?? null, event.cwd, payload, event.priority, event.created_at, event.created_at);
+      ).run(event.id, event.event_type, event.session_id ?? null, event.cwd, payload, event.priority, available, event.created_at);
+      if (options2.localCorrection) this.correctInTransaction(database2, event.cwd, event.created_at);
       database2.exec("COMMIT");
       return { inserted: true, event };
     } catch (error) {
@@ -46399,27 +46405,38 @@ var Store = class _Store {
       this.release(database2);
     }
   }
-  markRecentQueryCorrected(cwd, correctedAt = isoTimestamp(Date.now())) {
+  markRecentQueryCorrected(cwd, correctedAt = (/* @__PURE__ */ new Date()).toISOString()) {
     if (this.readOnly) throw new Error("query correction requires a writable Store");
+    const database2 = this.connect();
+    try {
+      database2.exec("BEGIN IMMEDIATE");
+      const result2 = this.correctInTransaction(database2, cwd, correctedAt);
+      database2.exec("COMMIT");
+      return result2;
+    } catch (error) {
+      try {
+        database2.exec("ROLLBACK");
+      } catch {
+      }
+      throw error;
+    } finally {
+      this.release(database2);
+    }
+  }
+  correctInTransaction(database2, cwd, correctedAt) {
     if (!cwd || !Number.isFinite(Date.parse(correctedAt))) return null;
     const eventTime = Date.parse(correctedAt);
     const cutoff2 = new Date(eventTime - 24 * 36e5).toISOString();
     const normalizedCwd = resolve12(cwd);
-    const database2 = this.connect();
-    let row2;
-    try {
-      row2 = database2.prepare(
-        `SELECT q.id,q.query FROM query_log q
-           WHERE julianday(q.created_at) >= julianday(?) AND julianday(q.created_at) <= julianday(?) AND q.result_count > 0
-             AND q.cwd=?
-           ORDER BY julianday(q.created_at) DESC, q.rowid DESC LIMIT 1`
-      ).get(cutoff2, new Date(eventTime).toISOString(), normalizedCwd.slice(0, 4096));
-      if (row2 && database2.prepare("SELECT 1 FROM query_feedback WHERE query_id=? AND source='hook-auto' LIMIT 1").get(text3(row2.id))) return null;
-    } finally {
-      this.release(database2);
-    }
+    const row2 = database2.prepare(
+      `SELECT q.id,q.query FROM query_log q
+         WHERE julianday(q.created_at) >= julianday(?) AND julianday(q.created_at) <= julianday(?) AND q.result_count > 0
+           AND q.cwd=?
+         ORDER BY julianday(q.created_at) DESC, q.rowid DESC LIMIT 1`
+    ).get(cutoff2, new Date(eventTime).toISOString(), normalizedCwd.slice(0, 4096));
+    if (row2 && database2.prepare("SELECT 1 FROM query_feedback WHERE query_id=? AND source='hook-auto' LIMIT 1").get(text3(row2.id))) return null;
     if (!row2) return null;
-    return this.recordFeedback(text3(row2.id), "incorrect", "possible conversation correction; Wiki relevance requires review", "hook-auto");
+    return this.insertFeedback(database2, text3(row2.id), "incorrect", "possible conversation correction; Wiki relevance requires review", "hook-auto");
   }
   sourceOrigins(sourceIds) {
     return this.groupedRows(
@@ -50244,7 +50261,7 @@ function captureHook(eventType, agent, managed = false) {
     payload: safePayload
   };
   const eventId = `evt-${sha256(stableJson2(material)).slice(0, 24)}`;
-  const createdAt = (/* @__PURE__ */ new Date()).toISOString().replace(/\.\d{3}Z$/, "+00:00");
+  const createdAt = (/* @__PURE__ */ new Date()).toISOString();
   const event = {
     id: eventId,
     ...material,
@@ -62286,8 +62303,7 @@ function importEventSpool(config, store) {
         result2.removed += 1;
         continue;
       }
-      const imported = store.importSpooledEvent(event);
-      if (imported.inserted && directCorrection2(imported.event)) store.markRecentQueryCorrected(imported.event.cwd, imported.event.created_at);
+      const imported = store.importSpooledEvent(event, { localCorrection: directCorrection2(event) });
       writeEventRaw(config, imported.event);
       unlinkSync4(path);
       result2.removed += 1;

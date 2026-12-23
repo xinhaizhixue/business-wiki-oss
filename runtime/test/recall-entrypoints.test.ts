@@ -155,3 +155,78 @@ test("fresh MCP exposes read-only recall tools without enabling write capabiliti
   assert.equal(tools.some(tool => tool.name === "business_wiki_remember"), false);
   assert.deepEqual(readFileSync(join(brain, "state", "wiki.db")), databaseBefore);
 });
+
+function addHit(store: Store, at: number, where = root): string {
+  const id = store.recordQuery({ query: "print proof", mode: "brief", cwd: where, filters: {},
+    resultSlugs: ["ink"], sourceIds: [], durationMs: 1 });
+  const db = store.connect();
+  try { db.prepare("UPDATE query_log SET created_at=? WHERE id=?").run(new Date(at).toISOString(), id); }
+  finally { db.close(); }
+  return id;
+}
+
+function correctionFile() {
+  const captured = hook("codex", "UserPromptSubmit", { prompt: "Correction: let the ink dry first" });
+  assert.equal(captured.status, 0, captured.stderr);
+  const folder = join(brain, "state", "event-spool");
+  const files = readdirSync(folder);
+  assert.equal(files.length, 1);
+  const path = join(folder, files[0]!);
+  return { path, event: JSON.parse(readFileSync(path, "utf8")) };
+}
+
+test("the prompt hook preserves milliseconds and feedback stays with the last earlier hit", () => {
+  const store = new Store(loadConfig(brain), { readOnly: false });
+  const { event } = correctionFile();
+  assert.match(event.created_at, /\.\d{3}Z$/);
+  const instant = Date.parse(event.created_at);
+  addHit(store, instant - 1100);
+  const wanted = addHit(store, instant - 1);
+  addHit(store, instant + 1);
+  addHit(store, instant, join(root, "neighbor"));
+  assert.equal(importEventSpool(store.config, store).inserted, 1);
+  assert.equal(store.eventBatchStats().count, 1);
+  const db = store.connect();
+  try {
+    const hits = db.prepare("SELECT query_id FROM query_feedback WHERE source='hook-auto'").all();
+    assert.deepEqual(hits.map(r => r.query_id), [wanted]);
+    assert.equal(db.prepare("SELECT created_at FROM events WHERE id=?").get(event.id)?.created_at, event.created_at);
+  } finally { db.close(); }
+});
+
+test("a feedback failure rolls back event insertion and retry records exactly one correction", () => {
+  const store = new Store(loadConfig(brain), { readOnly: false });
+  const { path, event } = correctionFile();
+  const instant = Date.parse(event.created_at);
+  const hit = addHit(store, instant - 2000);
+  const db = store.connect();
+  try {
+    db.exec("CREATE TRIGGER block_feedback BEFORE INSERT ON query_feedback BEGIN SELECT RAISE(ABORT, 'write interrupted'); END");
+    const failed = importEventSpool(store.config, store);
+    assert.equal(failed.remaining, 1);
+    assert.equal(failed.inserted, 0);
+    assert.equal(db.prepare("SELECT count(*) n FROM events").get()?.n, 0);
+    db.exec("DROP TRIGGER block_feedback");
+    assert.equal(importEventSpool(store.config, store).inserted, 1);
+    writeFileSync(path, JSON.stringify(event), { mode: 0o600 });
+    assert.equal(importEventSpool(store.config, store).replayed, 1);
+    assert.equal(db.prepare("SELECT count(*) n FROM events").get()?.n, 1);
+    assert.deepEqual(db.prepare("SELECT query_id FROM query_feedback").all().map(r => r.query_id), [hit]);
+  } finally { db.close(); }
+});
+
+test("second-precision captured events cannot mark a later hit in that second", () => {
+  const store = new Store(loadConfig(brain), { readOnly: false });
+  const { path, event } = correctionFile();
+  const timestamp = "2025-03-01T10:30:00+00:00";
+  const instant = Date.parse(timestamp);
+  const hit = addHit(store, instant - 1);
+  addHit(store, instant + 1);
+  writeFileSync(path, JSON.stringify({ ...event, created_at: timestamp }), { mode: 0o600 });
+  assert.equal(importEventSpool(store.config, store).inserted, 1);
+  const db = store.connect();
+  try {
+    assert.equal(db.prepare("SELECT query_id FROM query_feedback").get()?.query_id, hit);
+    assert.equal(db.prepare("SELECT created_at FROM events").get()?.created_at, timestamp);
+  } finally { db.close(); }
+});

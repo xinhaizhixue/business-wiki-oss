@@ -595,16 +595,22 @@ export class Store {
     }
     const database = this.connect();
     try {
-      const query = database.prepare("SELECT id, query FROM query_log WHERE id=?").get(queryId) as Row | undefined;
-      if (!query) throw new Error("unknown Business Wiki query trace");
-      const feedbackId = `feedback-${randomUUID().replaceAll("-", "").slice(0, 24)}`;
-      database
-        .prepare("INSERT INTO query_feedback(id, query_id, rating, note, source, created_at) VALUES(?, ?, ?, ?, ?, ?)")
-        .run(feedbackId, queryId, normalized, note.slice(0, 4000), source.slice(0, 80), new Date().toISOString());
-      return { feedback_id: feedbackId, query_id: queryId, query: text(query.query), rating: normalized };
+      return this.insertFeedback(database, queryId, normalized, note, source);
     } finally {
       this.release(database);
     }
+  }
+
+  private insertFeedback(
+    database: DatabaseSync, queryId: string, normalized: string, note: string, source: string,
+  ): Record<string, string> {
+    const query = database.prepare("SELECT id, query FROM query_log WHERE id=?").get(queryId) as Row | undefined;
+    if (!query) throw new Error("unknown Business Wiki query trace");
+    const feedbackId = `feedback-${randomUUID().replaceAll("-", "").slice(0, 24)}`;
+    database
+      .prepare("INSERT INTO query_feedback(id, query_id, rating, note, source, created_at) VALUES(?, ?, ?, ?, ?, ?)")
+      .run(feedbackId, queryId, normalized, note.slice(0, 4000), source.slice(0, 80), new Date().toISOString());
+    return { feedback_id: feedbackId, query_id: queryId, query: text(query.query), rating: normalized };
   }
 
   recordRunbookOutcome(
@@ -1300,7 +1306,7 @@ export class Store {
     payload: Record<string, unknown>;
     priority: number;
     created_at: string;
-  }): { inserted: boolean; event: typeof event } {
+  }, options: { localCorrection?: boolean } = {}): { inserted: boolean; event: typeof event } {
     if (this.readOnly) throw new Error("event import requires a writable Store");
     const payload = stableJson(event.payload);
     const database = this.connect();
@@ -1327,12 +1333,17 @@ export class Store {
           },
         };
       }
+      // The queue compares second-resolution UTC keys. Keep the captured instant for attribution.
+      const captured = Date.parse(event.created_at);
+      const available = captured <= Date.now() ? isoTimestamp(captured) : event.created_at;
       database
         .prepare(
           `INSERT INTO events(id,event_type,session_id,cwd,payload_json,priority,status,available_at,created_at)
            VALUES(?,?,?,?,?,?,'queued',?,?)`,
         )
-        .run(event.id, event.event_type, event.session_id ?? null, event.cwd, payload, event.priority, event.created_at, event.created_at);
+        .run(event.id, event.event_type, event.session_id ?? null, event.cwd, payload, event.priority, available, event.created_at);
+      // A failed feedback write must leave the spool retryable, including the event insert.
+      if (options.localCorrection) this.correctInTransaction(database, event.cwd, event.created_at);
       database.exec("COMMIT");
       return { inserted: true, event };
     } catch (error) {
@@ -1475,30 +1486,43 @@ export class Store {
     }
   }
 
-  markRecentQueryCorrected(cwd: string, correctedAt = isoTimestamp(Date.now())): Record<string, string> | null {
+  markRecentQueryCorrected(cwd: string, correctedAt = new Date().toISOString()): Record<string, string> | null {
     if (this.readOnly) throw new Error("query correction requires a writable Store");
+    const database = this.connect();
+    try {
+      database.exec("BEGIN IMMEDIATE");
+      const result = this.correctInTransaction(database, cwd, correctedAt);
+      database.exec("COMMIT");
+      return result;
+    } catch (error) {
+      try {
+        database.exec("ROLLBACK");
+      } catch {
+        // Preserve the original failure.
+      }
+      throw error;
+    } finally {
+      this.release(database);
+    }
+  }
+
+  private correctInTransaction(database: DatabaseSync, cwd: string, correctedAt: string): Record<string, string> | null {
     if (!cwd || !Number.isFinite(Date.parse(correctedAt))) return null;
     const eventTime = Date.parse(correctedAt);
     const cutoff = new Date(eventTime - 24 * 3_600_000).toISOString();
     const normalizedCwd = resolve(cwd);
-    const database = this.connect();
-    let row: Row | undefined;
-    try {
-      row = database
-        .prepare(
-          `SELECT q.id,q.query FROM query_log q
-           WHERE julianday(q.created_at) >= julianday(?) AND julianday(q.created_at) <= julianday(?) AND q.result_count > 0
-             AND q.cwd=?
-           ORDER BY julianday(q.created_at) DESC, q.rowid DESC LIMIT 1`,
-        )
-        .get(cutoff, new Date(eventTime).toISOString(), normalizedCwd.slice(0, 4096)) as Row | undefined;
-      // Repeated corrections must not walk backwards and label unrelated older queries.
-      if (row && database.prepare("SELECT 1 FROM query_feedback WHERE query_id=? AND source='hook-auto' LIMIT 1").get(text(row.id))) return null;
-    } finally {
-      this.release(database);
-    }
+    const row = database
+      .prepare(
+        `SELECT q.id,q.query FROM query_log q
+         WHERE julianday(q.created_at) >= julianday(?) AND julianday(q.created_at) <= julianday(?) AND q.result_count > 0
+           AND q.cwd=?
+         ORDER BY julianday(q.created_at) DESC, q.rowid DESC LIMIT 1`,
+      )
+      .get(cutoff, new Date(eventTime).toISOString(), normalizedCwd.slice(0, 4096)) as Row | undefined;
+    // Repeated corrections must not walk backwards and label unrelated older queries.
+    if (row && database.prepare("SELECT 1 FROM query_feedback WHERE query_id=? AND source='hook-auto' LIMIT 1").get(text(row.id))) return null;
     if (!row) return null;
-    return this.recordFeedback(text(row.id), "incorrect", "possible conversation correction; Wiki relevance requires review", "hook-auto");
+    return this.insertFeedback(database, text(row.id), "incorrect", "possible conversation correction; Wiki relevance requires review", "hook-auto");
   }
 
   sourceOrigins(sourceIds: string[]): Map<string, Array<Record<string, unknown>>> {

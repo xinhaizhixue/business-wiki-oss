@@ -216,7 +216,7 @@ export function captureHook(eventType: string, agent: string, managed = false): 
     payload: safePayload,
   };
   const eventId = `evt-${sha256(stableJson(material)).slice(0, 24)}`;
-  const createdAt = new Date().toISOString().replace(/\.\d{3}Z$/, "+00:00");
+  const createdAt = new Date().toISOString();
   const event = {
     id: eventId,
     ...material,

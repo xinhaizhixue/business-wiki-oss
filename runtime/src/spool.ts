@@ -193,8 +193,7 @@ export function importEventSpool(config: BusinessWikiConfig, store: Store): Reco
         result.removed += 1;
         continue;
       }
-      const imported = store.importSpooledEvent(event);
-      if (imported.inserted && directCorrection(imported.event)) store.markRecentQueryCorrected(imported.event.cwd, imported.event.created_at);
+      const imported = store.importSpooledEvent(event, { localCorrection: directCorrection(event) });
       writeEventRaw(config, imported.event);
       unlinkSync(path);
       result.removed += 1;
