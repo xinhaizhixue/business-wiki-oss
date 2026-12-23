@@ -46276,11 +46276,15 @@ var Store = class _Store {
     const database2 = this.connect();
     try {
       database2.exec("BEGIN IMMEDIATE");
-      const rows = database2.prepare("SELECT id,event_type,session_id,cwd,payload_json,priority,created_at FROM events WHERE id IN (?,?)").all(event.id, options2.alternateId ?? event.id);
+      const ids = [event.id, ...options2.alternateIds ?? [], ...options2.pendingIds ?? []];
+      if (ids.length > 14) throw new Error("unexpected event identity count");
+      const rows = database2.prepare(`SELECT id,event_type,session_id,cwd,payload_json,priority,created_at FROM events WHERE id IN (${ids.map(() => "?").join(",")})`).all(...ids);
       if (rows.length > 1) throw new Error("conflicting stored event identities");
       const row2 = rows[0];
       if (row2) {
-        const expected = [event.event_type, event.session_id ?? null, event.cwd, payload, event.priority];
+        const earlierStop = event.event_type === "Stop" && event.priority === 3 && options2.pendingIds?.includes(text3(row2.id));
+        const expectedPayload = earlierStop ? stableJson({ ...event.payload, _business_wiki_pending_correction: true }) : payload;
+        const expected = [event.event_type, event.session_id ?? null, event.cwd, expectedPayload, earlierStop ? 10 : event.priority];
         const actual = [text3(row2.event_type), row2.session_id == null ? null : text3(row2.session_id), text3(row2.cwd), text3(row2.payload_json), numberValue2(row2.priority)];
         if (stableJson(actual) !== stableJson(expected)) throw new Error(`event id collision or corrupt replay: ${event.id}`);
         database2.exec("COMMIT");
@@ -49949,20 +49953,32 @@ function directCorrection(event, payload) {
   const content = ["prompt", "user_prompt", "message", "text"].map((key2) => typeof payload[key2] === "string" ? payload[key2] : "").join("\n").toLocaleLowerCase();
   return CORRECTION_MARKERS.some((marker) => content.includes(marker));
 }
-function priorHookValue(value) {
-  if (Array.isArray(value)) return value.map(priorHookValue);
+var priorOrders = Intl.Collator.supportedLocalesOf(["en-US", "zh-Hans", "zh-Hant", "zh-Hant-HK", "ja-JP", "ko-KR"]).map((locale) => new Intl.Collator(locale).compare);
+function priorHookValue(value, compare) {
+  if (Array.isArray(value)) return value.map((item) => priorHookValue(item, compare));
   if (value && typeof value === "object") {
     return Object.fromEntries(
-      Object.entries(value).sort(([left], [right]) => left.localeCompare(right)).map(([key2, item]) => [key2, priorHookValue(item)])
+      Object.entries(value).sort(([left], [right]) => compare(left, right)).map(([key2, item]) => [key2, priorHookValue(item, compare)])
     );
   }
   return value;
 }
-function priorHookId(material) {
-  if (material.capture_schema_version !== 2 || material.event_type === "BusinessWikiRemember") return void 0;
+function hookIds(material) {
+  const canonical2 = `evt-${sha256(stableJson(material)).slice(0, 24)}`;
+  if (material.capture_schema_version !== 2 || material.event_type === "BusinessWikiRemember") return [canonical2];
   const agent = material.payload?._business_wiki_agent;
-  if (agent !== "codex" && agent !== "traex" && agent !== "claude") return void 0;
-  return `evt-${sha256(JSON.stringify(priorHookValue(material))).slice(0, 24)}`;
+  if (agent !== "codex" && agent !== "traex" && agent !== "claude") return [canonical2];
+  const result2 = /* @__PURE__ */ new Set([canonical2]);
+  for (const compare of priorOrders) {
+    const value = JSON.stringify(priorHookValue(material, compare));
+    result2.add(`evt-${sha256(value).slice(0, 24)}`);
+  }
+  return [...result2];
+}
+function identifiedTurn(event) {
+  const { turn_id, _business_wiki_agent: agent } = event.payload;
+  if (!event.session_id || typeof turn_id !== "string" || !turn_id || agent !== "codex" && agent !== "traex" && agent !== "claude") return null;
+  return sha256(stableJson({ agent, session_id: event.session_id, turn_id })).slice(0, 32);
 }
 
 // runtime/src/hook.ts
@@ -50297,16 +50313,16 @@ function captureHook(eventType, agent, managed = false) {
   } finally {
     closeSync4(descriptor);
   }
+  let linked = false;
   try {
     linkSync2(temporary, destination);
+    linked = true;
   } catch (error) {
     if (error.code !== "EEXIST") throw error;
   } finally {
     unlinkSync3(temporary);
   }
-  wakeCapturedEvent(join27(state3, "wakeup.signal"), `${createdAt} ${eventId}
-`);
-  if (directCorrection(eventType, original) && pendingMarker) {
+  if (directCorrection(eventType, original) && pendingMarker && (linked || !turn)) {
     createOnce(pendingMarker, `${createdAt}
 `);
   } else if (pendingCorrection && pendingMarker) {
@@ -50316,6 +50332,8 @@ function captureHook(eventType, agent, managed = false) {
       if (error.code !== "ENOENT") throw error;
     }
   }
+  wakeCapturedEvent(join27(state3, "wakeup.signal"), `${createdAt} ${eventId}
+`);
   emitRecallReminder(eventType);
   return 0;
 }
@@ -62261,10 +62279,9 @@ function validate2(config, path, value) {
     payload: event.payload
   };
   if (event.capture_schema_version !== void 0) material.capture_schema_version = event.capture_schema_version;
-  const expectedId = `evt-${sha256(stableJson(material)).slice(0, 24)}`;
-  const prior = priorHookId(material);
-  const legacy = prior !== void 0 && event.id === prior && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00$/.test(event.created_at);
-  if (event.id !== expectedId && !legacy || path.split("/").at(-1) !== `${event.id}.json`) {
+  const ids = hookIds(material);
+  const legacy = ids.includes(event.id) && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00$/.test(event.created_at);
+  if (event.id !== ids[0] && !legacy || path.split("/").at(-1) !== `${event.id}.json`) {
     throw new Error("spool event identity mismatch");
   }
   const capture = config.capture;
@@ -62275,8 +62292,40 @@ function validate2(config, path, value) {
   if (event.priority !== expectedPriority(event)) throw new Error("spool event priority mismatch");
   if (!Number.isFinite(Date.parse(event.created_at)) || !/^\d{4}-\d{2}/.test(event.created_at)) throw new Error("invalid spool creation time");
   if (!pathContains(config._workspace_root, resolve19(event.cwd))) throw new Error("spool cwd is outside workspace");
-  const alternateId = event.id === expectedId ? prior : expectedId;
-  return alternateId && alternateId !== event.id ? { event, alternateId } : { event };
+  const repeatedStop = event.event_type === "Stop" && event.priority === 3 && event.capture_schema_version === 2 && !Object.hasOwn(event.payload, "_business_wiki_pending_correction") && identifiedTurn(event);
+  const pendingIds = repeatedStop ? hookIds({ ...material, payload: { ...event.payload, _business_wiki_pending_correction: true } }) : [];
+  return { event, alternateIds: ids.filter((id2) => id2 !== event.id), pendingIds };
+}
+function retireDuplicateMarker(config, store, event, first2) {
+  const key2 = identifiedTurn(event);
+  if (!key2 || event.capture_schema_version !== 2 || Date.parse(first2) >= Date.parse(event.created_at) || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(event.created_at)) return;
+  const dir = join30(config._brain_home, "state", "pending-corrections");
+  const path = join30(dir, key2 + ".marker");
+  const info = lstatSync21(dir, { throwIfNoEntry: false });
+  if (!info?.isDirectory() || (info.mode & 63) !== 0 || info.uid !== process.getuid?.()) return;
+  const marker = lstatSync21(path, { throwIfNoEntry: false });
+  if (!marker?.isFile() || marker.uid !== info.uid || marker.nlink !== 1 || (marker.mode & 63) !== 0 || marker.size > 128) return;
+  const db = store.connect();
+  try {
+    const terminal = db.prepare(
+      `SELECT 1 FROM events WHERE event_type IN ('Stop', 'SessionEnd') AND session_id=? AND cwd=? AND priority=10
+         AND (event_type='SessionEnd' OR json_extract(payload_json,'$._business_wiki_pending_correction')=1)
+         AND json_extract(payload_json,'$._business_wiki_agent')=? AND json_extract(payload_json,'$.turn_id')=?
+         AND julianday(created_at) BETWEEN julianday(?) AND julianday(?) LIMIT 1`
+    ).get(event.session_id, event.cwd, String(event.payload._business_wiki_agent), String(event.payload.turn_id), first2, event.created_at);
+    if (!terminal) return;
+  } finally {
+    store.release(db);
+  }
+  const fd = openSync5(path, constants4.O_RDONLY | (constants4.O_NOFOLLOW ?? 0));
+  try {
+    const opened = fstatSync2(fd);
+    if (opened.dev !== marker.dev || opened.ino !== marker.ino || opened.size > 128 || readFileSync27(fd, "utf8") !== event.created_at + "\n") return;
+    const now = lstatSync21(path, { throwIfNoEntry: false });
+    if (now?.ino === marker.ino && now.dev === marker.dev && now.ctimeMs === marker.ctimeMs && now.nlink === 1) unlinkSync4(path);
+  } finally {
+    closeSync5(fd);
+  }
 }
 function pendingSpoolCount(config) {
   return readdirSync7(secureDirectory(config)).filter((name) => EVENT_FILE.test(name)).length;
@@ -62294,9 +62343,11 @@ function importEventSpool(config, store) {
   const result2 = { found: 0, inserted: 0, replayed: 0, removed: 0, errors: [], remembered: [] };
   const capture = config.capture;
   const maximum = Number(capture?.max_event_bytes ?? 524288) * 6 + 16 * 1024;
-  for (const name of readdirSync7(directory).sort()) {
+  const names = readdirSync7(directory).sort();
+  const deferred = /* @__PURE__ */ new Set();
+  for (const name of names) {
     if (!EVENT_FILE.test(name)) continue;
-    result2.found += 1;
+    if (!deferred.has(name)) result2.found += 1;
     const path = join30(directory, name);
     try {
       const descriptor = openSync5(path, constants4.O_RDONLY | (constants4.O_NOFOLLOW ?? 0));
@@ -62308,7 +62359,7 @@ function importEventSpool(config, store) {
         closeSync5(descriptor);
       }
       if (data.length > Math.max(maximum, MAX_REMEMBER_BYTES * 6 + 16 * 1024)) throw new Error("spool record exceeds size limit");
-      const { event, alternateId } = validate2(config, path, JSON.parse(data.toString("utf8")));
+      const { event, alternateIds, pendingIds } = validate2(config, path, JSON.parse(data.toString("utf8")));
       if (event.event_type !== REMEMBER_EVENT && data.length > maximum) throw new Error("spool record exceeds size limit");
       if (event.event_type === REMEMBER_EVENT) {
         const payload = rememberedPayload(event);
@@ -62320,10 +62371,15 @@ function importEventSpool(config, store) {
         result2.removed += 1;
         continue;
       }
-      const imported = store.importSpooledEvent(event, {
-        localCorrection: directCorrection(event.event_type, event.payload),
-        ...alternateId ? { alternateId } : {}
-      });
+      if (pendingIds.some((id2) => existsSync23(join30(directory, id2 + ".json")))) {
+        if (deferred.has(name)) throw new Error("matching priority Stop has not been verified");
+        deferred.add(name);
+        names.push(name);
+        continue;
+      }
+      const localCorrection = directCorrection(event.event_type, event.payload);
+      const imported = store.importSpooledEvent(event, { localCorrection, alternateIds, pendingIds });
+      if (!imported.inserted && localCorrection) retireDuplicateMarker(config, store, event, imported.event.created_at);
       writeEventRaw(config, imported.event);
       unlinkSync4(path);
       result2.removed += 1;

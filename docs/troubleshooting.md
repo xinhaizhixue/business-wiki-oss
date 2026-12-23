@@ -36,7 +36,7 @@ If a scheduler file has changed, save a copy and check the workspace, job name a
 
 ## A captured event reports an identity mismatch
 
-Keep the pending file and back up your library. Do not edit the event ID, timestamp, payload or file name. In 0.9.17, new Hooks and the Worker use the same key order. A normal retry also checks the original format of older v2 Hook events against the current locale. If an older event with mixed-case or non-ASCII metadata came from a different locale, retry with the original locale on a protected copy. A failed verification leaves the event pending. If the mismatch persists, retain both the original file and the database for investigation. Share only a synthetic reproduction.
+Keep the pending file and back up your library. Do not edit the event ID, timestamp, payload or file name. In 0.9.17, new Hooks and the Worker use the same key order. When checking earlier v2 Hook events, the Worker tries a fixed set of key orders used in English, Simplified and Traditional Chinese, Japanese and Korean, independent of its current language. Unrecognized events stay pending. If the mismatch persists, retain both the original file and the database for investigation. Share only a synthetic reproduction.
 
 ## Browser, network or authorization errors
 

@@ -197,15 +197,16 @@ export function captureHook(eventType: string, agent: string, managed = false): 
   } finally {
     closeSync(descriptor);
   }
+  let linked = false;
   try {
     linkSync(temporary, destination);
+    linked = true;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
   } finally {
     unlinkSync(temporary);
   }
-  wakeCapturedEvent(join(state, "wakeup.signal"), `${createdAt} ${eventId}\n`);
-  if (directCorrection(eventType, original) && pendingMarker) {
+  if (directCorrection(eventType, original) && pendingMarker && (linked || !turn)) {
     createOnce(pendingMarker, `${createdAt}\n`);
   } else if (pendingCorrection && pendingMarker) {
     try {
@@ -214,6 +215,7 @@ export function captureHook(eventType: string, agent: string, managed = false): 
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
   }
+  wakeCapturedEvent(join(state, "wakeup.signal"), `${createdAt} ${eventId}\n`);
   emitRecallReminder(eventType);
   return 0;
 }

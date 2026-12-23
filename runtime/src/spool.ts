@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 
 import type { BusinessWikiConfig } from "./contracts.js";
 import { pathContains } from "./config.js";
-import { directCorrection, priorHookId } from "./capture-identity.js";
+import { directCorrection, hookIds, identifiedTurn } from "./capture-identity.js";
 import { Store } from "./store.js";
 import { atomicWrite, sha256, stableJson } from "./util.js";
 import { remember } from "./sources.js";
@@ -90,7 +90,7 @@ function expectedPriority(event: SpooledEvent): number {
   return 1;
 }
 
-function validate(config: BusinessWikiConfig, path: string, value: unknown): { event: SpooledEvent; alternateId?: string } {
+function validate(config: BusinessWikiConfig, path: string, value: unknown): { event: SpooledEvent; alternateIds: string[]; pendingIds: string[] } {
   const metadata = lstatSync(path);
   if (!metadata.isFile() || metadata.isSymbolicLink() || (metadata.mode & 0o077) !== 0) {
     throw new Error(`unsafe spool file permissions: ${path}`);
@@ -123,10 +123,9 @@ function validate(config: BusinessWikiConfig, path: string, value: unknown): { e
     payload: event.payload,
   };
   if (event.capture_schema_version !== undefined) material.capture_schema_version = event.capture_schema_version;
-  const expectedId = `evt-${sha256(stableJson(material)).slice(0, 24)}`;
-  const prior = priorHookId(material);
-  const legacy = prior !== undefined && event.id === prior && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00$/.test(event.created_at);
-  if ((event.id !== expectedId && !legacy) || path.split("/").at(-1) !== `${event.id}.json`) {
+  const ids = hookIds(material);
+  const legacy = ids.includes(event.id) && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00$/.test(event.created_at);
+  if ((event.id !== ids[0] && !legacy) || path.split("/").at(-1) !== `${event.id}.json`) {
     throw new Error("spool event identity mismatch");
   }
   const capture = config.capture as { enabled_events?: unknown } | undefined;
@@ -137,8 +136,44 @@ function validate(config: BusinessWikiConfig, path: string, value: unknown): { e
   if (event.priority !== expectedPriority(event)) throw new Error("spool event priority mismatch");
   if (!Number.isFinite(Date.parse(event.created_at)) || !/^\d{4}-\d{2}/.test(event.created_at)) throw new Error("invalid spool creation time");
   if (!pathContains(config._workspace_root, resolve(event.cwd))) throw new Error("spool cwd is outside workspace");
-  const alternateId = event.id === expectedId ? prior : expectedId;
-  return alternateId && alternateId !== event.id ? { event, alternateId } : { event };
+  const repeatedStop = event.event_type === "Stop" && event.priority === 3 && event.capture_schema_version === 2 &&
+    !Object.hasOwn(event.payload, "_business_wiki_pending_correction") && identifiedTurn(event);
+  const pendingIds = repeatedStop
+    ? hookIds({...material, payload: {...event.payload, _business_wiki_pending_correction:true}})
+    : [];
+  return { event, alternateIds: ids.filter(id => id !== event.id), pendingIds };
+}
+
+// Only the marker created by this exact duplicate prompt is eligible. A prior
+// correction, an ambiguous session-only event or another turn stays pending.
+function retireDuplicateMarker(config: BusinessWikiConfig, store: Store, event: SpooledEvent, first: string): void {
+  const key = identifiedTurn(event);
+  if (!key || event.capture_schema_version !== 2 || Date.parse(first) >= Date.parse(event.created_at) ||
+      !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(event.created_at)) return;
+  const dir = join(config._brain_home, "state", "pending-corrections");
+  const path = join(dir, key + ".marker");
+  const info = lstatSync(dir, {throwIfNoEntry:false});
+  if (!info?.isDirectory() || (info.mode & 0o077) !== 0 || info.uid !== process.getuid?.()) return;
+  const marker = lstatSync(path, {throwIfNoEntry:false});
+  if (!marker?.isFile() || marker.uid !== info.uid || marker.nlink !== 1 || (marker.mode & 0o077) !== 0 || marker.size > 128) return;
+  const db = store.connect();
+  try {
+    const terminal = db.prepare(
+      `SELECT 1 FROM events WHERE event_type IN ('Stop', 'SessionEnd') AND session_id=? AND cwd=? AND priority=10
+         AND (event_type='SessionEnd' OR json_extract(payload_json,'$._business_wiki_pending_correction')=1)
+         AND json_extract(payload_json,'$._business_wiki_agent')=? AND json_extract(payload_json,'$.turn_id')=?
+         AND julianday(created_at) BETWEEN julianday(?) AND julianday(?) LIMIT 1`,
+    ).get(event.session_id!,event.cwd,String(event.payload._business_wiki_agent),String(event.payload.turn_id),first,event.created_at);
+    if (!terminal) return;
+  } finally { store.release(db); }
+  const fd = openSync(path,constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  try {
+    const opened = fstatSync(fd);
+    if (opened.dev !== marker.dev || opened.ino !== marker.ino || opened.size > 128 ||
+        readFileSync(fd,"utf8") !== event.created_at + "\n") return;
+    const now = lstatSync(path,{throwIfNoEntry:false});
+    if (now?.ino === marker.ino && now.dev === marker.dev && now.ctimeMs === marker.ctimeMs && now.nlink === 1) unlinkSync(path);
+  } finally { closeSync(fd); }
 }
 
 export function pendingSpoolCount(config: BusinessWikiConfig): number {
@@ -166,9 +201,11 @@ export function importEventSpool(config: BusinessWikiConfig, store: Store): Reco
   } = { found: 0, inserted: 0, replayed: 0, removed: 0, errors: [], remembered: [] };
   const capture = config.capture as { max_event_bytes?: unknown } | undefined;
   const maximum = Number(capture?.max_event_bytes ?? 524_288) * 6 + 16 * 1024;
-  for (const name of readdirSync(directory).sort()) {
+  const names = readdirSync(directory).sort();
+  const deferred = new Set<string>();
+  for (const name of names) {
     if (!EVENT_FILE.test(name)) continue;
-    result.found += 1;
+    if (!deferred.has(name)) result.found += 1;
     const path = join(directory, name);
     try {
       const descriptor = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
@@ -180,7 +217,7 @@ export function importEventSpool(config: BusinessWikiConfig, store: Store): Reco
         closeSync(descriptor);
       }
       if (data.length > Math.max(maximum, MAX_REMEMBER_BYTES * 6 + 16 * 1024)) throw new Error("spool record exceeds size limit");
-      const { event, alternateId } = validate(config, path, JSON.parse(data.toString("utf8")));
+      const { event, alternateIds, pendingIds } = validate(config, path, JSON.parse(data.toString("utf8")));
       if (event.event_type !== REMEMBER_EVENT && data.length > maximum) throw new Error("spool record exceeds size limit");
       if (event.event_type === REMEMBER_EVENT) {
         const payload = rememberedPayload(event);
@@ -191,10 +228,17 @@ export function importEventSpool(config: BusinessWikiConfig, store: Store): Reco
         result.removed += 1;
         continue;
       }
-      const imported = store.importSpooledEvent(event, {
-        localCorrection: directCorrection(event.event_type, event.payload),
-        ...(alternateId ? { alternateId } : {}),
-      });
+      // A retry may have lost its priority hint because the first Stop already
+      // consumed the marker. Import the verified priority record first.
+      if (pendingIds.some(id => existsSync(join(directory,id + ".json")))) {
+        if (deferred.has(name)) throw new Error("matching priority Stop has not been verified");
+        deferred.add(name);
+        names.push(name);
+        continue;
+      }
+      const localCorrection = directCorrection(event.event_type, event.payload);
+      const imported = store.importSpooledEvent(event, {localCorrection, alternateIds, pendingIds});
+      if (!imported.inserted && localCorrection) retireDuplicateMarker(config,store,event,imported.event.created_at);
       writeEventRaw(config, imported.event);
       unlinkSync(path);
       result.removed += 1;

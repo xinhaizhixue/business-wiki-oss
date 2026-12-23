@@ -1321,7 +1321,7 @@ export class Store {
     payload: Record<string, unknown>;
     priority: number;
     created_at: string;
-  }, options: { localCorrection?: boolean; alternateId?: string } = {}): { inserted: boolean; event: typeof event } {
+  }, options: { localCorrection?: boolean; alternateIds?: string[]; pendingIds?: string[] } = {}): { inserted: boolean; event: typeof event } {
     if (this.readOnly) throw new Error("event import requires a writable Store");
     const payload = stableJson(event.payload);
     const database = this.connect();
@@ -1329,13 +1329,17 @@ export class Store {
       database.exec("BEGIN IMMEDIATE");
       // Preserve the first native receipt across older and current v2 encodings.
       // Both the lookup and the full material comparison run under the write lock.
+      const ids = [event.id, ...options.alternateIds ?? [], ...options.pendingIds ?? []];
+      if (ids.length > 14) throw new Error("unexpected event identity count");
       const rows = database
-        .prepare("SELECT id,event_type,session_id,cwd,payload_json,priority,created_at FROM events WHERE id IN (?,?)")
-        .all(event.id, options.alternateId ?? event.id) as Row[];
+        .prepare(`SELECT id,event_type,session_id,cwd,payload_json,priority,created_at FROM events WHERE id IN (${ids.map(() => "?").join(",")})`)
+        .all(...ids) as Row[];
       if (rows.length > 1) throw new Error("conflicting stored event identities");
       const row = rows[0];
       if (row) {
-        const expected = [event.event_type, event.session_id ?? null, event.cwd, payload, event.priority];
+        const earlierStop = event.event_type === "Stop" && event.priority === 3 && options.pendingIds?.includes(text(row.id));
+        const expectedPayload = earlierStop ? stableJson({...event.payload, _business_wiki_pending_correction:true}) : payload;
+        const expected = [event.event_type, event.session_id ?? null, event.cwd, expectedPayload, earlierStop ? 10 : event.priority];
         const actual = [text(row.event_type), row.session_id == null ? null : text(row.session_id), text(row.cwd), text(row.payload_json), numberValue(row.priority)];
         if (stableJson(actual) !== stableJson(expected)) throw new Error(`event id collision or corrupt replay: ${event.id}`);
         database.exec("COMMIT");
