@@ -183,6 +183,10 @@ business-wiki-oss agent
 
 检查输出中的 `configured` 为 `traex`、`allowed` 只有 `traex`、`fallback_allowed` 为 `false`。已有角色单独指定了模型时，先核对 `models.traex` 的逐角色说明。模型别名不一定代表实际服务端模型。工具不可用时保留任务，等候重试。切换后台工具不会重装前台钩子、技能或定时任务。
 
+继承 TraeX 默认模型时，`models.traex.effective_model` 保留配置中的模型名。如果同一提供方的本机模型目录能把完整别名唯一对应到调用标识，`models.traex.catalog_model` 会列出该标识。显式指定的模型和角色设置优先。目录缺失或有歧义时由 TraeX 自行解析，不会猜测替代模型。
+
+如遇会话启动时无法解析模型元数据，请在 Worker 所使用的环境中核对 `traex models --json` 和 `business-wiki-oss agent`。不要公开这些命令的详细输出。若启动失败时原生目录刚好刷新，Worker 可在原有权限和调用预算内用新标识重试一次。
+
 只有明确选择 `auto` 时，后台才会按 TraeX、Codex、Claude 的顺序尝试可用的适配器。多库环境要为每个库单独设置。
 
 ```bash

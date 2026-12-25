@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 
 import type { BusinessWikiConfig } from "./contracts.js";
+import { inheritedTraexModel } from "./traex-model.js";
 import { atomicWrite, refreshWakeSignal, utcNow } from "./util.js";
 
 type JsonObject = Record<string, unknown>;
@@ -199,7 +200,8 @@ export function agentModelSelection(
     return { candidates: [validateAgentModel(userModel)], mode: "inherit", source: "user-config", configured_model: "", effective_model: userModel, model_provider: provider || "openai", user_config_path: String(defaults.config_path) };
   }
   if (adapter === "traex" && userModel) {
-    return { candidates: ["default"], mode: "inherit", source: "user-config", configured_model: "", effective_model: userModel, model_provider: provider, user_config_path: String(defaults.config_path) };
+    const model = inheritedTraexModel(String(defaults.config_path), userModel, provider);
+    return { candidates: [model ?? "default"], mode: "inherit", source: "user-config", configured_model: "", effective_model: userModel, model_provider: provider, user_config_path: String(defaults.config_path) };
   }
   const catalogDefault = adapter === "codex" ? codexCatalogDefault(environment) : "";
   return { candidates: ["default"], mode: "inherit", source: "agent-default", configured_model: "", effective_model: userModel || catalogDefault || "default", model_provider: provider || (adapter === "codex" ? "openai" : ""), user_config_path: String(defaults.config_path) };
@@ -215,6 +217,8 @@ export function agentModelStatus(config: BusinessWikiConfig, adapter: AgentAdapt
     source: primary.source,
     configured_model: primary.configured_model,
     effective_model: primary.effective_model,
+    ...(adapter === "traex" && primary.mode === "inherit" && primary.candidates[0] !== "default"
+      ? { catalog_model: primary.candidates[0] } : {}),
     model_provider: primary.model_provider,
     user_config_detected: primary.source === "user-config",
     available_models: catalogModels(adapter, environment),

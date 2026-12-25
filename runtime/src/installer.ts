@@ -735,7 +735,9 @@ export async function installInstance(
     ...(skillDirectory ? { skill_directory: skillDirectory } : {}),
     desktop,
     hooks,
-    skills,
+    // An updater can run from a disposable, verified package checkout.
+    // Record the same bundled files in the installed machine resources.
+    skills: skills.map(entry => ({ ...entry, source: join(String(launcher.resources), "skill") })),
     registration,
     scheduler,
   };

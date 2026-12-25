@@ -54,6 +54,12 @@ test("one frontend can be shared without enabling capture in CLI-only workspaces
   writeFileSync(hooks, JSON.stringify(existing), { mode: 0o600 });
   for (const w of [a,b]) await installInstance(w, { scheduler: "manual", frontends: "claude" });
   await installInstance(c, { scheduler: "manual", frontends: "none" });
+  for (const config of [a, b]) {
+    const manifest = JSON.parse(readFileSync(join(config._brain_home, "state", "install.json"), "utf8"));
+    const skill = manifest.skills.find((item: { target: string }) => item.target === dirname(guide));
+    assert.equal(skill.source, join(home, "managed", "runtime", "resources", "skill"));
+    assert.deepEqual(readFileSync(join(skill.source, "SKILL.md")), readFileSync(guide));
+  }
   const command = JSON.parse(readFileSync(hooks,"utf8")).hooks.UserPromptSubmit[1].hooks[0].command;
   assert.match(command,/ --agent claude --managed$/);
   for (const w of [a,c]) {

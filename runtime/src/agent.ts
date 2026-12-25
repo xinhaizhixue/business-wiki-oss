@@ -1,4 +1,5 @@
 import { disabledTraexServers, privateTraexDirectory } from "./traex-isolation.js";
+import { rejectedTraexModel, TraexMetadataUnavailable } from "./traex-model.js";
 import { readCodexRoute } from "./codex-route.js";
 import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
@@ -344,7 +345,8 @@ export class AgentRunner {
         catch (error) { route = error instanceof Error ? error : new Error("Invalid Codex route"); }
       }
       const environmentPolicy = agentEnvironmentCachePolicy(this.config, selected);
-      const candidates = modelSelection.candidates;
+      const candidates = [...modelSelection.candidates];
+      const inheritsTraex = selected === "traex" && modelSelection.mode === "inherit" && modelSelection.source === "user-config";
       const cacheKey = sha256(
         JSON.stringify({ selected, role, modelSelection, route: route instanceof Error ? "invalid" : route?.overrides, environment: environmentPolicy.fingerprint, prompt: sha256(inputPrompt), schema: sha256(readFileSync(schemaPath)), images: imageValues }),
       );
@@ -369,7 +371,7 @@ export class AgentRunner {
           // A user may revoke permission while waiting for a previous attempt.
           options.beforeAttempt?.();
           const receipt: AgentAttempt = { schemaName, startedAt: Date.now(), source: modelSelection.source,
-            alias: model === "default" ? modelSelection.effective_model : model, ...(options.trace ? { trace: options.trace } : {}) };
+            alias: model === "default" || inheritsTraex ? modelSelection.effective_model : model, ...(options.trace ? { trace: options.trace } : {}) };
           let previousResponse: JsonObject | undefined;
           let validationStarted = false;
           try {
@@ -399,7 +401,9 @@ export class AgentRunner {
             this.recordAttemptValidation(receipt, options.validate ? "passed" : "not-requested");
             recordProviderResult(this.config, selected, null);
             this.recordHealth(role, selected, model, null, undefined, receipt);
-            if (!options.fresh && !environmentPolicy.dynamic && !options.sensitive && options.validate) {
+            // A refreshed catalog can change the invocation ID after key selection.
+            if (candidates.length === modelSelection.candidates.length &&
+                !options.fresh && !environmentPolicy.dynamic && !options.sensitive && options.validate) {
               writeFileSync(
                 cachePath,
                 `${JSON.stringify({ format: 1, provider: selected, role, model, model_source: modelSelection.source, created_at: new Date().toISOString(), response }, null, 2)}\n`,
@@ -429,6 +433,21 @@ export class AgentRunner {
             const detail = (invalid ? "Agent output validation failed: " : "") + message.replaceAll(" | ", " ｜ ");
             failures.push(`${selected}/${model}${attempt > 0 ? `#${attempt + 1}` : ""}: ${detail}`);
             this.recordAttemptValidation(receipt, invalid ? "failed" : "not-run", error);
+            // A first launch can populate or rotate the native catalog. Only a
+            // rejected thread start permits one retry of the same inherited
+            // identity. The new attempt repeats permission and budget checks.
+            if (inheritsTraex && candidates.length === 1 && attempt === 0 && !validationStarted &&
+                error instanceof TraexMetadataUnavailable) {
+              const current = agentModelSelection(this.config, selected, role);
+              const next = current.candidates[0];
+              if (next && next !== "default" && next !== model && current.mode === "inherit" &&
+                  current.effective_model === modelSelection.effective_model &&
+                  current.model_provider === modelSelection.model_provider &&
+                  current.user_config_path === modelSelection.user_config_path) {
+                candidates.push(next);
+                continue modelLoop;
+              }
+            }
             recordProviderResult(this.config, selected, category);
             this.recordHealth(role, selected, model, message, category, receipt);
             if (category === "response-schema-invalid" || category === "provider-transient") break modelLoop;
@@ -678,7 +697,13 @@ export class AgentRunner {
       )}\n`,
       { mode: 0o600 },
     );
-    if (result.status !== 0) throw new Error(failureSummary);
+    if (result.status !== 0) {
+      if (selected === "traex" && !result.signal && !result.stdout.trim() && !existsSync(outputPath) &&
+          rejectedTraexModel(result.stderr, model === "default" ? receipt.alias : model)) {
+        throw new TraexMetadataUnavailable(failureSummary);
+      }
+      throw new Error(failureSummary);
+    }
     if (selected === "claude") {
       const envelope = images.length > 0
         ? result.stdout.trim().split(/\r?\n/).filter(Boolean).map((line) => parseAgentOutput(line)).reverse().find((value) => value.type === "result")

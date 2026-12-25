@@ -28,6 +28,10 @@ If you see a repository identity error, run `git -C "$PWD" status --short` in th
 
 ## The Agent is missing or uses another model
 
+If TraeX reports that model metadata could not be resolved during thread startup, compare `traex models --json` with `business-wiki-oss agent` in the Worker's environment. Keep the output private. In inherited mode, `models.traex.effective_model` retains your configured name. When the native catalog identifies a unique invocation ID for that exact qualified alias and provider, `models.traex.catalog_model` shows the ID used for the request.
+
+If the catalog is missing or ambiguous, TraeX resolves its own default. Check the active profile and refresh the catalog with the native client. Your explicit Wiki model or per-role selection still takes precedence. Failed work stays in the queue during the provider cooldown. After the next Worker run, check the validation result, publication and queue status separately.
+
 Check the actual executable and version in the same environment that runs the Worker. A graphical application and a user service may have different paths. Inspect `agent`, `agent env status` and the active native profile. Pin a provider before a real probe. Check the failed role and exact provider in `probe-models`, even if some roles work. Keep endpoints and credentials out of issue reports. See [Agents](agents.md).
 
 后台进程可能找不到交互终端的命令或代理。请核对适配器、前后台环境、原生授权和实际模型。自定义 Codex 服务优先使用 `env_key` 或 `env_http_headers`。服务配置不受支持时请修正选路后再探测。

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.18-rc.1
+
+- Background compilation can now use a TraeX default that appears under a different ID in its native model catalog. The Worker resolves an exact qualified alias on the same provider and leaves explicit model choices unchanged.
+- If TraeX refreshes its catalog while rejecting a thread start, the Worker may retry once with the updated ID. The retry checks permissions again and counts against the original request budget.
+- Skill installation records now point to the installed resources so they stay valid after the update package is removed.
+
 ## [0.9.17](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v0.9.17)
 
 - Task briefs keep workspace rules and explicit dependencies while filtering out instructions and action aliases from unrelated projects. Component exclusions apply to each selected target.
