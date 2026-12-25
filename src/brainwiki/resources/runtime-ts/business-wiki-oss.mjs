@@ -37817,7 +37817,7 @@ var require_png = __commonJS({
 });
 
 // runtime/src/version.ts
-var VERSION = "0.9.18-rc.1";
+var VERSION = "0.9.18";
 
 // runtime/src/local-instance.ts
 import { lstatSync } from "node:fs";
