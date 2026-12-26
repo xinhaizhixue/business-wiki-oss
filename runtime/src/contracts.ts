@@ -69,6 +69,8 @@ export interface PageRecord {
   content_hash: string;
   freshness: "fresh" | "stale" | "unknown";
   freshness_requires_review?: boolean;
+  /** Scoped reading advice. Never changes a published assertion or its status. */
+  review?: { kind: "superseded" | "conflict" | "other_scope" | "pending_correction" | "ambiguous"; claim?: number; possible?: boolean; related?: string[] };
   storage_tier: "hot" | "warm" | "cold";
   score: number;
   retrieval_signals: Record<string, string | number>;
@@ -114,7 +116,23 @@ export interface SourcePassage {
   score: number;
 }
 
+/** A bounded comparison of visible search hits. Relations are directional.
+ * Distinct means different original records, not proven independence. */
+export interface EvidenceComparison {
+  observations: Array<{
+    text: string;
+    validity_scope: string;
+    conditions: string[];
+    state: "supported" | "check";
+    cases: Array<{ slug: string; source_id: string; locator: string }>;
+  }>;
+  relations: Array<{ from: string; to: string; kind: "requires" | "supersedes" | "conflicts" | "link" }>;
+  check_first: string[];
+  causality: "not_inferred";
+}
+
 export interface SearchResult {
+  comparison?: EvidenceComparison;
   project_choices?: string[];
   query: string;
   pages: PageRecord[];

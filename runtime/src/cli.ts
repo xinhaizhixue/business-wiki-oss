@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { readerPage } from "./corrections.js";
 import { VERSION } from "./version.js";
 import { assertLocalInstance, assertLocalTarget, LOCAL_TARGET_ERROR } from "./local-instance.js";
 import { isSharedAgentSession } from "./lark-native-provider.js";
@@ -13,7 +14,7 @@ import { queryOptions, queryOutput } from "./query-contract.js";
 import type { BusinessWikiConfig, SearchFilters } from "./contracts.js";
 import { captureHook } from "./hook.js";
 import { serveMcp } from "./mcp.js";
-import { remember } from "./sources.js";
+import { proposeCorrection, remember } from "./sources.js";
 import { queueRemember } from "./spool.js";
 import { addPath, addText, addUrl, ingestExternalText } from "./ingest.js";
 import { Store } from "./store.js";
@@ -103,6 +104,7 @@ const TYPESCRIPT_COMMANDS = new Set([
   "feedback",
   "hook",
   "remember",
+  "correct",
   "digest",
   "runbook",
   "mcp",
@@ -221,6 +223,7 @@ function positional(args: string[]): string[] {
     "--outcome",
     "--url",
     "--text",
+    "--claim",
     "--source-uri",
     "--source-version",
     "--file",
@@ -306,7 +309,7 @@ function help(command?: string): void {
     "probe-models": "business-wiki-oss probe-models (calls the selected provider for each configured role)",
     connector: "business-wiki-oss connector list | run --id ID",
     digest: "business-wiki-oss digest [--days N] [--json]",
-    feedback: "business-wiki-oss feedback --query-id ID --rating useful|unhelpful|outdated|incorrect [--note TEXT]",
+    feedback: "business-wiki-oss feedback --query-id ID --rating useful|partial|unhelpful|misled|unknown|outdated|incorrect [--note TEXT]",
     freshness: "business-wiki-oss freshness (refresh claim validity checks)",
     runbook: "business-wiki-oss runbook list | suggest QUERY [--limit N] | record --page SLUG --outcome success|failure|partial|cancelled [--environment NAME] [--note TEXT]",
     delete: "business-wiki-oss delete --source ID [--apply] (preview first)",
@@ -322,6 +325,7 @@ function help(command?: string): void {
     "ingest-external": "business-wiki-oss ingest-external --stdin|--file FILE --source-uri URI --title TITLE [--allow-plaintext]",
     "import-lark-doc": "business-wiki-oss import-lark-doc URL [--title TITLE] [--allow-plaintext]",
     remember: "business-wiki-oss remember [TEXT | --stdin] --title TITLE [--kind KIND] [--allow-plaintext] [--queue]",
+    correct: "business-wiki-oss correct SLUG --stdin [--revision CONTENT_HASH] [--claim N]  (1-based, review required)",
     work: "business-wiki-oss work [--force] [--no-health] [--max-rounds N] [--receipt]",
     queue: "business-wiki-oss queue triage --plan|--run [--apply] [--enable] [--reconsider] [--limit N] [--max-chars N] [--provider auto|traex|codex|claude] | queue compile --run [--limit N] [--provider auto|traex|codex|claude] | queue replay --event ID [--plan|--run] [--max-windows N] [--offset N] [--expected-sha256 HASH] [--provider auto|traex|codex|claude]",
     doctor: "business-wiki-oss doctor [--repair] [--repair-knowledge] [--semantic|--deep] [--fresh]",
@@ -527,7 +531,7 @@ async function main(): Promise<number> {
       printJson(sourcePages(new Store(config), sourcePageArguments(parsed.commandArgs.slice(1)), parsed.registeredCwd ?? process.cwd()));
     }
     else if (action === "page") {
-      const page = new Store(config).wikiPage(parsed.commandArgs[1] ?? "");
+      const page = readerPage(new Store(config), parsed.commandArgs[1] ?? "");
       if (!page) throw new Error("context page requires an existing page slug");
       printJson(page);
       track("page",page.slug);
@@ -1125,6 +1129,19 @@ async function main(): Promise<number> {
     }
     return 0;
   }
+  if (command === "correct") {
+    const [slug, extra] = positional(parsed.commandArgs);
+    if (!slug || extra || !has(parsed.commandArgs, "--stdin")) throw new Error("correct requires one page slug and --stdin");
+    const store = new Store(config, { readOnly: false });
+    store.initialize();
+    const claim = option(parsed.commandArgs, "--claim");
+    const revision = option(parsed.commandArgs, "--revision");
+    if (has(parsed.commandArgs, "--claim") && !/^[1-9]\d*$/.test(claim ?? "")) throw new Error("--claim requires a positive number");
+    if (has(parsed.commandArgs, "--revision") && !revision) throw new Error("--revision requires a page content hash");
+    printJson(proposeCorrection(store, slug, readFileSync(0, "utf8"), revision,
+      claim === undefined ? undefined : Number(claim)));
+    return 0;
+  }
   if (command === "remember") {
     const title = option(parsed.commandArgs, "--title");
     if (!title) throw new Error("remember requires --title");
@@ -1275,7 +1292,7 @@ async function main(): Promise<number> {
   const structured = has(args,"--json") || (!brief && !has(args,"--context"));
   const validated = queryOptions(shared,brief);
   const read = { ...validated, record, structured, frontend: "ts-cli", cwd: parsed.registeredCwd ?? process.cwd() };
-  const result = queryOutput(brief ? buildBrief(store, query, read) : buildSearchContext(store, query, read), shared.compact);
+  const result = queryOutput(brief ? buildBrief(store, query, read) : buildSearchContext(store, query, read), shared.compact && structured);
   if (structured) {
     if (shared.compact) process.stdout.write(JSON.stringify(result)+"\n");
     else printJson(result);

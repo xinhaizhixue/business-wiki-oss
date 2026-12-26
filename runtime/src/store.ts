@@ -19,6 +19,7 @@ import { evidenceIndexReady, indexPublication, publicationChecks, rebuildEvidenc
 import { buildDirectory, readDirectory, rebuildDirectory, type ContextDirectory } from "./context-directory.js";
 import { aliases, contextIdentity, explicitChoices, workspaceSubject, type AliasIndex, type ContextIdentity } from "./context-identity.js";
 import { pageFilterSql, type ProjectFilter } from "./retrieval-filter.js";
+import { correctionNotices } from "./corrections.js";
 import { SCHEMA } from "./schema.js";
 import {
   automaticRecheckDelaySeconds,
@@ -264,6 +265,11 @@ export class Store {
       }
       result.current_generation = this.getStateFrom(database, "current_generation");
       result.queue = queue;
+      const waiting = database.prepare(`SELECT MIN(created_at) oldest FROM (
+        SELECT MIN(created_at) created_at FROM sources WHERE status IN ('queued','processing','quarantined')
+        UNION ALL SELECT MIN(created_at) FROM events WHERE status IN ('queued','processing','quarantined')
+      )`).get();
+      result.oldest_pending_at = waiting?.oldest ?? null;
       return result;
     } finally {
       this.release(database);
@@ -337,6 +343,21 @@ export class Store {
     finally { this.release(db); }
   }
 
+  private notices?: ReturnType<typeof correctionNotices>;
+
+  applyCorrections(pages: Iterable<PageRecord>): void {
+    if (!this.notices) {
+      const db = this.connect();
+      try { this.notices = correctionNotices(db, this.config); }
+      finally { this.release(db); }
+    }
+    for (const page of pages) {
+      const review = this.notices.get(page.slug);
+      if (review) page.review = review;
+    }
+    if (!this.borrowed) delete this.notices;
+  }
+
   contextSnapshot(slugs?: Set<string>): { generation: string | null; pages: PageRecord[] } {
     const database = this.connect();
     try {
@@ -350,6 +371,7 @@ export class Store {
         ${PAGE_FRESHNESS_SQL} freshness
         FROM pages p ${slugs ? "WHERE p.slug IN (SELECT value FROM json_each(?))" : ""} ORDER BY p.slug`).all(...(slugs ? [JSON.stringify([...slugs])] : [])) as Row[];
       const pages = rows.map(row => this.pageFromRow(row, 0, {}));
+      this.applyCorrections(pages);
       if (!this.borrowed) database.exec("COMMIT");
       return { generation, pages };
     } finally { this.release(database); }
@@ -375,6 +397,7 @@ export class Store {
           .all(...batch) as Row[];
         for (const row of rows) pages.set(text(row.slug), this.pageFromRow(row, 0, {}));
       }
+      this.applyCorrections(pages.values());
       return pages;
     } finally {
       this.release(database);
@@ -615,7 +638,7 @@ export class Store {
   recordFeedback(queryId: string, rating: string, note = "", source = "ts-cli"): Record<string, string> {
     if (this.readOnly) throw new Error("cannot record feedback through a read-only Store");
     const normalized = rating.trim().toLocaleLowerCase();
-    if (!new Set(["useful", "unhelpful", "outdated", "incorrect"]).has(normalized)) {
+    if (!new Set(["useful", "partial", "unhelpful", "misled", "outdated", "incorrect", "unknown"]).has(normalized)) {
       throw new Error("unsupported query feedback rating");
     }
     const database = this.connect();
@@ -695,8 +718,8 @@ export class Store {
     }
   }
 
-  claimSources(limit: number, preferredIds: string[] = [], availableBy?: string): QueueRow[] {
-    return this.claim("sources", limit, undefined, preferredIds, availableBy);
+  claimSources(limit: number, preferredIds: string[] = [], availableBy?: string, expedite = false): QueueRow[] {
+    return this.claim("sources", limit, undefined, preferredIds, availableBy, expedite);
   }
 
   claimSourceIds(ids: string[], limit = 1): QueueRow[] {
@@ -713,12 +736,12 @@ export class Store {
     return this.claim("events", limit, ids);
   }
 
-  private claim(table: "sources" | "events", limit: number, ids?: string[], preferredIds: string[] = [], availableBy?: string): QueueRow[] {
+  private claim(table: "sources" | "events", limit: number, ids?: string[], preferredIds: string[] = [], availableBy?: string, expedite = false): QueueRow[] {
     if (this.readOnly) throw new Error("queue claiming requires a writable Store");
     const database = this.connect();
     try {
       database.exec("BEGIN IMMEDIATE");
-      const order = table === "sources" ? `${preferredIds.length ? "CASE WHEN id IN (SELECT value FROM json_each(?)) THEN 0 ELSE 1 END," : ""} created_at ASC,id` : "priority DESC, created_at ASC,id";
+      const order = table === "sources" ? `${expedite ? "(kind='correction') DESC," : ""}${preferredIds.length ? "CASE WHEN id IN (SELECT value FROM json_each(?)) THEN 0 ELSE 1 END," : ""} created_at ASC,id` : "priority DESC, created_at ASC,id";
       const now = utcNow();
       // An earlier cutoff can only narrow eligibility. Select and claim under
       // one lock so a fresh retry cannot inherit another source's wait time.
@@ -1376,7 +1399,7 @@ export class Store {
         )
         .run(event.id, event.event_type, event.session_id ?? null, event.cwd, payload, event.priority, available, event.created_at);
       // A failed feedback write must leave the spool retryable, including the event insert.
-      if (options.localCorrection) this.correctInTransaction(database, event.cwd, event.created_at);
+      if (options.localCorrection) this.correctInTransaction(database, event.cwd, event.created_at, event.session_id, text(event.payload._business_wiki_agent));
       database.exec("COMMIT");
       return { inserted: true, event };
     } catch (error) {
@@ -1539,7 +1562,7 @@ export class Store {
     }
   }
 
-  private correctInTransaction(database: DatabaseSync, cwd: string, correctedAt: string): Record<string, string> | null {
+  private correctInTransaction(database: DatabaseSync, cwd: string, correctedAt: string, session?: string | null, agent = ""): Record<string, string> | null {
     if (!cwd || !Number.isFinite(Date.parse(correctedAt))) return null;
     const eventTime = Date.parse(correctedAt);
     const cutoff = new Date(eventTime - 24 * 3_600_000).toISOString();
@@ -1548,10 +1571,11 @@ export class Store {
       .prepare(
         `SELECT q.id,q.query FROM query_log q
          WHERE julianday(q.created_at) >= julianday(?) AND julianday(q.created_at) <= julianday(?) AND q.result_count > 0
-           AND q.cwd=?
+           AND q.cwd=? AND (?='' OR q.session_id='' OR q.session_id=?)
+           AND (?='' OR q.agent='' OR q.agent=?) AND q.frontend!='ui'
          ORDER BY julianday(q.created_at) DESC, q.rowid DESC LIMIT 1`,
       )
-      .get(cutoff, new Date(eventTime).toISOString(), normalizedCwd.slice(0, 4096)) as Row | undefined;
+      .get(cutoff, new Date(eventTime).toISOString(), normalizedCwd.slice(0, 4096), session ?? "", session ?? "", agent, agent) as Row | undefined;
     // Repeated corrections must not walk backwards and label unrelated older queries.
     if (row && database.prepare("SELECT 1 FROM query_feedback WHERE query_id=? AND source='hook-auto' LIMIT 1").get(text(row.id))) return null;
     if (!row) return null;

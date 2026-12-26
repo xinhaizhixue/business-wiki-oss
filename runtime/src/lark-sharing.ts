@@ -17,7 +17,7 @@ export type { LarkSharingProvider } from "./lark-native-provider.js";
 
 type ObjectValue = Record<string, unknown>;
 
-export const LARK_SHARING_NOTICE = "选中类别中的内容将由 Business Wiki 在后台采集并提炼为共享知识，供本知识库所有使用成员检索。关闭类别或解除接入会停止后续采集，已入库的共享知识保留。";
+export const LARK_SHARING_NOTICE = "选中类别中的内容将由 Business Wiki 在后台采集并提炼为共享知识，供本知识库所有使用成员检索。关闭类别或解除接入会停止后续采集，已入库的共享知识保留。请分开管理知识库查看权限、原平台授权和已导出的副本。";
 export const LARK_SHARING_CONSENT_VERSION = 1;
 export const LARK_SHARE_STREAMS: Record<LarkShareKind, "docs.opened" | "im.group" | "im.p2p" | "vc.ended"> = {
   "private-chat": "im.p2p", documents: "docs.opened", "group-chat": "im.group", meetings: "vc.ended",

@@ -7,6 +7,14 @@ scope. Keep unsupported leads in `ignored_material` for later evidence capture.
 Inspect attached pixels directly. If unavailable, say so and infer nothing from
 a file name, path or title. Do not write Wiki prose.
 
+Use `learning_focus` only as a list of open questions. Its terms, popularity
+and prior answers cannot establish a fact or a permission. For a matching
+record locate the missing step, field, trigger or verification in the original.
+Compare independent cases, exceptions and changes within the same scope.
+Distinguish observations from proposed explanations. A repost, generated
+summary or circular citation does not add an independent case. If the record
+adds no evidence, leave the question open.
+
 Copy exact `source_id` and `locator` for each finding from its own evidence.
 For repository facts preserve the supplied `observation_id` and canonical path,
 repository, branch, commit, dirty state and line numbering at capture.

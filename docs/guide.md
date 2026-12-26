@@ -47,7 +47,22 @@ business-wiki-oss context source "$SOURCE_ID" --query "north wall" --query-id "$
 business-wiki-oss feedback --query-id "$QUERY_ID" --rating useful
 ```
 
-`SLUG`, `QUERY_ID` and `SOURCE_ID` are taken from the corresponding result. For a query without a retrieval trace use `--no-record`. To diagnose a bad answer, use `--rating incorrect --note "..."`. Feedback records an observation. Use new evidence and the review path for knowledge changes.
+`SLUG`, `QUERY_ID` and `SOURCE_ID` are taken from the corresponding result. For a query without a retrieval trace use `--no-record`. To diagnose a bad answer, use `--rating incorrect --note "..."`. Feedback records an observation. Choose `partial` for a limited benefit, `unhelpful` for no help, `misled` for a wrong action, `unknown` for an unresolved result or `outdated` for expired guidance. In `value --days 7` the latest explicit feedback takes priority. Automatic help requires both adoption and evidence of the outcome. Opening a page alone leaves the result unknown.
+
+### Correct a claim
+
+Open the page in the dashboard, check the library and select the claim. In the CLI, get `content_hash` from `context page` and pass it as `HASH`. Use a one-based number for a claim or omit `--claim` for the whole page.
+
+```sh
+business-wiki-oss context page "$SLUG"
+business-wiki-oss correct "$SLUG" --revision "$HASH" --claim 1 --stdin < correction.txt
+```
+
+Include the replacement, its scope, effective date and evidence. Keep the source ID. New readers see a warning while review is pending. If the revision changed, read it again before submitting. The compiler can decline the change and preserves older evidence. Use `remember` for a standalone correction when the page is unclear.
+
+### Revisit a difficult question
+
+Look at recent gaps in `value`. Repeated misses and negative outcomes help focus the next investigation when matching evidence arrives. After publication, a bounded replay uses the original local scope without logging another query. A retrieved page still needs original support and later positive feedback or verified use on the same revision. For comparisons use `search "compare drying times" --mode related --json`. Inspect distinct sources, conditions, prerequisites and counterexamples before inferring a common practice.
 
 Check required context independently of relevance ranking. Subject, action, workspace, project, environment and version can change what applies. A bounded response can list pending references and a continuation cursor. See [task context](task-context.md) and [retrieval quality](retrieval-quality-and-source-coverage.md). `context citations` looks up pages citing a source. Use `citation verify --file "$REQUEST"` to verify exact quotes. A matching excerpt establishes that text was present, while applicability and freshness still require review.
 

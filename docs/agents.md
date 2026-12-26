@@ -15,6 +15,8 @@ business-wiki-oss context page "$SLUG" --no-record
 business-wiki-oss context source "$SOURCE_ID" --no-record
 ```
 
+Reuse current evidence across related steps. Recheck the brief when the stage or scope changes, a dependency fails or the user corrects an assumption. For a self-contained task with no prior context, skip recall. Read `review` before applying an instruction and use original evidence to settle a conflict. When the user explicitly evaluates a result, pass the matching trace ID to `feedback`. Never infer success from a tool opening a page.
+
 Install the portable Skill into the exact directory your client reads. The directory is the target for `SKILL.md` and its companions. This command only installs the Skill.
 
 ```sh

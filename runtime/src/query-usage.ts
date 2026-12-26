@@ -2,10 +2,10 @@ import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import type { Store } from "./store.js";
 
 type Row = Record<string, SQLInputValue>;
-function parse(value: unknown): Record<string, unknown> {
+export function receiptObject(value: unknown): Record<string, unknown> {
   try {
     const parsed = JSON.parse(String(value));
-    if (parsed && typeof parsed === "object") return parsed;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
   } catch {
     /* Treat missing historic coverage as unknown. */
   }
@@ -18,7 +18,7 @@ function list(value: unknown): string[] {
 /** Keep legacy combined logs readable without using a contextual reminder as
  * the desired answer of an evaluation query. */
 export function directPages(row: Row): string[] {
-  const receipt = parse(row.context_json);
+  const receipt = receiptObject(row.context_json);
   if (receipt.receipt_version === 2 && Array.isArray(receipt.direct_pages)) return list(receipt.direct_pages);
   try {
     return list(JSON.parse(String(row.result_slugs_json ?? "[]")));
@@ -28,7 +28,7 @@ export function directPages(row: Row): string[] {
 }
 
 /** Asking the user to select a project is neither a hit nor a failed lookup. */
-export function directOutcome(row: Row, trace = parse(row.context_json)): "unknown" | "project_choice" | "miss" | "hit" {
+export function directOutcome(row: Row, trace = receiptObject(row.context_json)): "unknown" | "project_choice" | "miss" | "hit" {
   if (trace.receipt_version === 2 && trace.project_ambiguous === true) return "project_choice";
   if (trace.receipt_version !== 2 && row.mode === "brief" && trace.id) return "unknown";
   return row.no_result ? "miss" : "hit";
@@ -49,7 +49,7 @@ export function recordInteraction(store: Store, queryId: string, kind: string, t
     db.exec("BEGIN IMMEDIATE");
     const row = db.prepare("SELECT context_json,generation_id,frontend FROM query_log WHERE id=?").get(queryId);
     if (!row || row.frontend !== origin) throw new Error("unknown query receipt for this frontend");
-    const trace = parse(row.context_json);
+    const trace = receiptObject(row.context_json);
     if (trace.receipt_version !== 2) throw new Error("query has no delivery receipt");
     const generation = String(db.prepare("SELECT value FROM state WHERE key='current_generation'").get()?.value ?? "");
     if (String(row.generation_id) !== generation) throw new Error("资料已经更新，请从新版重新查询。");
@@ -89,7 +89,7 @@ export function queryUsage(db: DatabaseSync, queries: Row[], since: string, judg
     unassessed: 0,
   };
   for (const q of queries) {
-    const trace = parse(q.context_json),
+    const trace = receiptObject(q.context_json),
       id = String(q.id);
     const current = trace.receipt_version === 2;
     const context = list(trace.delivered);

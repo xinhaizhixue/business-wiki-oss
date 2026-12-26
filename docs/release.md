@@ -1,6 +1,6 @@
 # Preparing a release
 
-A build, a locally validated package, a public release and an installation on a user's machine are separate outcomes. The workflow in this repository validates pull requests and commits. It has read-only repository permissions and does not publish packages or attach artifacts.
+A build, a locally validated package, a public release and an installation on a user's machine are separate outcomes. `verify.yml` runs with read-only repository permissions. On a push to `main` the Linux Node 22.17 job saves only the checked npm archive for seven days. A separate `publish.yml` job can publish that archive after the entire verification run succeeds.
 
 ## Before building
 
@@ -46,15 +46,28 @@ Check the browser, all enabled adapters, explicit capture, managed and manual sc
 
 Only continue after review and separate approval to publish. Rebuild and rerun the fixed-revision checks after any metadata, identity, license, source or channel change. Record the approved commit and archive digest together. Use that exact archive for registry publication. Do not run a second pack from a mutable directory.
 
+### Trusted publishing for stable releases
+
+The repository uses [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/) on a GitHub-hosted runner. Restrict the `npm-production` deployment environment to **branch** `main` only. Configure the npm package with GitHub Actions, owner `xinhaizhixue`, repository `business-wiki-oss`, workflow `publish.yml` and environment `npm-production`. Grant npm publish only. The job sets `latest` during publication and needs no standalone dist-tag permission, long-lived token, local npm login or per-release environment reviewer. Set up a new npm connection just before the first real publication.
+
+Confirm the remote `main` SHA and the successful **push** run of `verify.yml`. Compare its `verified-package` artifact byte for byte with your independent archive. Run the preview first. Replace `RUN` with that run's numeric ID.
+
 ```sh
-# Prepare the stable release from the exact file produced above.
 REGISTRY=https://registry.npmjs.org/
-npm whoami --registry "$REGISTRY"
-npm publish "$ARCHIVE" --dry-run --ignore-scripts --access public --tag latest --registry "$REGISTRY"
-shasum -a 256 "$ARCHIVE"
+VERSION="$(node -p "require('./package.json').version")"
+SHA="$(shasum -a 256 "$ARCHIVE" | cut -d' ' -f1)"
+gh run download "$RUN" --name verified-package --dir "$OUT/ci"
+cmp "$ARCHIVE" "$OUT/ci/$(basename "$ARCHIVE")"
+gh workflow run publish.yml --ref main -f verify_run="$RUN" -f version="$VERSION" -f sha256="$SHA" -F publish=false
 ```
 
-Confirm the final commit on the default branch and its CI results. Publish the audited archive with the authorized npm account by removing `--dry-run` from the preview. For a prerelease, preview and publish with `--tag next` instead. Complete any interactive npm verification yourself. Keep login credentials and verification codes out of logs and the repository.
+Review the successful preview, check that the connection is active and use the same inputs to publish. Each run checks the repository, workflow, revision, digest, manifest and registry version. The job with OIDC permission does not check out the repository or execute npm lifecycle scripts.
+
+```sh
+gh workflow run publish.yml --ref main -f verify_run="$RUN" -f version="$VERSION" -f sha256="$SHA" -F publish=true
+```
+
+If registry confirmation times out, check the exact version and wait for metadata propagation before considering another attempt. Never overwrite a release. The workflow accepts stable versions only.
 
 Use an exact version to query the registry and verify the returned archive before creating the GitHub Release.
 

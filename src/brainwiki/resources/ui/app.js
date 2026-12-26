@@ -2,40 +2,6 @@ var __defProp = Object.defineProperty;
 var __defNormalProp = (obj, key, value) => key in obj ? __defProp(obj, key, { enumerable: true, configurable: true, writable: true, value }) : obj[key] = value;
 var __publicField = (obj, key, value) => __defNormalProp(obj, typeof key !== "symbol" ? key + "" : key, value);
 import { d as deliveryText } from "./chunks/lark-progress-nbAvt6NV.js";
-function interval(start, end) {
-  return Number.isSafeInteger(start) && Number.isSafeInteger(end) && start >= 0 && start < end;
-}
-function annotation(suffix) {
-  const match = /^(?:[;,；，：#]\s*(.+)|\((.+)\)|（(.+)）)$/u.exec(suffix);
-  const note = (match?.[1] ?? match?.[2] ?? match?.[3] ?? "").trim();
-  return /[\p{L}§]/u.test(note) || /^\d+(?:\.\d+)+(?:、\d+(?:\.\d+)+)*$/.test(note);
-}
-function citationRange(value) {
-  const locator = value.trim();
-  const marker = /(?:^|(?:original_)?locator=)chars:/.exec(locator);
-  if (!marker) return { kind: "descriptive" };
-  if (locator.indexOf("chars:") !== marker.index + marker[0].length - "chars:".length) return { kind: "invalid" };
-  const range = /^(\d+)-(\d+)(.*)$/u.exec(locator.slice(marker.index + marker[0].length));
-  if (!range) return { kind: "invalid" };
-  const start = Number(range[1]), end = Number(range[2]);
-  if (!interval(start, end)) return { kind: "invalid" };
-  let suffix = range[3].trim();
-  const original = marker[0] === "original_locator=chars:";
-  if (original && locator[marker.index - 1] === "(" && suffix.startsWith(")")) suffix = suffix.slice(1).trim();
-  if (suffix && !annotation(suffix)) return { kind: "invalid" };
-  const nested = [];
-  for (const part of suffix.split("chars:").slice(1)) {
-    const inside = /^(\d+)-(\d+)(?=$|[\s;；,，。)）])/u.exec(part);
-    if (!original || !inside) return { kind: "invalid" };
-    const a = Number(inside[1]), b = Number(inside[2]);
-    if (!interval(a, b) || a < start || b > end) return { kind: "invalid" };
-    nested.push({ start: a, end: b });
-  }
-  return { kind: "positioned", start, end, nested };
-}
-function positionToken(range) {
-  return [range, ...range.nested].map((part) => part.start + "-" + part.end).join(",");
-}
 function esc(value) {
   const substitutions = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
   return String(value ?? "").replace(/[&<>"']/g, (key) => substitutions[key] ?? "");
@@ -88,224 +54,6 @@ function renderInline(value) {
   }
   pieces.push(esc(text.slice(offset)));
   return pieces.join("");
-}
-const statuses = {
-  verified: "已复核",
-  provisional: "待核实",
-  disputed: "有争议",
-  superseded: "已有新版",
-  retired: "已停用",
-  expired: "已过期"
-};
-const gaps = {
-  unknown_subject: "没有找到这个项目的适用范围",
-  unknown_action: "没有找到这个动作的适用范围",
-  unresolved_subject: "项目待确认，可在上方补充",
-  ambiguous_subject: "可能指向多个项目",
-  subject_differs_from_cwd: "指定项目与当前目录不同",
-  ambiguous_action: "操作有多种解释",
-  unindexed_candidates: "有些相关旧页尚未补齐条件",
-  unknown_legacy_scope: "库中有旧页缺少适用条件",
-  known_conflict: "存在相互矛盾的知识",
-  dependency_limit: "需继续查看前置条件",
-  dependency_cycle: "前置条件相互引用",
-  missing_dependency: "缺少前置知识",
-  conflicting_successors: "有多份替代版本",
-  inactive_dependency: "引用的旧知识已停用",
-  excluded_dependency: "前置知识与当前任务无关",
-  filtered_required_context: "筛选排除了前置知识",
-  unverified_required_context: "前置知识仍待核对",
-  unindexed_dependency: "前置知识缺少适用条件",
-  unspecified_environment: "请在上方补充环境"
-};
-function label(p) {
-  const stale = p.freshness === "stale" || p.retention_until && Date.parse(p.retention_until) < Date.now();
-  const warning = stale ? "可能已过期" : p.freshness_requires_review ? "代码待复核" : p.incomplete_citations ? "引用待核对" : "";
-  const status = statuses[p.status] || p.status || "待确认";
-  const text = warning && p.status !== "verified" ? status + " · " + warning : warning || status;
-  return `<span class="badge ${p.status === "verified" && !warning ? "green" : "caution"}">${esc(text)}</span>`;
-}
-function scope(p, details = false) {
-  const a = p.applicability;
-  const line = (name, values) => values?.length ? `<span><b>${name}</b> ${esc(values.join("、"))}</span>` : "";
-  const subject = line(
-    "项目",
-    a?.subjects?.map((s) => s.id)
-  );
-  const fields = [
-    subject,
-    line("环境", a?.environments),
-    line("范围", p.validity_scope ? [p.validity_scope] : void 0)
-  ];
-  if (details) {
-    fields.push(
-      line(
-        "操作",
-        a?.actions?.map((s) => s.id)
-      ),
-      line("适用条件", a?.conditions),
-      line("不含项目", a?.excluded_subjects),
-      line("不含操作", a?.excluded_actions)
-    );
-    if (!a) fields.push("<span>尚未补齐适用条件，使用前请核对原文。</span>");
-    if (p.retention_until) fields.push(line("保留到", [new Date(p.retention_until).toLocaleDateString("zh-CN")]));
-  }
-  return fields.some(Boolean) ? `<div class="scope-lines">${fields.join("")}</div>` : "";
-}
-function citation(ref, titles) {
-  const position = citationRange(ref.locator);
-  const range = position.kind === "positioned" ? `data-evidence-start="${position.start}" data-position="${positionToken(position)}"` : "";
-  const action = position.kind === "invalid" ? "定位待核对，查看全文" : "查看原文";
-  return `<button type="button" class="cite-original" data-source-id="${esc(ref.source_id)}" ${range}><span>${action} ↗</span> ${esc(titles.get(ref.source_id) || ref.source_id)} · ${esc(ref.locator)}</button>`;
-}
-function explainPage(p, evidence, render) {
-  const titles = new Map(evidence.map((item) => [item.id, item.title]));
-  const refs = (items) => (items || []).map((ref) => citation(ref, titles)).join("");
-  const names2 = {
-    requires: "前置条件",
-    conflicts: "有冲突",
-    supersedes: "替代了",
-    successor: "请先核对新版"
-  };
-  const related = (p.related || []).map(
-    (other) => `<button type="button" data-slug="${esc(other.slug)}" class="reference-link"><b>${esc(names2[other.relation])}</b> ${esc(other.title)}<small>${esc(other.validity_scope)} · ${dateLabel(other.updated_at)}</small></button>`
-  ).join("");
-  const warning = p.incomplete_citations ? "<p>部分引用缺少信息或与本页资料不符。使用相关结论前，请先核对原文。</p>" : "";
-  const conditions = `<section class="detail-scope">${label(p)}${warning}${scope(p, true)}${refs(p.applicability?.evidence)}${related}</section>`;
-  const claims = (p.claims || []).map(
-    (c) => {
-      const status = esc(statuses[c.status] || c.status);
-      const state = c.incomplete_citations ? `<span class="badge caution">引用待核对</span> <span class="claim-state">记录状态 · ${status}</span>` : `<span class="claim-state">${status}</span>`;
-      return `<div class="claim-row">${state}${render(c.text)}${refs(c.evidence)}</div>`;
-    }
-  ).join("");
-  return { conditions, claims: claims ? `<section class="detail-section"><h3>逐条核对依据</h3>${claims}</section>` : "" };
-}
-function pageHit(page, kind, date) {
-  const role = page.retrieval_signals?.source_title;
-  const match = role === "claim" ? "结论引用了这份资料" : role === "applicability" ? "适用范围引用了这份资料" : "";
-  return `<button type="button" class="result-card" data-slug="${esc(page.slug)}">
-    <span class="result-card-head"><strong class="result-card-title">${esc(page.title)}</strong>${label(page)}</span>
-    ${match ? `<span class="muted">${match}</span>` : ""}
-    <span class="result-card-summary">${esc(page.summary || "暂无摘要")}</span>${scope(page)}
-    <span class="result-card-foot"><span class="badge">${esc(kind)}</span><span class="muted">${new Set(page.sources?.map((s) => s.source_id)).size} 份依据</span>
-      <span class="muted">${esc(date)}</span><span class="open-link">打开详情 ↗</span></span></button>`;
-}
-const first = { offset: 0, gap: 0 };
-class ResultPages {
-  constructor(filter) {
-    __publicField(this, "filter");
-    __publicField(this, "history", []);
-    __publicField(this, "buttons", /* @__PURE__ */ new Map());
-    this.filter = filter;
-  }
-  pager(c) {
-    if (!c?.id) return "";
-    const history2 = this.history;
-    const current = history2.at(-1) ?? first;
-    const button = (text, position, back = false) => {
-      const id = String(this.buttons.size);
-      this.buttons.set(id, { cursor: { ...position, id: c.id }, back });
-      return `<button type="button" class="outline-button" data-search-page="${id}">${text}</button>`;
-    };
-    let result = history2.length ? button("返回上一批", history2.at(-2) ?? first, true) : "";
-    if (c.next_offset != null && c.next_offset > current.offset)
-      result += button("下一批条件", { ...current, offset: c.next_offset });
-    if (c.next_gap_offset != null && c.next_gap_offset > current.gap)
-      result += button("更多待核对项", { ...current, gap: c.next_gap_offset });
-    return result ? `<div class="result-pager">${result}</div>` : "";
-  }
-  async next(button, data, read) {
-    const step = this.buttons.get(button);
-    if (!step) return;
-    const { cursor, back } = step;
-    const params = new URLSearchParams(this.filter);
-    params.set("context_id", cursor.id);
-    params.set("context_offset", String(cursor.offset));
-    params.set("gap_offset", String(cursor.gap));
-    const updated = await read("/api/search?" + params);
-    if (updated.task_context?.id !== cursor.id || updated.generation !== data.generation)
-      throw new Error("知识库已更新，请重新搜索。");
-    Object.assign(data, updated);
-    if (back) this.history.pop();
-    else this.history.push({ offset: cursor.offset, gap: cursor.gap });
-  }
-  render(data) {
-    this.buttons.clear();
-    const choices = data.task_context?.project_choices;
-    const totals = choices?.length ? ["本地项目待确认"] : [`本地知识 ${count(data.pages.length)} 条`, `原始证据 ${count(data.sources.length)} 条`];
-    const c = data.task_context;
-    const choose = choices?.length ? `<section class="project-choice" aria-label="选择项目">
-      <strong>多个项目使用这个名称</strong><p>选择要查的项目，保留其他筛选条件重新搜索。</p>
-      <div>${choices.map(
-      (id, index) => `<button type="button" class="reference-link" data-choose-project="${index}">${esc(id)}</button>`
-    ).join("")}</div></section>` : "";
-    let context = "";
-    if (c && (c.entry_count || c.gap_count)) {
-      const links = c.entries.map(
-        (p) => `<button type="button" data-slug="${esc(p.slug)}" class="reference-link">${esc(p.title)} ${label(p)}<small>${esc(p.summary)}</small>${scope(p)}</button>`
-      ).join("");
-      const pending = c.pending.map((slug) => `<button class="reference-link" data-slug="${esc(slug)}">需看全文 · ${esc(slug)}</button>`).join("");
-      const warnings = c.gaps.map(
-        (g) => `<li>${esc(gaps[g.kind] || g.detail || g.kind)}${g.pages?.length ? " · " + esc(g.pages.join("、")) : ""}</li>`
-      ).join("");
-      context = `<div class="subheading"><h2>适用条件</h2><span class="muted">共 ${count(c.entry_count)} 条</span></div>${links}${pending}
-        ${warnings ? `<details class="queue-details"><summary>仍需核对 · ${count(c.gap_count)} 项</summary><ul>${warnings}</ul></details>` : ""}${this.pager(c)}`;
-    }
-    return { context, choose, totals: data.query ? totals.join(" · ") : "等待输入问题" };
-  }
-}
-const missing = "没有可核对的旧版。历史可能已轮转，或原来的范围和依据无法确认。";
-function changeControl(state) {
-  if (state === "unavailable") return '<p class="detail-footnote">' + missing + "</p>";
-  if (state !== "available") return "";
-  return `<section class="revision-panel">
-    <button type="button" class="revision-toggle" aria-expanded="false" aria-controls="revisionContent">
-      <span>这页有过更新</span><b>查看上次变化</b>
-    </button>
-    <div id="revisionContent" hidden aria-live="polite"></div></section>`;
-}
-function stamp(at) {
-  return Number.isFinite(Date.parse(at)) ? new Date(at).toLocaleString("zh-CN", { hour12: false }) : "时间未记录";
-}
-function edition(page, prior, titles) {
-  const app = page.applicability;
-  const refs = (items = []) => items.map((ref) => citation(ref, titles)).join("");
-  const field = (name, ids) => ids?.length ? `<span><b>${name}</b> ${esc(ids.join("、"))}</span>` : "";
-  const scopeNotes = app ? `<div class="scope-lines">
-    ${app.required ? "<span>符合条件时必读</span>" : ""}${field("依赖", app.requires)}${field("替代", app.supersedes)}${field("冲突", app.conflicts)}
-  </div>` : "";
-  const claims = page.claims.map(
-    (claim) => `<div class="revision-claim"><b>${esc(statuses[claim.status] || claim.status)} · ${Math.round(claim.confidence * 100)}%</b>
-      <p>${esc(claim.text)}</p>${refs(claim.evidence)}</div>`
-  ).join("");
-  const cited = [...page.claims.flatMap((c) => c.evidence), ...app?.evidence ?? []];
-  const remaining = page.sources.filter(
-    (r) => !cited.some((c) => c.source_id === r.source_id && c.locator === r.locator && c.observation_id === r.observation_id)
-  );
-  return `<article class="revision-side${prior ? " prior" : ""}">
-    <header><strong>${prior ? "上一版" : "当前版"}</strong><span>${esc(statuses[page.status] || page.status)}</span></header>
-    <small>${prior ? "切换前的快照" : "本版发布"} · ${stamp(page.at)}</small>
-    <h4>${esc(page.title)}</h4>
-    ${scope({ applicability: app ?? void 0, validity_scope: page.validity_scope }, true)}${scopeNotes}${refs(app?.evidence)}
-    ${claims ? `<h5>${prior ? "原来的说法" : "现在的说法"} · ${page.claims.length}</h5>${claims}` : ""}
-    ${remaining.length ? `<h5>${prior ? "原来的其他引用" : "新增的其他引用"}</h5>${refs(remaining)}` : ""}
-  </article>`;
-}
-function renderComparison(data, titles) {
-  if (data.state !== "available") return `<p class="detail-footnote">${missing}</p>`;
-  const { previous, current } = data;
-  for (const item of data.labels) if (!titles.has(item.id)) titles.set(item.id, item.title || item.id);
-  const notes = [
-    data.scope_changed && "适用条件",
-    previous.claims.length + current.claims.length > 0 && "结论",
-    previous.sources.length + current.sources.length > 0 && "引用",
-    data.body_changed && "正文或摘要"
-  ].filter(Boolean).join("、");
-  return `<div class="revision-intro">
-      <strong>${notes ? notes + "有变化" : "页面信息有变化"}</strong>
-      <p>仅列出有变化的结论和引用。上一版只供核对。生效日期请以适用条件和原文为准。</p>
-    </div>${edition(current, false, titles)}${edition(previous, true, titles)}`;
 }
 class Superseded extends Error {
   constructor() {
@@ -445,6 +193,446 @@ function saveMessage(source, file = false) {
   if (source?.inserted === false || source?.state === "duplicate") return "相同内容已存在，未重复添加。";
   if (source?.inserted === true) return (file ? "文件" : "资料") + "已保存到本机，正在排队整理。";
   throw new Error("未收到明确的保存结果，请核对时间线。");
+}
+const stages = {
+  queued: "已登记，等待整理",
+  processing: "正在核对",
+  quarantined: "证据已保留，等待重试",
+  done: "已处理，当前页未引用"
+};
+class CorrectionEditor {
+  constructor() {
+    __publicField(this, "drafts", /* @__PURE__ */ new Map());
+  }
+  mount(root, target, page, save, done) {
+    const key = JSON.stringify([target.write_target, page.slug]);
+    const prior = this.drafts.get(key);
+    const changed = prior && prior.revision !== page.content_hash;
+    const draft = prior ?? { text: "", claim: 0, revision: page.content_hash };
+    const history2 = (page.corrections || []).map((item) => `<button type="button" class="correction-record" data-source-id="${esc(item.id)}">
+      ${esc(item.cited ? "本版已引用" : stages[item.status] || "请查看处理记录")} · ${esc(dateLabel(item.created_at))} ↗</button>`).join("");
+    root.innerHTML = `<details class="correction-editor" ${prior ? "open" : ""}>
+      <summary>补充资料或提出纠正</summary>
+      <form>
+        <p>提交到 <strong>${esc(target.target_name)}</strong>。先保存为依据，审核通过后才会更新知识。请勿填写密码或令牌。</p>
+        ${changed ? '<p role="alert">原草稿对应的版本已变化。请重新读过本页，再选择适用的结论。</p>' : ""}
+        <label>需要核对的内容<select required>
+          ${changed ? '<option disabled selected value="">请重新选择</option>' : ""}
+          <option value="0">整页或补充资料</option>
+          ${page.claims.map((c, i) => `<option value="${i + 1}">${i + 1} · ${esc(c.text.slice(0, 72))}</option>`).join("")}
+        </select></label>
+        <label>补充说明和依据<textarea maxlength="100000" required rows="4" placeholder="哪里发生了变化？从何时、什么条件下生效？请注明依据。"></textarea></label>
+        <button type="submit" class="primary-button">提交复核</button>
+        <p role="status" aria-live="polite"></p>
+      </form>
+    </details><div class="correction-history">${history2}</div>`;
+    const form = root.querySelector("form");
+    const claim = form.querySelector("select");
+    const text = form.querySelector("textarea");
+    const status = form.querySelector("[role=status]");
+    text.value = draft.text;
+    if (!changed) claim.value = String(draft.claim);
+    const remember = () => {
+      if (text.value) this.drafts.set(key, {
+        revision: claim.value ? page.content_hash : draft.revision,
+        text: text.value,
+        claim: Number(claim.value)
+      });
+      else this.drafts.delete(key);
+    };
+    text.addEventListener("input", remember);
+    claim.addEventListener("change", remember);
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (!claim.value || !text.value.trim()) {
+        status.textContent = "请选择范围并填写具体内容。";
+        return;
+      }
+      remember();
+      const current = this.drafts.get(key);
+      const button = form.querySelector("button");
+      text.disabled = claim.disabled = button.disabled = true;
+      status.textContent = "正在保存到 " + target.target_name;
+      try {
+        const response = await save("/api/manage/correct", JSON.stringify({
+          slug: page.slug,
+          content_hash: current.revision,
+          text: current.text,
+          claim: current.claim || void 0
+        }), "application/json", target.write_target);
+        const { source } = await response.json();
+        if (!source?.source_id || source.correction?.hash !== current.revision || source.correction.slug !== page.slug)
+          throw new Error("未能核对回执。请保留草稿并查看时间线。");
+        if (this.drafts.get(key) === current) this.drafts.delete(key);
+        if (source.pending) done(current.claim);
+        if (!root.isConnected) return;
+        text.value = "";
+        claim.value = "0";
+        status.textContent = source.inserted ? "已登记，等待复核。当前版本保留。" : "已有相同记录，未重复提交。";
+        const link = document.createElement("button");
+        link.className = "text-button";
+        link.type = "button";
+        link.dataset.sourceId = source.source_id;
+        link.textContent = "查看原始记录 ↗";
+        status.append(" ", link);
+      } catch (error) {
+        status.textContent = messageFor(error);
+      } finally {
+        text.disabled = claim.disabled = button.disabled = false;
+      }
+    });
+  }
+}
+const verdicts = {
+  useful: "有帮助",
+  helped: "已解决",
+  partial: "部分有帮助",
+  adopted: "已采用，尚未验证",
+  unhelpful: "没帮助",
+  not_helped: "没帮助",
+  misled: "产生误导",
+  unknown: "无法判断",
+  incorrect: "结论错误",
+  outdated: "已过时",
+  correction: "收到纠正",
+  miss: "没有直接结果",
+  missing_dependency: "缺前置步骤",
+  inactive_dependency: "前置知识已停用",
+  known_conflict: "结论冲突",
+  conflicting_successors: "多个替代版本"
+};
+const verdict = (key) => verdicts[key] || "待核对";
+function learningList(learning) {
+  const states = {
+    waiting: "等待可验证的依据",
+    pending_replay: "等待重查原问题",
+    needs_verification: "已找到依据，等待实际验证",
+    verified: "本版已验证",
+    unavailable: "原检索范围暂不可用"
+  };
+  if (!learning?.groups) return '<p class="trace-audit-note">暂无重复缺口。检索无结果或反馈指出问题时，会按目录、范围和缺失事实归类。</p>';
+  return `<p class="trace-audit-note">最近 512 次检索中有 ${count(learning.groups)} 组值得跟进。本次重查 ${count(learning.checked)} 道原题，确认 ${count(learning.verified)} 组。
+    找到依据后，还要等后续使用得到验证。只统计已记录检索，不会自动向外部工具发送原问题。</p>
+    ${learning.items.map((item) => `<article class="learning-row">
+      <div><strong>${esc(item.query)}</strong><p>${esc(item.reasons.map(verdict).join(" · "))} · ${count(item.occurrences)} 次 · 上次 ${dateLabel(item.last_failed)}</p></div>
+      <span class="badge ${item.status === "verified" ? "green" : "caution"}">${esc(states[item.status] || "待核对")}</span>
+      ${item.page ? `<button type="button" class="text-button" data-slug="${esc(item.page)}">核对结论 ↗</button>` : ""}
+      ${item.source_id ? `<button type="button" class="text-button" data-source-id="${esc(item.source_id)}">查看依据 ↗</button>` : ""}
+    </article>`).join("")}`;
+}
+function outcomeList(auto, feedback, total) {
+  const evidence = { adoption: "采用依据", verification: "结果依据", contradiction: "相反依据" };
+  const metric = (name, n) => `<div class="value-digest-metric"><span>${name}</span><strong>${count(n)}</strong></div>`;
+  const assessed = [
+    metric("已解决", auto.helped_count),
+    metric("部分有帮助", auto.partial_count),
+    metric("没帮助", auto.not_helped_count),
+    metric("产生误导", auto.misled_count)
+  ];
+  const explicit = Object.entries(feedback).map(([key, n]) => verdict(key) + " " + count(n)).join(" · ");
+  return `<p class="trace-audit-note">自动评估已覆盖 ${count(auto.assessed_count)} / ${count(total)} 次检索。其中 ${count(auto.judged_count)} 次能判断结果。
+    共 ${count(auto.adopted_count)} 次看到采用依据，涉及 ${count(auto.adopted_page_count)} 页。只有采用记录，无法证明任务已解决。</p>
+    <div class="value-digest-metrics value-outcome-metrics">${assessed.join("")}</div>
+    <p class="muted">用户反馈单独保留，每次检索取最新一次。${esc(explicit || "暂无反馈")}</p>
+    ${auto.last_error ? `<p class="trace-audit-note">自动评估暂时延后。${esc(auto.last_error)}。现有判断保留，后台稍后重试。</p>` : ""}
+    ${auto.recent?.length ? auto.recent.slice(0, 10).map((item) => `<details class="trace-audit-item">
+      <summary><strong>${esc(verdict(item.status))}</strong> · ${esc(item.query)}</summary>
+      <div class="trace-audit-body"><p>${esc(item.reason)}</p><div class="trace-audit-chips">
+      ${(item.page_slugs || []).map((slug) => `<button class="trace-audit-chip trace-audit-page" type="button" data-slug="${esc(slug)}">${esc(slug)}</button>`).join("")}</div>
+      ${(item.evidence || []).map((entry) => `<div class="value-row"><div><strong>${esc(evidence[entry.kind] || "依据")}</strong>
+        <span>${esc(entry.record_id)} · ${esc(entry.page_slug)}</span><blockquote>${esc(entry.quote)}</blockquote></div></div>`).join("")}
+      <button class="trace-audit-chip trace-audit-source" type="button" data-source-id="${esc(item.event_id)}">查看会话事件</button>
+      <p class="muted">${esc(item.query_id)} · ${dateLabel(item.evaluated_at)}</p></div></details>`).join("") : '<p class="trace-audit-note">等待可关联的任务结果。缺少会话回执或证据时保留为未知。</p>'}`;
+}
+function interval(start, end) {
+  return Number.isSafeInteger(start) && Number.isSafeInteger(end) && start >= 0 && start < end;
+}
+function annotation(suffix) {
+  const match = /^(?:[;,；，：#]\s*(.+)|\((.+)\)|（(.+)）)$/u.exec(suffix);
+  const note = (match?.[1] ?? match?.[2] ?? match?.[3] ?? "").trim();
+  return /[\p{L}§]/u.test(note) || /^\d+(?:\.\d+)+(?:、\d+(?:\.\d+)+)*$/.test(note);
+}
+function citationRange(value) {
+  const locator = value.trim();
+  const marker = /(?:^|(?:original_)?locator=)chars:/.exec(locator);
+  if (!marker) return { kind: "descriptive" };
+  if (locator.indexOf("chars:") !== marker.index + marker[0].length - "chars:".length) return { kind: "invalid" };
+  const range = /^(\d+)-(\d+)(.*)$/u.exec(locator.slice(marker.index + marker[0].length));
+  if (!range) return { kind: "invalid" };
+  const start = Number(range[1]), end = Number(range[2]);
+  if (!interval(start, end)) return { kind: "invalid" };
+  let suffix = range[3].trim();
+  const original = marker[0] === "original_locator=chars:";
+  if (original && locator[marker.index - 1] === "(" && suffix.startsWith(")")) suffix = suffix.slice(1).trim();
+  if (suffix && !annotation(suffix)) return { kind: "invalid" };
+  const nested = [];
+  for (const part of suffix.split("chars:").slice(1)) {
+    const inside = /^(\d+)-(\d+)(?=$|[\s;；,，。)）])/u.exec(part);
+    if (!original || !inside) return { kind: "invalid" };
+    const a = Number(inside[1]), b = Number(inside[2]);
+    if (!interval(a, b) || a < start || b > end) return { kind: "invalid" };
+    nested.push({ start: a, end: b });
+  }
+  return { kind: "positioned", start, end, nested };
+}
+function positionToken(range) {
+  return [range, ...range.nested].map((part) => part.start + "-" + part.end).join(",");
+}
+const statuses = {
+  verified: "已复核",
+  provisional: "待核实",
+  disputed: "有争议",
+  superseded: "已有新版",
+  retired: "已停用",
+  expired: "已过期"
+};
+const gaps = {
+  pending_correction: "有新纠正待复核，请先核对原文",
+  unknown_subject: "没有找到这个项目的适用范围",
+  unknown_action: "没有找到这个动作的适用范围",
+  unresolved_subject: "项目待确认，可在上方补充",
+  ambiguous_subject: "可能指向多个项目",
+  subject_differs_from_cwd: "指定项目与当前目录不同",
+  ambiguous_action: "操作有多种解释",
+  unindexed_candidates: "有些相关旧页尚未补齐条件",
+  unknown_legacy_scope: "库中有旧页缺少适用条件",
+  known_conflict: "存在相互矛盾的知识",
+  dependency_limit: "需继续查看前置条件",
+  dependency_cycle: "前置条件相互引用",
+  missing_dependency: "缺少前置知识",
+  conflicting_successors: "有多份替代版本",
+  inactive_dependency: "引用的旧知识已停用",
+  excluded_dependency: "前置知识与当前任务无关",
+  filtered_required_context: "筛选排除了前置知识",
+  unverified_required_context: "前置知识仍待核对",
+  unindexed_dependency: "前置知识缺少适用条件",
+  unspecified_environment: "请在上方补充环境"
+};
+function reviewLabel(p) {
+  const review = p.review;
+  if (!review) return "";
+  const labels = {
+    pending_correction: review.possible ? "可能涉及纠正，需复核" : "纠正待复核",
+    other_scope: "属于其他范围",
+    conflict: "证据有冲突",
+    superseded: "已被替代",
+    ambiguous: "请先确认范围"
+  };
+  return labels[review.kind] || "";
+}
+function label(p) {
+  const stale = p.freshness === "stale" || p.retention_until && Date.parse(p.retention_until) < Date.now();
+  const warning = reviewLabel(p) || (stale ? "可能已过期" : p.freshness_requires_review ? "代码待复核" : p.incomplete_citations ? "引用待核对" : "");
+  const status = statuses[p.status] || p.status || "待确认";
+  const text = warning && p.status !== "verified" ? status + " · " + warning : warning || status;
+  return `<span class="badge ${p.status === "verified" && !warning ? "green" : "caution"}">${esc(text)}</span>`;
+}
+function scope(p, details = false) {
+  const a = p.applicability;
+  const line = (name, values) => values?.length ? `<span><b>${name}</b> ${esc(values.join("、"))}</span>` : "";
+  const subject = line(
+    "项目",
+    a?.subjects?.map((s) => s.id)
+  );
+  const fields = [
+    subject,
+    ...!details ? [line("适用条件", a?.conditions)] : [],
+    line("环境", a?.environments),
+    line("范围", p.validity_scope ? [p.validity_scope] : void 0)
+  ];
+  if (details) {
+    fields.push(
+      line(
+        "操作",
+        a?.actions?.map((s) => s.id)
+      ),
+      line("适用条件", a?.conditions),
+      line("不含项目", a?.excluded_subjects),
+      line("不含操作", a?.excluded_actions)
+    );
+    if (!a) fields.push("<span>尚未补齐适用条件，使用前请核对原文。</span>");
+    if (p.retention_until) fields.push(line("保留到", [new Date(p.retention_until).toLocaleDateString("zh-CN")]));
+  }
+  return fields.some(Boolean) ? `<div class="scope-lines">${fields.join("")}</div>` : "";
+}
+function citation(ref, titles) {
+  const position = citationRange(ref.locator);
+  const range = position.kind === "positioned" ? `data-evidence-start="${position.start}" data-position="${positionToken(position)}"` : "";
+  const action = position.kind === "invalid" ? "定位待核对，查看全文" : "查看原文";
+  return `<button type="button" class="cite-original" data-source-id="${esc(ref.source_id)}" ${range}><span>${action} ↗</span> ${esc(titles.get(ref.source_id) || ref.source_id)} · ${esc(ref.locator)}</button>`;
+}
+function explainPage(p, evidence, render) {
+  const titles = new Map(evidence.map((item) => [item.id, item.title]));
+  const refs = (items) => (items || []).map((ref) => citation(ref, titles)).join("");
+  const names2 = {
+    requires: "前置条件",
+    conflicts: "有冲突",
+    supersedes: "替代了",
+    successor: "请先核对新版"
+  };
+  const related = (p.related || []).map(
+    (other) => `<button type="button" data-slug="${esc(other.slug)}" class="reference-link"><b>${esc(names2[other.relation])}</b> ${esc(other.title)}<small>${esc(other.validity_scope)} · ${dateLabel(other.updated_at)}</small></button>`
+  ).join("");
+  const warning = p.incomplete_citations ? "<p>部分引用缺少信息或与本页资料不符。使用相关结论前，请先核对原文。</p>" : "";
+  const conditions = `<section class="detail-scope">${label(p)}${warning}${scope(p, true)}${refs(p.applicability?.evidence)}${related}</section>`;
+  const claims = (p.claims || []).map(
+    (c, i) => {
+      const pending = p.review?.kind === "pending_correction" && p.review.claim === i + 1;
+      const change = c.revised_by?.length ? "已有修订，参看第 " + c.revised_by.join("、") + " 条" : "";
+      const checked = c.code_check;
+      const code = checked ? " · " + (checked.status === "fresh" ? "代码已核对" : checked.status === "stale" ? "代码已变化" : "代码待核对") + " " + dateLabel(checked.checked_at) : "";
+      const status = esc(`${i + 1}. ${pending ? "此条纠正待复核" : change || statuses[c.status] || c.status}${code}`);
+      const state = c.incomplete_citations ? `<span class="badge caution">引用待核对</span> <span class="claim-state">记录状态 · ${status}</span>` : `<span class="claim-state">${status}</span>`;
+      return `<div class="claim-row">${state}${render(c.text)}${refs(c.evidence)}</div>`;
+    }
+  ).join("");
+  return { conditions, claims: claims ? `<section class="detail-section"><h3>逐条核对依据</h3>${claims}</section>` : "" };
+}
+function pageHit(page, kind, date) {
+  const role = page.retrieval_signals?.source_title;
+  const signals = page.retrieval_signals;
+  const match = role === "claim" ? "结论引用了这份资料" : role === "applicability" ? "适用范围引用了这份资料" : signals?.action === "matched" ? "项目和操作都匹配" : signals?.scope === "target" ? "适用于当前对象" : signals?.graph ? "来自已匹配页面的关联" : Number(signals?.lexical) > 0 ? "正文或结论包含检索词" : "";
+  return `<button type="button" class="result-card" data-slug="${esc(page.slug)}">
+    <span class="result-card-head"><strong class="result-card-title">${esc(page.title)}</strong>${label(page)}</span>
+    ${match ? `<span class="muted">${match}</span>` : ""}
+    <span class="result-card-summary">${esc(page.summary || "暂无摘要")}</span>${scope(page)}
+    <span class="result-card-foot"><span class="badge">${esc(kind)}</span><span class="muted">${new Set(page.sources?.map((s) => s.source_id)).size} 份依据</span>
+      <span class="muted">${esc(date)}</span><span class="open-link">打开详情 ↗</span></span></button>`;
+}
+const first = { offset: 0, gap: 0 };
+class ResultPages {
+  constructor(filter) {
+    __publicField(this, "filter");
+    __publicField(this, "history", []);
+    __publicField(this, "buttons", /* @__PURE__ */ new Map());
+    this.filter = filter;
+  }
+  pager(c) {
+    if (!c?.id) return "";
+    const history2 = this.history;
+    const current = history2.at(-1) ?? first;
+    const button = (text, position, back = false) => {
+      const id = String(this.buttons.size);
+      this.buttons.set(id, { cursor: { ...position, id: c.id }, back });
+      return `<button type="button" class="outline-button" data-search-page="${id}">${text}</button>`;
+    };
+    let result = history2.length ? button("返回上一批", history2.at(-2) ?? first, true) : "";
+    if (c.next_offset != null && c.next_offset > current.offset)
+      result += button("下一批条件", { ...current, offset: c.next_offset });
+    if (c.next_gap_offset != null && c.next_gap_offset > current.gap)
+      result += button("更多待核对项", { ...current, gap: c.next_gap_offset });
+    return result ? `<div class="result-pager">${result}</div>` : "";
+  }
+  async next(button, data, read) {
+    const step = this.buttons.get(button);
+    if (!step) return;
+    const { cursor, back } = step;
+    const params = new URLSearchParams(this.filter);
+    params.set("context_id", cursor.id);
+    params.set("context_offset", String(cursor.offset));
+    params.set("gap_offset", String(cursor.gap));
+    const updated = await read("/api/search?" + params);
+    if (updated.task_context?.id !== cursor.id || updated.generation !== data.generation)
+      throw new Error("知识库已更新，请重新搜索。");
+    Object.assign(data, updated);
+    if (back) this.history.pop();
+    else this.history.push({ offset: cursor.offset, gap: cursor.gap });
+  }
+  render(data) {
+    this.buttons.clear();
+    const choices = data.task_context?.project_choices;
+    const totals = choices?.length ? ["本地项目待确认"] : [`本地知识 ${count(data.pages.length)} 条`, `原始证据 ${count(data.sources.length)} 条`];
+    const c = data.task_context;
+    const choose = choices?.length ? `<section class="project-choice" aria-label="选择项目">
+      <strong>多个项目使用这个名称</strong><p>选择要查的项目，保留其他筛选条件重新搜索。</p>
+      <div>${choices.map(
+      (id, index) => `<button type="button" class="reference-link" data-choose-project="${index}">${esc(id)}</button>`
+    ).join("")}</div></section>` : "";
+    let context = "";
+    if (c && (c.entry_count || c.gap_count)) {
+      const links = c.entries.map(
+        (p) => `<button type="button" data-slug="${esc(p.slug)}" class="reference-link">${esc(p.title)} ${label(p)}<small>${esc(p.summary)}</small>${scope(p)}</button>`
+      ).join("");
+      const pending = c.pending.map((slug) => `<button class="reference-link" data-slug="${esc(slug)}">需看全文 · ${esc(slug)}</button>`).join("");
+      const warnings = c.gaps.map(
+        (g) => `<li>${esc(gaps[g.kind] || g.detail || g.kind)}${g.pages?.length ? " · " + esc(g.pages.join("、")) : ""}</li>`
+      ).join("");
+      context = `<div class="subheading"><h2>适用条件</h2><span class="muted">共 ${count(c.entry_count)} 条</span></div>${links}${pending}
+        ${warnings ? `<details class="queue-details"><summary>仍需核对 · ${count(c.gap_count)} 项</summary><ul>${warnings}</ul></details>` : ""}${this.pager(c)}`;
+    }
+    return { context, choose, totals: data.query ? totals.join(" · ") : "等待输入问题" };
+  }
+}
+function compareHits(response) {
+  const comparison = response.comparison;
+  if (!comparison) return "";
+  const pages = new Map(response.pages.map((p) => [p.slug, p.title]));
+  const titles = new Map(response.sources.map((s) => [s.source_id, s.title]));
+  const open = (slug) => `<button type="button" data-slug="${esc(slug)}" class="text-button">${esc(pages.get(slug) || slug)} ↗</button>`;
+  const relations = { requires: "前置步骤", conflicts: "存在冲突", supersedes: "替代了", link: "相关记录" };
+  const next = comparison.check_first.map(open).join(" · ");
+  return `<section class="evidence-comparison panel">
+    <h3>跨资料对照</h3><p>只比较本次命中的原文。重复记录合并计算，关联和重复出现都不能证明因果。</p>
+    ${next ? `<p>优先核对　${next}</p>` : ""}
+    ${comparison.observations.map((o) => `<details>
+      <summary>${esc(o.text)} <span class="badge ${o.state === "check" ? "caution" : ""}">${o.state === "check" ? "待核对 · " : ""}${count(o.cases.length)} 份原文</span></summary>
+      <p>${esc([o.validity_scope, ...o.conditions].filter(Boolean).join(" · "))}</p>
+      ${o.cases.map((c) => `<div>${open(c.slug)} ${citation(c, titles)}</div>`).join("")}
+    </details>`).join("") || "<p>尚无可以逐字核对的结论，请查看各页原文。</p>"}
+    ${comparison.relations.map((r) => `<p>${open(r.from)}　${relations[r.kind]}　${open(r.to)}</p>`).join("")}
+  </section>`;
+}
+const missing = "没有可核对的旧版。历史可能已轮转，或原来的范围和依据无法确认。";
+function changeControl(state) {
+  if (state === "unavailable") return '<p class="detail-footnote">' + missing + "</p>";
+  if (state !== "available") return "";
+  return `<section class="revision-panel">
+    <button type="button" class="revision-toggle" aria-expanded="false" aria-controls="revisionContent">
+      <span>这页有过更新</span><b>查看上次变化</b>
+    </button>
+    <div id="revisionContent" hidden aria-live="polite"></div></section>`;
+}
+function stamp(at) {
+  return Number.isFinite(Date.parse(at)) ? new Date(at).toLocaleString("zh-CN", { hour12: false }) : "时间未记录";
+}
+function edition(page, prior, titles) {
+  const app = page.applicability;
+  const refs = (items = []) => items.map((ref) => citation(ref, titles)).join("");
+  const field = (name, ids) => ids?.length ? `<span><b>${name}</b> ${esc(ids.join("、"))}</span>` : "";
+  const scopeNotes = app ? `<div class="scope-lines">
+    ${app.required ? "<span>符合条件时必读</span>" : ""}${field("依赖", app.requires)}${field("替代", app.supersedes)}${field("冲突", app.conflicts)}
+  </div>` : "";
+  const claims = page.claims.map(
+    (claim) => `<div class="revision-claim"><b>${esc(statuses[claim.status] || claim.status)} · ${Math.round(claim.confidence * 100)}%</b>
+      <p>${esc(claim.text)}</p>${refs(claim.evidence)}</div>`
+  ).join("");
+  const cited = [...page.claims.flatMap((c) => c.evidence), ...app?.evidence ?? []];
+  const remaining = page.sources.filter(
+    (r) => !cited.some((c) => c.source_id === r.source_id && c.locator === r.locator && c.observation_id === r.observation_id)
+  );
+  return `<article class="revision-side${prior ? " prior" : ""}">
+    <header><strong>${prior ? "上一版" : "当前版"}</strong><span>${esc(statuses[page.status] || page.status)}</span></header>
+    <small>${prior ? "切换前的快照" : "本版发布"} · ${stamp(page.at)}</small>
+    <h4>${esc(page.title)}</h4>
+    ${scope({ applicability: app ?? void 0, validity_scope: page.validity_scope }, true)}${scopeNotes}${refs(app?.evidence)}
+    ${claims ? `<h5>${prior ? "原来的说法" : "现在的说法"} · ${page.claims.length}</h5>${claims}` : ""}
+    ${remaining.length ? `<h5>${prior ? "原来的其他引用" : "新增的其他引用"}</h5>${refs(remaining)}` : ""}
+  </article>`;
+}
+function renderComparison(data, titles) {
+  if (data.state !== "available") return `<p class="detail-footnote">${missing}</p>`;
+  const { previous, current } = data;
+  for (const item of data.labels) if (!titles.has(item.id)) titles.set(item.id, item.title || item.id);
+  const notes = [
+    data.scope_changed && "适用条件",
+    previous.claims.length + current.claims.length > 0 && "结论",
+    previous.sources.length + current.sources.length > 0 && "引用",
+    data.body_changed && "正文或摘要"
+  ].filter(Boolean).join("、");
+  return `<div class="revision-intro">
+      <strong>${notes ? notes + "有变化" : "页面信息有变化"}</strong>
+      <p>仅列出有变化的结论和引用。上一版只供核对。生效日期请以适用条件和原文为准。</p>
+    </div>${edition(current, false, titles)}${edition(previous, true, titles)}`;
 }
 function control(label2, click, style = "outline-button") {
   const button = document.createElement("button");
@@ -713,15 +901,15 @@ function healthSections(health, maintenance = {}, queue = {}) {
   const pendingRows = (label2, debt) => {
     if (!debt?.pending) return "";
     const sample = debt.next ?? [];
-    const hint = sample.length < debt.pending ? `<p class="op-note">这里展示其中 ${count(sample.length)} 页。后台会继续处理其余页面。</p>` : "";
+    const hint = sample.length < debt.pending ? `<p class="op-note">这里展示其中 ${count(sample.length)} 页。其余记录仍保留在队列中。</p>` : "";
     const rows = sample.map((row) => `<div class="record-debt">
       <button type="button" class="text-button" data-slug="${esc(row.slug)}">${esc(row.slug)}</button>
-      <span>${esc(reviewState(row, Boolean(row.retry_at)) + retryWindow(row.retry_at))}</span>
+      <span>${esc(reviewState(row, Boolean(row.retry_at) || row.resume_on === "evidence-change") + (row.resume_on === "evidence-change" ? " · 等待页面或引用依据更新" : retryWindow(row.retry_at)))}</span>
       ${row.finding ? `<small>复核意见　${esc(row.finding)}</small>` : ""}
     </div>`).join("");
-    return `<details class="queue-details"><summary>${label2} · ${count(debt.pending)} 页待处理　最早登记于 ${dateLabel(debt.oldest_at)}</summary>${hint}${rows}</details>`;
+    return `<details class="queue-details"><summary>${label2} · ${count(debt.pending)} 页待处理${debt.waiting_for_evidence ? "，其中 " + count(debt.waiting_for_evidence) + " 页等待补充依据" : ""}　最早登记于 ${dateLabel(debt.oldest_at)}</summary>${hint}${rows}</details>`;
   };
-  const banner = `<article class="health-banner ${signal.tone === "warn" ? "warning" : ""}"><div class="health-orb">${signal.tone === "good" ? "✓" : signal.tone === "work" ? "◷" : "!"}</div><div><strong>${esc(signal.title)}</strong><p>${esc(signal.body)}</p></div></article><article class="health-stat"><span>待整理</span><strong>${count(pending)}</strong><small>排队和处理中</small></article><article class="health-stat"><span>后台调度</span><strong>${health.scheduler?.healthy ? "正常" : health.scheduler?.loaded ? "待检查" : "未就绪"}</strong><small>${esc(providerLine(b))}</small></article>`;
+  const banner = `<article class="health-banner ${signal.tone === "warn" ? "warning" : ""}"><div class="health-orb">${signal.tone === "good" ? "✓" : signal.tone === "work" ? "◷" : "!"}</div><div><strong>${esc(signal.title)}</strong><p>${esc(signal.body)}</p></div></article><article class="health-stat"><span>待整理</span><strong>${count(pending)}</strong><small>排队和处理中</small></article><article class="health-stat"><span>后台调度</span><strong>${health.scheduler?.platform === "manual" ? "手动整理" : health.scheduler?.healthy ? "正常" : health.scheduler?.loaded ? "待检查" : "未就绪"}</strong><small>${esc(providerLine(b))}</small></article>`;
   const details = `<section class="panel"><div class="panel-heading"><h3>${esc(providerLine(b))}</h3><span class="muted">${b.fallback_allowed ? "允许换用备用工具" : "故障时保留任务"}</span></div>
     <div class="op-grid">
       ${metric("最近使用", toolLabel(b.last_provider), dateLabel(b.last_attempt_at))}
@@ -902,6 +1090,7 @@ function setupThemedSelects() {
 (() => {
   const refreshThemedSelects = setupThemedSelects();
   const session = new WorkspaceSession();
+  const corrections = new CorrectionEditor();
   document.body.dataset.view = "home";
   let switchNumber = 0;
   let resultPages = new ResultPages("");
@@ -1161,6 +1350,9 @@ function setupThemedSelects() {
     $$(".view-panel").forEach((panel) => {
       panel.inert = locked;
     });
+    $$(".nav-item").forEach((button) => {
+      button.disabled = locked;
+    });
   }
   function requireOverview(value, identifier) {
     if (value.instance_id !== identifier || typeof value.write_target !== "string" || !value.write_target || typeof value.target_name !== "string" || !value.target_name.trim()) throw new Error("无法核对知识库，请刷新后重试。");
@@ -1329,8 +1521,18 @@ function setupThemedSelects() {
     $("#signalContent").innerHTML = `<strong>${esc(worker)}</strong><p>${esc(completed ? "上次调用成功于 " + dateLabel(completed) : "尚无调用成功记录")} · 等待整理 ${count(data.metrics?.pending)} 条</p>`;
     $(".signal-pulse").dataset.tone = current.tone;
     $("#signalTime").textContent = data.generation?.published_at ? `快照 ${relativeTime(data.generation.published_at)}发布` : "尚无发布记录";
+    const first2 = !data.metrics?.pages && !data.metrics?.sources;
+    const hints = [];
+    if (first2) hints.push("<strong>开始使用这个库</strong><p>先添加笔记或文件，再用上方搜索查看原文。本地保存和搜索无需账号。连接 Agent 后，整理内容可能会发往所选模型服务。</p>");
+    if (data.helped) hints.push(`<span>近 7 天检测到采用与验证　<button type="button" class="text-button" data-slug="${esc(data.helped.slug)}">${esc(data.helped.title)} ↗</button></span>`);
+    if (data.attention) hints.push(`<span>有争议，需核对　<button type="button" class="text-button" data-slug="${esc(data.attention.slug)}">${esc(data.attention.title)} ↗</button></span>`);
+    $("#homeGuidance").innerHTML = hints.join("");
+    $("#homeNext").hidden = hints.length === 0;
+    $("#homeAdd").hidden = !first2;
+    $("#homeValue").hidden = first2;
+    if (data.stats?.oldest_pending_at) $("#signalContent p").textContent += " · 最早待处理 " + dateLabel(data.stats.oldest_pending_at);
     const recent = data.recent_pages || [];
-    $("#recentPages").innerHTML = recent.length ? recent.map(knowledgeCard).join("") : emptyState("还没有知识页", "当你保存第一条文档、对话或操作记录后，AI 会在这里整理出可复用的结论。");
+    $("#recentPages").innerHTML = recent.length ? recent.map(knowledgeCard).join("") : emptyState("还没有知识页", "原始资料保存后即可搜索。启用后台整理并通过审核后，知识页会显示在这里。");
     renderCategories(data.categories || []);
     renderLibraryFilters(data.categories || []);
     renderTimelinePreview(state.timelineRecent);
@@ -1469,6 +1671,7 @@ function setupThemedSelects() {
       data.query ? "本地没有直接匹配的知识页" : "从一个问题开始",
       data.query ? "可以查看原始证据和适用条件，或调整上方的筛选。" : "搜索会同时查找已发布的知识页和原始证据。"
     );
+    $("#searchComparison").innerHTML = compareHits(data);
     $("#searchPages").innerHTML = local;
     $("#searchContext").innerHTML = view.choose ? "" : view.context;
     searchNotice();
@@ -1513,6 +1716,7 @@ function setupThemedSelects() {
     $("[data-view-panel=value]").classList.remove("awaiting-workspace");
     if (!state.value) {
       $("#valueMetrics").innerHTML = Array.from({ length: 4 }, () => `<article class="project-summary-stat"><div class="skeleton line"></div><div class="skeleton line short"></div></article>`).join("");
+      $("#learningList").innerHTML = valueLoadingState("正在核对近期问题");
       $("#valueTraces").innerHTML = valueLoadingState("正在读取最近 Agent 检索回执");
       $("#valueTopPages").innerHTML = valueLoadingState("正在统计 Agent 真实检索");
       $("#valueMisses").innerHTML = valueLoadingState("正在检查零召回与明确负反馈");
@@ -1523,33 +1727,30 @@ function setupThemedSelects() {
     if (state.value) {
       const automatic = value.automatic || {};
       const usage = value.usage || {};
-      const coverage = Number(automatic.coverage || 0);
-      const coverageLabel = coverage > 0 && coverage < 0.01 ? "<1" : String(Math.round(coverage * 100));
+      const impact = value.impact || {};
       $("#valueMetrics").innerHTML = [
-        ["共检索", count(value.query_count), `近 ${value.period_days || state.valueDays} 天 · 项目重名待选择 ${count(usage.project_choices)} 次 · 旧记录无法区分 ${count(usage.direct_unknown)} 次`],
+        ["记录的检索", count(value.query_count), `近 ${value.period_days || state.valueDays} 天 · 已关联反馈或评估 ${count(impact.linked)} 次`],
+        ["能判断结果", count(impact.judged), `无法判断或暂无反馈 ${count(impact.unknown)} 次`],
+        ["已解决", count(impact.solved), `部分有帮助 ${count(impact.partial)} 次 · 同一检索优先采用用户反馈`],
+        ["产生误导", count(impact.misled), `另有 ${count(impact.unhelpful)} 次没有帮助或信息有误`],
         ["直接命中", count(usage.direct_hits), `无直接匹配 ${count(usage.direct_misses)} 次，其中仅有适用知识 ${count(usage.context_only)} 次`],
         ["展示了结果", count(usage.shown), `有交付记录 ${count(usage.delivery_known)} 次 · 网页按渲染、工具按输出计`],
-        ["打开知识页", count(usage.opened_page), "按检索次数去重，只计可关联的打开记录"],
-        ["打开原文依据", count(usage.opened_source), "仅有完整查看记录时计入"],
-        ["自动判断有帮助", count(automatic.helped_count), "需要采纳依据和验证结果"],
-        ["还没评估", count(usage.unassessed), "已有结论为证据不足的单独列出"],
-        ["自动帮助率", automatic.helpful_rate == null ? "待评估" : `${Math.round(Number(automatic.helpful_rate) * 100)}%`, `${Number(automatic.helped_count || 0)} / ${Number(automatic.judged_count || 0)} 次结果明确 · 覆盖 ${coverageLabel}%`]
-      ].map(([label2, metric, detail]) => `<article class="project-summary-stat"><span>${esc(label2)}</span><strong>${esc(metric ?? 0)}</strong><small>${esc(detail)}</small></article>`).join("");
-      const outcomeLabels = { helped: "有帮助（自动评估）", adopted: "已采用，结果未验证", not_helped: "发现相关问题", unknown: "证据不足" };
-      const evidenceLabels = { adoption: "采用依据", verification: "结果依据", contradiction: "问题依据" };
-      const recentOutcomes = automatic.recent || [];
-      $("#valueOutcomes").innerHTML = `<p class="trace-audit-note">后台根据检索后的回答、动作与验证结果自动判断，并保留原文依据。帮助率 = 有帮助 /（有帮助 + 发现相关问题）；采用尚未验证或证据不足的调用不计入分母。</p><div class="value-digest-metrics value-outcome-metrics"><div class="value-digest-metric"><span>已采用</span><strong>${Number(automatic.adopted_count || 0)}</strong></div><div class="value-digest-metric"><span>有帮助</span><strong>${Number(automatic.helped_count || 0)}</strong></div><div class="value-digest-metric"><span>发现相关问题</span><strong>${Number(automatic.not_helped_count || 0)}</strong></div><div class="value-digest-metric"><span>证据不足或待评估</span><strong>${Number(automatic.unknown_count || 0)}</strong></div></div><p class="muted">已有 ${Number(automatic.assessed_count || 0)} / ${Number(value.query_count || 0)} 次检索得到评估，采用涉及 ${Number(automatic.adopted_page_count || 0)} 种知识。人工评价：${value.useful_rate == null ? "暂无评价" : `${Math.round(Number(value.useful_rate) * 100)}% 有用（${Number(value.feedback_count)} 次）`}，单独保留供核对。</p>${automatic.last_error ? `<p class="trace-audit-note">自动评估暂时延后：${esc(automatic.last_error)}。现有判断保留，后续后台运行会重试。</p>` : ""}${recentOutcomes.length ? recentOutcomes.slice(0, 10).map((item) => `<details class="trace-audit-item"><summary><strong>${esc(outcomeLabels[item.status] || "证据不足")}</strong> · ${esc(item.query)}</summary><div class="trace-audit-body"><p>${esc(item.reason)}</p><div class="trace-audit-chips">${(item.page_slugs || []).map((slug) => tracePageChip({ slug, title: slug, status: "" })).join("")}</div>${(item.evidence || []).map((entry) => `<div class="value-row"><div><strong>${esc(evidenceLabels[entry.kind] || "依据")}</strong><span>${esc(entry.record_id)} · ${esc(entry.page_slug)}</span><blockquote>${esc(entry.quote)}</blockquote></div></div>`).join("")}<button class="trace-audit-chip trace-audit-source" type="button" data-source-id="${esc(item.event_id)}">查看会话事件</button><p class="muted">${esc(item.query_id)} · ${esc(fullTime(item.evaluated_at))}</p></div></details>`).join("") : emptyState("等待可关联的任务结果", "任务结束后自动评估；旧检索若缺少会话回执或日志，会保留为未知。")}`;
+        ["打开知识页", count(usage.opened_page), "按检索去重，只计可关联的查看记录"],
+        ["打开原文依据", count(usage.opened_source), `待选项目 ${count(usage.project_choices)} 次 · 旧记录无法区分 ${count(usage.direct_unknown)} 次`]
+      ].map(([label2, metric, detail]) => `<article class="project-summary-stat"><span>${esc(label2)}</span><strong>${esc(metric)}</strong><small>${esc(detail)}</small></article>`).join("");
+      $("#learningList").innerHTML = learningList(value.learning);
+      $("#valueOutcomes").innerHTML = outcomeList(automatic, value.feedback || {}, value.query_count);
       renderTraceAudit(value.recent_traces || []);
       const top = value.top_pages || [];
       const visibleTop = top.slice(0, 10);
       $("#valueTopPages").innerHTML = visibleTop.length ? `${visibleTop.map((item) => `<button class="value-row" type="button" data-slug="${esc(item.slug)}"><div><strong>${esc(item.title)}</strong><span>${esc(item.tier || "hot")} · ${esc(item.slug)}</span></div><b>${Number(item.uses || 0)} 次</b></button>`).join("")}${top.length > visibleTop.length ? `<p class="value-more">还有 ${top.length - visibleTop.length} 条低频召回记录</p>` : ""}` : emptyState("还没有召回记录", "已记录的检索选中知识页后，这里会显示召回次数；是否有用需明确评价。");
       const missMap = /* @__PURE__ */ new Map();
       (value.recent_misses || []).forEach((item) => missMap.set(item.query_id || item.query, item));
-      (value.recent_feedback || []).filter((item) => item.rating !== "useful").forEach((item) => missMap.set(item.query_id || item.query, item));
+      (value.recent_feedback || []).filter((item) => item.rating && !["useful", "unknown"].includes(item.rating)).forEach((item) => missMap.set(item.query_id || item.query, item));
       const misses = [...missMap.values()].slice(0, 10);
-      $("#valueMisses").innerHTML = misses.length ? misses.map((item) => `<div class="value-row"><div><strong>${esc(item.query)}</strong><span>${esc(item.rating || "零召回")} · ${relativeTime(item.created_at)}</span></div></div>`).join("") : emptyState("暂无零召回或明确负反馈记录", "返回规则、背景或候选来源也算有召回；这不表示问题已经得到解答。");
-      const corrections = value.recent_corrections || [];
-      $("#valueCorrections").innerHTML = `<p class="trace-audit-note">${Number(value.automatic_feedback_count || 0)} 条自动捕获信号。纠正可能针对 Agent 回答或操作，尚未确认与 Wiki 知识有关，不计入有用率。</p>${corrections.length ? corrections.slice(0, 10).map((item) => `<div class="value-row"><div><strong>${esc(item.query)}</strong><span>待核查关联 · ${relativeTime(item.created_at)}</span></div></div>`).join("") : emptyState("暂无自动纠正信号", "明确评价可在搜索结果中提交。")}`;
+      $("#valueMisses").innerHTML = misses.length ? misses.map((item) => `<div class="value-row"><div><strong>${esc(item.query)}</strong><span>${esc(item.rating ? verdict(item.rating) : "零召回")} · ${relativeTime(item.created_at)}</span></div></div>`).join("") : emptyState("暂无零召回或明确负反馈记录", "返回规则、背景或候选来源也算有召回；这不表示问题已经得到解答。");
+      const corrections2 = value.recent_corrections || [];
+      $("#valueCorrections").innerHTML = `<p class="trace-audit-note">${Number(value.automatic_feedback_count || 0)} 条自动捕获信号。纠正可能针对 Agent 回答或操作，尚未确认与 Wiki 知识有关，不计入有用率。</p>${corrections2.length ? corrections2.slice(0, 10).map((item) => `<div class="value-row"><div><strong>${esc(item.query)}</strong><span>待核查关联 · ${relativeTime(item.created_at)}</span></div></div>`).join("") : emptyState("暂无自动纠正信号", "明确评价可在搜索结果中提交。")}`;
     }
     const digest = state.digest;
     if (!digest) {
@@ -2672,7 +2873,7 @@ function setupThemedSelects() {
       const supplementary = evidence.filter((item) => !roles(item).includes("claim") && !roles(item).includes("applicability"));
       const evidenceSection = (title, items, note = "") => items.length ? `<section class="detail-section"><h3>${esc(title)} · ${items.length}</h3>${note ? `<p class="detail-footnote">${esc(note)}</p>` : ""}${items.map(evidenceEntry).join("")}</section>` : "";
       const sources = evidenceSection("结论依据", direct) + evidenceSection("适用范围依据", applicability) + evidenceSection("延伸阅读", supplementary, "这些资料尚未绑定到具体声明，不能仅凭列在这里就认定其支持全部结论。");
-      $("#drawerContent").innerHTML = `<p class="detail-summary">${esc(page.summary || "暂无摘要")}</p><div class="detail-meta"><span class="badge">${esc(page.page_type_label?.label || kindLabel(page.page_type))}</span><span class="badge">记录置信度 ${Math.round(Number(page.confidence || 0) * 100)}%</span><span class="muted">更新于 ${fullTime(page.updated_at)}</span></div>${explanation.conditions}${changeControl(page.revision)}${explanation.claims}<section class="detail-section"><h3>正文</h3><div class="detail-body">${renderMarkdown(page.body || page.summary || "暂无正文")}</div></section>${sources || `<section class="detail-section"><h3>来源</h3><p class="detail-footnote">这条知识暂时没有可展开的来源记录。</p></section>`}<section class="detail-section"><h3>它在系统中的位置</h3><p class="detail-footnote">知识页：${esc(page.slug)}<br />快照：${esc(page.generation_id || "—")}<br />有效范围：${esc(page.validity_scope || "当前工作区")}</p></section>`;
+      $("#drawerContent").innerHTML = `<p class="detail-summary">${esc(page.summary || "暂无摘要")}</p><div class="detail-meta"><span class="badge">${esc(page.page_type_label?.label || kindLabel(page.page_type))}</span><span class="badge">记录置信度 ${Math.round(Number(page.confidence || 0) * 100)}%</span><span class="muted">更新于 ${fullTime(page.updated_at)}</span></div>${explanation.conditions}<div id="pageCorrection"></div>${changeControl(page.revision)}${explanation.claims}<section class="detail-section"><h3>正文</h3><div class="detail-body">${renderMarkdown(page.body || page.summary || "暂无正文")}</div></section>${sources || `<section class="detail-section"><h3>来源</h3><p class="detail-footnote">这条知识暂时没有可展开的来源记录。</p></section>`}<section class="detail-section"><h3>它在系统中的位置</h3><p class="detail-footnote">知识页：${esc(page.slug)}<br />快照：${esc(page.generation_id || "—")}<br />有效范围：${esc(page.validity_scope || "当前工作区")}</p></section>`;
       if (returnToCitations) {
         const back = document.createElement("button");
         back.type = "button";
@@ -2680,6 +2881,24 @@ function setupThemedSelects() {
         back.textContent = "← 返回原件引用列表";
         back.addEventListener("click", returnToCitations);
         $("#drawerContent").prepend(back);
+      }
+      if (session.current && state.csrfToken && page.content_hash) {
+        corrections.mount($("#pageCorrection"), session.current, page, exchangeRequest, (claim) => {
+          state.value = null;
+          if (!state.search) return;
+          for (const hit of [...state.search.pages, ...state.search.task_context?.entries ?? []]) {
+            if (hit.slug === slug) hit.review = { kind: "pending_correction", ...claim ? { claim } : {} };
+          }
+          for (const card of $$("#searchPages [data-slug], #searchContext [data-slug]")) {
+            if (card.dataset.slug !== slug) continue;
+            const label2 = card.querySelector(".badge");
+            if (label2) {
+              label2.textContent = "纠正待复核";
+              label2.className = "badge caution";
+            }
+          }
+          if (state.activeView === "search") searchNotice("已登记纠正。请在审核前核对原文，重新搜索可查看当前提示。");
+        });
       }
       bindComparison(slug, detailGeneration, new Map(evidence.map((item) => [item.id, item.title || item.id])));
       showDetail(opener);

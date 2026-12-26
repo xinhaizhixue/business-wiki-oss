@@ -1,4 +1,4 @@
-import type { SearchFilters, SearchMode } from "./contracts.js";
+import type { SearchFilters, SearchMode, SourceResult } from "./contracts.js";
 import type { TaskBriefOptions } from "./intelligence.js";
 import { assertLocalTarget, LOCAL_TARGET_ERROR } from "./local-instance.js";
 import type { SearchOptions } from "./retrieval.js";
@@ -126,5 +126,22 @@ export function queryOutput<T extends { markdown: string }>(packet: T, compact: 
       body_chars: String(body ?? "").length,
       read_page: page.slug,
     }));
-  return { ...wire, compact: true, markdown: packet.markdown };
+  for (const key of ["sources", "raw_sources"]) {
+    if (!Array.isArray(wire[key])) continue;
+    wire[key] = (wire[key] as SourceResult[]).map(source => {
+      const [first, ...rest] = source.excerpts ?? [];
+      if (!first || !rest.length) return source;
+      return { ...source, excerpts: [first], read_source: source.source_id,
+        remaining_passages: rest.map(({ id, offset, end_offset }) => ({ id, offset, end_offset })) };
+    });
+  }
+  // Keep machine-readable receipts at the beginning even when a CLI client
+  // truncates stdout. Plain text clients still receive the full Markdown.
+  const context = wire.task_context as Json;
+  const markdown = [
+    `Trace: ${wire.trace_id ?? "not-recorded"}`,
+    `Context: ${context.id} (${context.complete ? "complete" : "incomplete"}). See task_context.entries, pending, gaps and both cursors.`,
+    "Check scope and review notices before use. Retrieve remaining_passages with context source or verify their passage IDs.",
+  ].join("\n");
+  return { trace_id: wire.trace_id, ...wire, compact: true, markdown };
 }

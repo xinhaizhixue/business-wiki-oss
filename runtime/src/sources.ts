@@ -14,7 +14,7 @@ import { basename, join, relative } from "node:path";
 
 import type { BusinessWikiConfig } from "./contracts.js";
 import { Store } from "./store.js";
-import { searchBlob, utcNow } from "./util.js";
+import { searchBlob, utcNow, uuid5Url } from "./util.js";
 
 export { sha256, redactText } from "./util.js";
 import { sha256, redactText } from "./util.js";
@@ -68,7 +68,7 @@ export function remember(
   content: string,
   title: string,
   kind = "operation-record",
-  options: { allowPlaintext?: boolean } = {},
+  options: { allowPlaintext?: boolean; correction?: { slug: string; hash: string; claim?: number; claim_id?: string } } = {},
 ): SourceReceipt {
   if (store.readOnly) throw new Error("remember requires a writable Store");
   const safeContent = options.allowPlaintext === true ? content : redactEvidence(content);
@@ -89,7 +89,9 @@ export function remember(
   const createdAt = utcNow();
   const originalUri = `memory://content/${contentHash}`;
   const storedPath = current ? String(current.stored_path) : relative(config._brain_home, stored);
-  const metadata = { suffix: ".md", size_bytes: bytes.length, ...((options.allowPlaintext === true || plaintextDeclaration(content)) ? { plaintext_authorization: { version: 1, origin: options.allowPlaintext === true ? "explicit-remember" : "source-declaration", scope: "source-body", authorized_at: utcNow() } } : {}) };
+  const metadata = { suffix: ".md", size_bytes: bytes.length,
+    ...(options.correction ? { correction: options.correction } : {}),
+    ...((options.allowPlaintext === true || plaintextDeclaration(content)) ? { plaintext_authorization: { version: 1, origin: options.allowPlaintext === true ? "explicit-remember" : "source-declaration", scope: "source-body", authorized_at: utcNow() } } : {}) };
   const manifest = join(rawDirectory, "manifest.json");
   if (!current && !existsSync(manifest)) {
     atomicWrite(
@@ -182,4 +184,21 @@ export function remember(
     content_hash: contentHash,
     plaintext_authorized: options.allowPlaintext === true || store.evidenceRecords([sourceId])[0]?.plaintext_authorized === true,
   };
+}
+
+/** A correction is ordinary local evidence with a precise revision target.
+ * Only the normal compiler, independent review and publisher can change it. */
+export function proposeCorrection(store: Store, slug: string, content: string, revision?: string, claim?: number) {
+  if (!content.trim() || Buffer.byteLength(content) > 1_000_000) throw new Error("Enter a correction of up to 1 MB.");
+  const page = store.wikiPage(slug);
+  if (!page?.content_hash) throw new Error("Unknown knowledge page.");
+  if (revision !== undefined && revision !== page.content_hash) throw new Error("知识页已更新。请重新打开并核对要纠正的内容。");
+  if (claim !== undefined && (!Number.isSafeInteger(claim) || claim < 1 || claim > page.claims.length)) throw new Error("Unknown claim on this revision.");
+  const correction = { slug, hash: page.content_hash, ...(claim === undefined ? {} :
+    { claim, claim_id: uuid5Url(`${slug}:${page.claims[claim - 1]!.text}`) }) };
+  const target = claim === undefined ? "" : `\nClaim ${claim}: ${page.claims[claim - 1]!.text}`;
+  const text = `Proposed correction for [[${slug}]] @ ${page.content_hash}.${target}\n\n${content}`;
+  const receipt = remember(store.config, store, text, `Correction · ${page.title}`, "correction", { correction });
+  const notice = store.pageRecordsBySlugs([slug]).get(slug)?.review;
+  return { ...receipt, correction, published: false, pending: notice?.kind === "pending_correction" };
 }

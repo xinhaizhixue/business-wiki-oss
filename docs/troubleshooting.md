@@ -10,6 +10,12 @@ Check `search --json --no-record` and `context source` first. Inspect the queue 
 
 资料入库、模型编译、复核和发布是不同步骤。先查原文，再看“AI 工作状态”里的积压、冷却和失败原因。不要用反复重试覆盖授权或模型配置问题。
 
+## A correction is pending or the answer is still unknown
+
+Check the source receipt, page revision and worker status. A saved correction waits for normal review. Reopen a changed page before retrying. A task can finish with no verifiable result in the same session. Keep `unknown` unless you have direct feedback. Searches with `--no-record` leave no outcome to assess.
+
+请按来源编号核对处理状态，再打开当前版本。新证据已登记时无需重复提交。复核暂缺原文的页面仍计入积压，相关依据变化后恢复检查。只看到采用、会话中断或后续日志缺失时，结果保持未知。手动调度的知识库不会自行处理队列。
+
 ## A source has no preview or extracted text
 
 Check the original file and its recorded hash. A previous import of a non-Latin filename may have stored just an extension such as `.pdf`. In 0.9.17, the next processing attempt can retry a failed extraction with no text after checking the stored bytes. Keep the original file in place. Review [coverage and provider access](guide.md#sources-and-privacy) before allowing model calls. A checksum error requires an intact backup.

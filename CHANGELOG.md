@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.0.0](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.0)
+
+- Task briefs and search share scope, action and revision checks. Compact JSON keeps resumable requirements, passage pointers and a trace without repeating the full Markdown answer.
+- Flag an entire page or an individual claim with `correct` or the browser. A pending correction warns later readers while the existing review process keeps the published version and its evidence intact.
+- Compare source-backed cases, conditions, exceptions and prerequisites. The comparison keeps distinct scopes separate and exposes original passages.
+- Recorded queries now distinguish solved, partial, unhelpful, misleading and unknown results. A repeated gap can inform an existing investigation and be checked again after publication.
+- Background maintenance rotates old pages alongside frequent questions and prior mistakes. Completed reviews waiting for evidence can resume when cited records change.
+- The browser shows learning progress, per-library drafts, correction receipts and practical next steps for empty and manual libraries.
+- The self-hosted relay checks grants again on every transfer. Changing collection consent leaves independently stored copies intact.
+- Publish stable releases through npm trusted publishing with the exact archive from the successful main CI run.
+- Retains automatic and pinned background adapters, inherited TraeX model selection, local-only operation and optional Feishu and Lark collection.
+
 ## [0.9.18](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v0.9.18)
 
 - Background compilation can now use a TraeX default that appears under a different ID in its native model catalog. The Worker resolves an exact qualified alias on the same provider and leaves explicit model choices unchanged.

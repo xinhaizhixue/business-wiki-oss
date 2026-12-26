@@ -34,7 +34,7 @@ function nextDeferred(
 ) {
   let oldest: Deferred | undefined;
   for (const row of queue) {
-    if (row.retryAt && row.pageHash === hashes.get(row.slug) && !(Date.parse(row.retryAt) <= now)) continue;
+    if (row.pageHash === hashes.get(row.slug) && (row.waitingForEvidence || (row.retryAt && !(Date.parse(row.retryAt) <= now)))) continue;
     oldest ??= row;
     if (promoted) break;
     if (firstIsolation(row)) return { pending: row, promote: row !== oldest };

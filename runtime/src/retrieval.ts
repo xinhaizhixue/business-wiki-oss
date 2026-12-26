@@ -8,10 +8,14 @@ import type {
   SearchResult,
   SourceResult,
 } from "./contracts.js";
+import { compareEvidence } from "./claim-support.js";
 import { Store } from "./store.js";
 import { cosine, createEmbedder, mmrSelect, pageCandidates, planQuery } from "./semantic.js";
 import { matchesPageFilters, pageFilterSql, versionMatches } from "./retrieval-filter.js";
-import { filteredEvidenceSql, PAGE_FRESHNESS_SQL } from "./page-evidence.js";
+import { filteredEvidenceSql, PAGE_FRESHNESS_SQL, verifiedForUse } from "./page-evidence.js";
+import { subjectContains } from "./context-identity.js";
+import { contextMetadata } from "./context-metadata.js";
+import type { TaskContext } from "./task-context.js";
 import { queryIdentifiers, sourcePassages } from "./source-passages.js";
 import { namedSources, titleCitations } from "./source-title.js";
 
@@ -97,6 +101,84 @@ export interface SearchOptions {
   frontend?: string;
   cwd?: string;
   contextChars?: number;
+  /** Already resolved in the same read transaction as keyword search. */
+  task?: TaskContext;
+}
+
+/** Keep scope and operation separate from textual similarity. Keywords can
+ * match a namesake or an obsolete instruction more closely than its successor. */
+function taskRanking(task: TaskContext) {
+  const actions = new Set(task.actions);
+  const replacements = new Map<string, string>();
+  const conflicts = new Set<string>();
+  const matches = (app: ReturnType<typeof contextMetadata>) => {
+    const subject = task.targets.some(id => app?.subjects.some(s => subjectContains(s.id, id) || subjectContains(id, s.id))
+      && !app.excluded_subjects.some(scope => subjectContains(scope, id)));
+    const action = app?.actions.some(a => actions.has(a.id) && !app.excluded_actions.includes(a.id));
+    return { subject, action };
+  };
+  const seeds: string[] = [];
+  const ambiguous = task.gaps.some(g => ["ambiguous_subject", "unknown_subject", "subject_differs_from_cwd"].includes(g.kind));
+  const rememberSuccessor = (previous: string, page: PageRecord) => {
+    const known = replacements.get(previous);
+    if (known && known !== page.slug) {
+      conflicts.add(known);
+      conflicts.add(page.slug);
+      conflicts.add(previous);
+    } else replacements.set(previous, page.slug);
+  };
+  for (const gap of task.gaps) if (gap.kind === "known_conflict" || gap.kind === "conflicting_successors") {
+    for (const slug of gap.pages) conflicts.add(slug);
+  }
+  for (const { page, reason } of task.entries) {
+    const app = contextMetadata(page.applicability);
+    if (!app || reason === "legacy" || conflicts.has(page.slug)) continue;
+    if (verifiedForUse(page)) for (const previous of app.supersedes) rememberSuccessor(previous, page);
+    if (ambiguous || !actions.size || reason !== "required" || seeds.length >= 12) continue;
+    const { subject, action } = matches(app);
+    if (subject && action) seeds.push(page.slug);
+  }
+  function optionalRelations(pages: PageRecord[]) {
+    // Optional matches are outside the required graph. Only consider
+    // relations among the actual filtered candidates in this task.
+    const candidates = new Set(pages.map(p => p.slug));
+    for (const page of pages) {
+      const app = contextMetadata(page.applicability);
+      if (!app || app.required || !(app.supersedes.length || app.conflicts.length)) continue;
+      const { subject, action } = matches(app);
+      if (ambiguous || (task.targets.length && !subject) || (actions.size && app.actions.length && !action)) continue;
+      for (const target of app.conflicts) if (candidates.has(target)) {
+        conflicts.add(page.slug);
+        conflicts.add(target);
+      }
+      if (verifiedForUse(page)) for (const previous of app.supersedes) {
+        if (candidates.has(previous)) rememberSuccessor(previous, page);
+      }
+    }
+  }
+  function apply(page: PageRecord) {
+    const app = contextMetadata(page.applicability);
+    const { subject, action } = matches(app);
+    const successor = replacements.get(page.slug);
+    if (conflicts.has(page.slug)) page.review = { kind: "conflict" };
+    else if (successor) page.review = { kind: "superseded", related: [successor] };
+    else if (ambiguous && app?.subjects.length) page.review = { kind: "ambiguous" };
+    else if (task.targets.length && !subject && app?.subjects.length &&
+        !app.subjects.some(s => task.subjects.includes(s.id))) page.review = { kind: "other_scope" };
+    if (page.review) {
+      page.score -= page.review.kind === "superseded" ? 32 : 8;
+      return;
+    }
+    if (subject) {
+      page.retrieval_signals.scope = "target";
+      page.score += 8;
+      if (action) {
+        page.retrieval_signals.action = "matched";
+        page.score += 10;
+      }
+    }
+  }
+  return { seeds, optionalRelations, apply };
 }
 
 export function search(store: Store, query: string, options: SearchOptions = {}): SearchResult {
@@ -131,6 +213,7 @@ function readSearch(store: Store, query: string, options: SearchOptions): Search
     };
   }
   const plan = planQuery(store, query, mode, filters);
+  const ranking = options.task && taskRanking(options.task);
   const tokens = searchTokens(query);
   const overlap = overlapScorer(query, tokens);
   const database = store.connect();
@@ -207,6 +290,18 @@ function readSearch(store: Store, query: string, options: SearchOptions): Search
       }
     }
 
+    if (ranking) {
+      // An alias can be present only in applicability, outside the FTS text.
+      // Rehydrate just the matching roots and recheck the ordinary filters.
+      if (mode !== "exact") for (const page of store.pageRecordsBySlugs(ranking.seeds.filter(slug => !seen.has(slug))).values()) {
+        if (!matchesFilters(store, page, filters, project) || (!includeEphemeral && !retentionVisible(page.retention, page.retention_until, store.asOf))) continue;
+        pages.push(page);
+        seen.add(page.slug);
+      }
+      store.applyCorrections(pages);
+      ranking.optionalRelations(pages);
+      for (const page of pages) ranking.apply(page);
+    }
     if (plan.graph_depth > 0 && store.config.retrieval?.hybrid_graph !== false && pages.length > 0) {
       let frontier = new Map([...pages].sort((left, right) => right.score - left.score).slice(0, 5).map((page) => [page.slug, page.score]));
       const graphScores = new Map<string, { score: number; seed: string; depth: number }>();
@@ -240,6 +335,7 @@ function readSearch(store: Store, query: string, options: SearchOptions): Search
         if (!page) continue;
         page.score = signal.score + ({ fresh: 0.4, unknown: 0, stale: -5 }[page.freshness] ?? 0);
         page.retrieval_signals = { graph: signal.score, related_to: signal.seed, graph_depth: signal.depth };
+        ranking?.apply(page);
         if (matchesFilters(store, page, filters, project)) {
           pages.push(page);
           seen.add(slug);
@@ -294,6 +390,7 @@ function readSearch(store: Store, query: string, options: SearchOptions): Search
         const missing = [...citations.keys()].filter(slug => !seen.has(slug));
         for (const page of store.pageRecordsBySlugs(missing).values()) {
           if (!includeEphemeral && !retentionVisible(page.retention, page.retention_until, store.asOf)) continue;
+          ranking?.apply(page);
           if (matchesFilters(store, page, filters, project)) pages.push(page);
         }
         // Keep an exact page name ahead of a citation. Within each group
@@ -369,10 +466,15 @@ function readSearch(store: Store, query: string, options: SearchOptions): Search
     scores.set(page.slug, page.score + cosine(queryVector, vector) * 2);
   }
   const selectedPages = mmrSelect(pages, vectors, scores, limit, plan.diversity, 4, priority);
+  store.applyCorrections(selectedPages);
+  const compare = mode === "related" || mode === "global" ||
+    /关系|关联|共同|共性|反例|冲突|对比|异同|排查顺序|综合|\b(compare|related|contrast|conflict|cases|relationship|counterexample|common pattern)\b/i.test(query);
+  const comparison = compare && selectedPages.length ? compareEvidence(store.connect(), selectedPages) : undefined;
   const durationMs = performance.now() - started;
   return {
     query,
     pages: selectedPages,
+    ...(comparison ? { comparison } : {}),
     sources,
     duration_ms: Number(durationMs.toFixed(3)),
     current_generation: store.getState("current_generation"),
@@ -393,11 +495,26 @@ export function formatContext(result: SearchResult, maxChars = 30_000, summaries
     return (message.length + choices.length + 1 <= budget ? message + "\n" + choices :
       message + "候选标识见 JSON 的 project_choices 字段。").slice(0, budget);
   }
+  const comparison = result.comparison;
+  const overview = comparison && [
+    "Compared visible records only. Copies do not add support. Links and repetition do not prove cause.",
+    ...comparison.observations.map(o => o.state + " · " + o.text + " (" + o.validity_scope + ") " +
+      o.cases.map(c => c.slug + " → " + c.source_id + " " + c.locator).join(", ")),
+    ...comparison.relations.map(r => r.from + " " + r.kind + " " + r.to),
+    ...(comparison.check_first.length ? ["Check first: " + comparison.check_first.join(", ")] : []),
+    ...(!comparison.observations.length ? ["No exact claim supported by the available original passages."] : []),
+  ].join("\n");
+  const showComparison = comparison && overview && overview.length <= budget / 4;
+  if (showComparison) {
+    for (const observation of comparison.observations) for (const item of observation.cases) delivery?.pages.push(item.slug);
+    for (const relation of comparison.relations) delivery?.references.push(relation.from, relation.to);
+  }
   const header = ["# Business Wiki retrieval", `Query: ${result.query}`,
     `Generation: ${result.current_generation ?? "none"}`, `Trace: ${result.trace_id ?? "not-recorded"}`,
     `Mode: ${result.mode}`, `Filters: ${JSON.stringify(result.filters)}`,
     `Ranked selection: ${result.pages.length} page(s); not an exhaustive search of the corpus.`,
-    "Reference-only pages need context page <slug>; source excerpts need context source <source-id>."].join("\n");
+    "Reference-only pages need context page <slug>; source excerpts need context source <source-id>.",
+    ...(showComparison ? [overview] : [])].join("\n");
   const sourceEntries = result.sources.map(source => ({
     kind: "sources" as const, id: source.source_id,
     reference: `- [reference only] context source ${source.source_id}`,
@@ -418,6 +535,7 @@ export function formatContext(result: SearchResult, maxChars = 30_000, summaries
         `Memory scope: ${page.memory_scope} | Retention: ${page.retention}`,
         `Status: ${page.status} | Confidence: ${page.confidence} | Freshness: ${page.freshness_requires_review ? "code review pending" : page.freshness} | Storage: ${page.storage_tier}`,
         `Validity: ${page.validity_scope}`,
+        ...(page.review ? [`Review before use: ${JSON.stringify(page.review)}`] : []),
         ...(page.applicability ? [`Applicability: ${JSON.stringify(page.applicability)}`] : []),
         page.summary, ...(summariesOnly ? [] : [page.body]), "Sources:",
         page.sources.map(source => `- ${text(source.source_id)}: ${text(source.locator)}`).join("\n") || "- none",

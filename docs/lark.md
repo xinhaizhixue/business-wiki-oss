@@ -6,6 +6,10 @@ Collection is optional and off in a new workspace. Search and local knowledge ma
 
 **Before enabling collection**, make sure each contributor is allowed to share the selected material with everyone who can search this library. Review the configured Agent and model provider as well. Candidate text and source material may be processed by that provider during selection, compilation and review. A link to an original document still requires access at the source.
 
+Revoking collection stops future collection under that grant. Already shared evidence, compiled pages and exported copies can remain readable. Review local retention and downstream shares separately. Use distinct libraries if readers require different permissions.
+
+撤回采集授权后，该授权不再用于后续采集。已共享的原文、知识页和导出副本仍可能可读。请分别核对本地保留与下游共享范围。需要不同读者权限时分库管理。
+
 ## Choose the native app
 
 Run commands from the initialized workspace, as the trusted user who will run the collector. Keep native configuration and credentials outside the repository. Install the optional CLI only if it is missing.

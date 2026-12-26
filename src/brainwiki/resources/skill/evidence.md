@@ -24,6 +24,20 @@ the corrected statement, the effective time when known, and the available eviden
 user's correction can be evidence; prior assistant prose is only a lead and cannot prove
 itself.
 
+When a specific existing claim is clear, use the targeted form of this
+`remember` workflow. Read `context page "$SLUG"` and check the exact current
+`content_hash`, library and claim order. Supply the standalone correction on
+stdin. Use a one-based claim number, or omit `--claim` for the entire page.
+
+```bash
+"$HOME/.config/business-wiki-oss/bin/business-wiki-oss" --registered-cwd "$PWD" \
+  correct "$SLUG" --revision "$HASH" --claim 1 --stdin
+```
+
+Keep the source receipt. A registered correction awaits review. Do not also
+save it a second time. On a revision mismatch, reread the page and confirm
+the target. If no exact page is known, use the standalone command below.
+
 If the user only says that an answer is wrong without supplying enough corrected content,
 ask one focused clarification question instead of inventing the replacement. Save a
 response-style or workflow preference when the user clearly states it as a lasting

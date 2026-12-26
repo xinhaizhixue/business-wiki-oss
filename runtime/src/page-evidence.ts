@@ -9,7 +9,7 @@ export const PAGE_FRESHNESS_SQL = `(SELECT CASE MIN(CASE f.status WHEN 'stale' T
   WHERE c.page_slug=p.slug AND c.superseded_at IS NULL)`;
 
 export function verifiedForUse(page: PageRecord | undefined): boolean {
-  return page?.status === "verified" && page.freshness !== "stale" && !page.freshness_requires_review;
+  return page?.status === "verified" && page.freshness !== "stale" && !page.freshness_requires_review && !page.review;
 }
 
 /**

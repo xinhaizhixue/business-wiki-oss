@@ -8,6 +8,8 @@ import { fileURLToPath } from "node:url";
 import test, { beforeEach, afterEach } from "node:test";
 
 import { AgentRunner } from "../src/agent.js";
+import { learningFocus } from "../src/learning.js";
+import { indexSchedule } from "../src/applicability-schedule.js";
 import { agentInputPrompt } from "../src/agent-output.js";
 import { initializeWorkspace } from "../src/bootstrap.js";
 import { loadConfig } from "../src/config.js";
@@ -18,7 +20,10 @@ import { applyPackage, buildPackage, readPackage } from "../src/exchange.js";
 import { addText } from "../src/ingest.js";
 import { backlog, deferPage, progressData, recordDaily, progressSummary } from "../src/maintenance-progress.js";
 import { recordInteraction } from "../src/query-usage.js";
-import { queryOptions, queryParameters } from "../src/query-contract.js";
+import { readerPage } from "../src/corrections.js";
+import { proposeCorrection } from "../src/sources.js";
+import { importEventSpool } from "../src/spool.js";
+import { queryOutput, queryOptions, queryParameters } from "../src/query-contract.js";
 import { buildBrief, buildSearchContext, knowledgeValueReport } from "../src/intelligence.js";
 import { normalizeProposal } from "../src/normalization.js";
 import { Pipeline } from "../src/pipeline.js";
@@ -1701,4 +1706,208 @@ test("an unpublished checkout recognizes indexed slash components and excludes t
   assert.deepEqual(new Set(slugs(taskContext(store, "inspect", { cwd: closed }))), new Set(["all", "only-closed"]));
   assert.deepEqual(new Set(slugs(taskContext(store, "inspect", { cwd: neighbor }))), new Set(["all", "except", "prefix-neighbor"]));
   assert.deepEqual(new Set(slugs(taskContext(store, "inspect", { cwd: local }))), new Set(["all", "except", "only-closed", "prefix-neighbor"]));
+});
+
+test("target and operation aliases rank the current procedure and flag history without losing prerequisites", () => {
+  const actions = [{ id: "ship", aliases: ["deploy", "发版"] }];
+  const common = { title: "Deployment sequence", body: "Deployment sequence", summary: "Deployment sequence" };
+  publish([
+    page("before", { ...common, title: "Deployment sequence deploy", applicability: applicability({ actions }) }),
+    page("current", { title: "Ship guide", applicability: applicability({ actions, supersedes: ["before"], requires: ["seal"] }) }),
+    page("seal", { applicability: applicability({ required: false }) }),
+    page("neighbor", { ...common, applicability: applicability({ subjects: [{ id: other, aliases: ["neighbor"] }], actions }) }),
+  ]);
+  const options = { cwd: root, subjects: [project], actions: ["ship"], structured: true, compact: true };
+  const answer = buildBrief(store, "Deployment sequence", options);
+  assert.equal(answer.facts[0]?.slug, "current");
+  assert.ok(answer.task_context.entries.some(x => x.slug === "seal"));
+  assert.deepEqual(answer.cautions.find(x => x.slug === "before")?.review, { kind: "superseded", related: ["current"] });
+  assert.deepEqual(answer.cautions.find(x => x.slug === "neighbor")?.review, { kind: "other_scope" });
+  assert.equal(buildSearchContext(store, "目录服务如何发版", { cwd: root }).pages[0]?.slug, "current");
+  const wire = queryOutput(answer, true);
+  assert.ok(JSON.stringify(wire).length < JSON.stringify(answer).length);
+  assert.ok(JSON.stringify(wire).startsWith('{"trace_id":'));
+  assert.throws(() => buildBrief(store, answer.query, { ...options, cwd: repo, contextId: answer.task_context.id }), /context changed/);
+});
+
+test("optional current results flag old findings without carrying a replacement from another scope", () => {
+  const optional = { required: false };
+  const titles = { title: "Amber chalk findings", summary: "Chalk findings" };
+  publish([
+    page("early", { ...titles, applicability: applicability(optional) }),
+    page("late", { ...titles, title: titles.title + " 2026", applicability: applicability({ ...optional, supersedes: ["early"] }) }),
+    page("different", { ...titles, title: titles.title + " offsite", applicability: applicability({ ...optional, supersedes: ["late"], subjects: [{ id: other, aliases: [] }] }) }),
+  ]);
+  const answer = buildBrief(store, titles.title, { cwd: root, subjects: [project] });
+  assert.deepEqual(answer.facts.map(p => p.slug), ["late"]);
+  assert.deepEqual(answer.cautions.find(p => p.slug === "early")?.review, { kind: "superseded", related: ["late"] });
+  assert.deepEqual(answer.cautions.find(p => p.slug === "different")?.review, { kind: "other_scope" });
+});
+
+test("a correction warns across sessions, stays scoped to its accepted revision and preserves original evidence", () => {
+  const original = publish([page("water", { title: "Orchid watering", summary: "Water on Monday." }), page("other-task")]);
+  const old = store.wikiPage("water")!;
+  const query = () => buildBrief(new Store(config), "Orchid watering", { cwd: repo, record: false });
+  const prior = query();
+  assert.equal(prior.facts[0]?.slug, "water");
+  assert.throws(() => proposeCorrection(store, "water", "Change day", "stale"), /更新/);
+  assert.throws(() => proposeCorrection(store, "water", "Change day", old.content_hash, 4), /claim/);
+  const receipt = proposeCorrection(store, "water", "Starting in April water on Tuesday.", old.content_hash, 1);
+  assert.equal(receipt.inserted, true);
+  assert.equal(proposeCorrection(store, "water", "Starting in April water on Tuesday.", old.content_hash, 1).inserted, false);
+  const pending = query();
+  assert.notEqual(prior.task_context.id, pending.task_context.id);
+  assert.equal(pending.facts.some(p => p.slug === "water"), false);
+  assert.deepEqual(pending.cautions.find(p => p.slug === "water")?.review, { kind: "pending_correction", claim: 1 });
+  assert.ok(pending.task_context.entries.some(e => e.slug === "other-task" && !e.review));
+  assert.match(pending.markdown, /pending_correction/);
+  assert.equal(store.wikiPage("water")?.summary, old.summary);
+  const nextEvidence = { source_id: receipt.source_id, locator: "fixture:corrected-day" };
+  publish([page("water", { title: old.title, summary: "Water on Tuesday from April.", sources: [...old.sources, nextEvidence],
+    claims: [...old.claims, { text: "Water on Tuesday from April.", status: "verified", confidence: 0.9, evidence: [nextEvidence] }] })]);
+  store.finishItems("sources", [receipt.source_id]);
+  assert.equal(query().facts[0]?.summary, "Water on Tuesday from April.");
+  const current = readerPage(store, "water")!;
+  assert.deepEqual(current.claims[0]?.revised_by, [2]);
+  assert.equal(current.claims[1]?.revised_by, undefined);
+  assert.deepEqual(store.wikiPage("water")!.claims[0], old.claims[0]);
+  assert.equal(store.pagesForGeneration(original).get("water")?.summary, "Water on Monday.");
+  assert.equal(store.stats().query_log, 0);
+});
+
+test("a validated prompt warns before and after spool import only for the same delivered session", () => {
+  publish([page("ink", { title: "Ink drying" })]);
+  const registry = join(root, "instances.json");
+  writeFileSync(registry, JSON.stringify({ version: 1, instances: [{ active: true, instance_id: "fixture", workspace_root: root, brain_home: config._brain_home }] }), { mode: 0o600 });
+  const id = store.recordQuery({ frontend: "ts-cli", sessionId: "same", agent: "codex", query: "Ink drying", mode: "brief", cwd: root, filters: {},
+    resultSlugs: ["ink"], sourceIds: [], durationMs: 1, taskContext: { receipt_version: 2, shown_pages: ["ink"], delivery_scope: "output" } });
+  const send = (session_id: string) => {
+    const result = spawnSync(process.execPath, [fileURLToPath(new URL("../src/cli.js", import.meta.url)), "hook", "--agent", "codex", "--event", "UserPromptSubmit"], {
+      cwd: root, input: JSON.stringify({ cwd: root, session_id, prompt: "Correction: use archival ink only" }),
+      encoding: "utf8", env: { ...process.env, HOME: root, BUSINESS_WIKI_OSS_REGISTRY: registry, BUSINESS_WIKI_OSS_BRAIN_INTERNAL: "0" },
+    });
+    assert.equal(result.status, 0, result.stderr);
+  };
+  const read = () => buildSearchContext(new Store(config), "Ink drying", { cwd: root }).pages[0]?.review;
+  send("another"); assert.equal(read(), undefined);
+  send("same"); assert.deepEqual(read(), { kind: "pending_correction", possible: true });
+  assert.equal(importEventSpool(config, store).inserted, 2);
+  assert.deepEqual(read(), { kind: "pending_correction", possible: true });
+  assert.equal(knowledgeValueReport(store, 1).recent_corrections[0]?.query_id, id);
+  assert.equal(store.stats().query_log, 1);
+});
+
+test("repeat misses learn from original evidence, need a later outcome, and reopen when support disappears", async () => {
+  const ask = (query: string, cwd = repo) => buildSearchContext(store, query,
+    { record: true, structured: true, cwd, includeSources: false, subjects: [project] });
+  const first = "When does QuartzSignal trigger?";
+  const again = "QuartzSignal 什么时候触发？";
+  const report = () => knowledgeValueReport(store).learning;
+  ask(first);
+  ask(first, root);
+  ask("QuartzSignal fields");
+  ask("QuartzSignal latest version");
+  ask("QuartzSignal latest version");
+  assert.equal(report().groups, 0);
+  buildSearchContext(store, again, { record: true, structured: true, cwd: repo, includeSources: false,
+    subjects: [project], limit: 5, maxChars: 6000 });
+  assert.equal(report().groups, 1);
+  assert.equal(report().items[0]?.occurrences, 2);
+  assert.equal(report().items[0]?.status, "waiting");
+  const fact = "QuartzSignal triggers after the second green pulse.";
+  const { source_id } = await addText(config, store, fact, "Sensor observation", "operation-record");
+  const evidence = { source_id, locator: "chars:0-" + fact.length };
+  const hints = learningFocus(store, store.evidenceRecords([source_id]));
+  assert.deepEqual(hints, [{ anchors: ["quartzsignal"], facts: ["trigger"] }]);
+  assert.deepEqual(learningFocus(store, store.evidenceRecords([sourceId])), []);
+  store.finishItems("sources", [source_id]);
+  const claim = { text: fact, status: "verified" as const, confidence: 0.92, evidence: [evidence] };
+  publish([page("sensor", { title: "QuartzSignal trigger", summary: fact, body: fact,
+    claims: [claim], sources: [evidence], applicability: applicability({ evidence: [evidence] }) })]);
+  const after = report();
+  assert.equal(after.checked, 2);
+  assert.equal(after.items[0]?.status, "needs_verification");
+  assert.equal(after.items[0]?.source_id, source_id);
+  assert.deepEqual(report(), after);
+  assert.equal(store.stats().query_log, 6);
+  const follow = ask(first);
+  store.recordFeedback(follow.trace_id!, "useful");
+  assert.equal(report().verified, 1);
+  assert.deepEqual(learningFocus(store, store.evidenceRecords([source_id])), []);
+  const db = store.connect();
+  try { db.prepare("UPDATE sources SET status='quarantined' WHERE id=?").run(source_id); }
+  finally { db.close(); }
+  assert.equal(report().items[0]?.status, "waiting");
+  assert.deepEqual(learningFocus(store, store.evidenceRecords([source_id])), hints);
+  store.finishItems("sources", [source_id]);
+  assert.equal(report().verified, 1);
+  store.recordFeedback(ask(again).trace_id!, "misled");
+  assert.equal(report().verified, 0);
+  assert.equal(report().items[0]?.reasons.includes("misled"), true);
+});
+
+test("comparison counts original passages once, separates conditions and shows verified prerequisites before disputed causes", async () => {
+  const common = "Check the relay before replacing the AmberSignal receiver.";
+  const incident = async (slug: string, text: string, note: string, attributes: Partial<KnowledgeApplicability>, kind = "operation-record") => {
+    const { source_id } = await addText(config, store, note + "\n" + text, "Observation " + slug, kind);
+    store.finishItems("sources", [source_id]);
+    const evidence = [{ source_id, locator: "chars:" + (note.length + 1) + "-" + (note.length + 1 + text.length) }];
+    return page(slug, { title: "AmberSignal " + slug, body: text, summary: text, sources: evidence,
+      claims: [{ text, evidence, status: "verified", confidence: 0.94 }],
+      applicability: applicability({ evidence, conditions: ["under load"], ...attributes }) });
+  };
+  const prior = await incident("relay-test", "AmberSignal must be isolated before testing.", "manual", {});
+  const one = await incident("west", common, "West depot lost power", { requires: ["relay-test"] });
+  const two = await incident("east", common, "East depot fuse failed", { requires: ["relay-test"] });
+  const copy = await incident("repost", common, "West depot lost power", {});
+  const derived = await incident("summary", common, "Notes from both reports", {}, "summary");
+  const cold = await incident("cold", common, "Ice test", { conditions: ["cold start"] });
+  const otherTitle = await incident("fiction", common, "A different story", { subjects: [{ id: other, aliases: [] }] });
+  const exception = await incident("counter", "AmberSignal was offline despite a working relay.", "inspection", { conflicts: ["cause"] });
+  const hypothesis = await incident("cause", "AmberSignal is always offline when a relay fails.", "claim", { conflicts: ["counter"] });
+  publish([prior, one, two, copy, derived, cold, otherTitle, exception, hypothesis]);
+  const result = buildSearchContext(store, "Compare AmberSignal cases", { cwd: repo, subjects: [project], limit: 20, includeSources: false });
+  const comparison = result.comparison!;
+  assert.equal(comparison.causality, "not_inferred");
+  assert.equal(comparison.observations.find(o => o.text === common && o.conditions.includes("under load"))?.cases.length, 2);
+  assert.equal(comparison.observations.find(o => o.conditions.includes("cold start"))?.cases.length, 1);
+  assert.equal(comparison.observations.find(o => o.text === exception.summary)?.state, "check");
+  assert.equal(comparison.check_first[0], "relay-test");
+  assert.ok(comparison.relations.some(r => r.kind === "conflicts" && r.to === "counter"));
+  assert.ok(result.task_context.entries.some(r => r.slug === "counter" && (r.review as {kind:string})?.kind === "conflict"));
+  assert.ok(!JSON.stringify(comparison).includes("fiction"));
+  assert.match(result.markdown, /do not prove cause/);
+  const filtered = buildBrief(store, "AmberSignal 对比", { cwd: repo, filters: { scope: "personal" } });
+  assert.equal(filtered.comparison, undefined);
+});
+
+test("evidence waits skip unchanged inputs, retain debt and resume on a cited change without starving rotation", () => {
+  const rows = ["a-ordinary", "b-dependency", "c-misleading", "d-finished"].map(slug => page(slug));
+  for (const row of rows) delete row.applicability;
+  publish([...rows, page("root", { applicability: applicability({ requires: ["b-dependency"] }) })]);
+  const selection = () => indexSchedule(new Store(config), { preview: true, limit: 1 }).selected[0]?.slug;
+  assert.equal(selection(), "b-dependency");
+  const trace = store.recordQuery({ query: "rule", resultSlugs: ["c-misleading"], sourceIds: [],
+    durationMs: 1, mode: "auto", filters: {}, taskContext: { legacy_candidates: [], shown_pages: ["c-misleading"] } });
+  store.recordFeedback(trace, "misled");
+  assert.equal(selection(), "c-misleading");
+  const turn = indexSchedule(store, { limit: 1 });
+  deferPage(store, "applicability", store.wikiPage("c-misleading")!, "needs-evidence", { finding: "Missing a date" }, 21600);
+  turn.finish(["c-misleading"], false, false);
+  assert.equal(selection(), "a-ordinary");
+  const db = store.connect();
+  try {
+    db.prepare("UPDATE maintenance_progress SET updated_at='2020-01-01T00:00:00Z',retry_at='2020-01-02T00:00:00Z'").run();
+    db.prepare("UPDATE source_origins SET observed_at='2019-01-01T00:00:00Z'").run();
+    db.prepare("UPDATE sources SET processed_at='2019-01-01T00:00:00Z'").run();
+  } finally { db.close(); }
+  store.setState("context-index.priority-turn", "priority");
+  assert.equal(selection(), "b-dependency");
+  assert.equal(progressSummary(store, "applicability").waiting_for_evidence, 1);
+  assert.equal(indexSchedule(store, { pages: ["c-misleading"], preview: true }).selected.length, 1);
+  const update = store.connect();
+  try { update.prepare("UPDATE sources SET extracted_text=extracted_text || ' dated' WHERE id=?").run(sourceId); }
+  finally { update.close(); }
+  assert.equal(selection(), "c-misleading");
+  assert.equal(progressSummary(store, "applicability").waiting_for_evidence, 0);
 });

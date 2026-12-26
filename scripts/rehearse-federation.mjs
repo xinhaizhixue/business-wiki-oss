@@ -310,6 +310,17 @@ async function remoteExchange(a, b, shared) {
     const envelope = Buffer.from(items[0].envelope_base64, "base64");
     assert.equal(sha(envelope), first.receipt.envelope_sha256);
     assert.equal(envelope.includes("rosemary"), false);
+    // Change the original policy file while serving. Check the same package,
+    // the unaffected reader and a denied request during invalid configuration.
+    json(path, { ...config, clients: [config.clients[0], { ...config.clients[1], team_ids: ["annex"] }] });
+    assert.equal((await direct(feed, reader)).status, 400);
+    assert.equal((await direct(endpoint + "?team_id=annex", reader)).status, 200);
+    json(path, { ...config, clients: [config.clients[1]] });
+    assert.equal((await direct(endpoint, writer, envelope)).status, 401);
+    assert.equal((await direct(feed, reader)).json.items[0].package_id, items[0].package_id);
+    json(path, { ...config, clients: null });
+    assert.equal((await direct(feed, reader)).status, 503);
+    json(path, config);
     const repeat = await direct(endpoint, writer, envelope);
     assert.equal(repeat.status, 200);
     assert.equal(repeat.json.cursor, first.receipt.cursor);

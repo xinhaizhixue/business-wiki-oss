@@ -89,6 +89,8 @@ CREATE INDEX IF NOT EXISTS idx_sources_queue
 ON sources(status, available_at, created_at);
 CREATE INDEX IF NOT EXISTS idx_events_queue
 ON events(status, priority DESC, available_at, created_at);
+CREATE INDEX IF NOT EXISTS idx_pending_corrections ON sources(created_at,id)
+WHERE kind='correction' AND status IN ('queued','processing','quarantined');
 CREATE INDEX IF NOT EXISTS idx_sources_created
 ON sources(created_at DESC, id);
 CREATE INDEX IF NOT EXISTS idx_sources_title
@@ -266,6 +268,18 @@ CREATE TABLE IF NOT EXISTS maintenance_progress (
     progress_json TEXT NOT NULL DEFAULT '{}', PRIMARY KEY(kind,slug)
 );
 CREATE INDEX IF NOT EXISTS idx_maintenance_due ON maintenance_progress(kind,retry_at,updated_at);
+-- A corrected extraction or a repaired local event can change support even
+-- when its immutable record ID and the citing page have stayed the same.
+CREATE TRIGGER IF NOT EXISTS resume_source_review AFTER UPDATE OF extracted_text ON sources
+WHEN old.extracted_text IS NOT new.extracted_text BEGIN
+  UPDATE maintenance_progress SET retry_at=NULL WHERE reason='needs-evidence'
+    AND slug IN (SELECT slug FROM page_evidence WHERE source_id=new.id);
+END;
+CREATE TRIGGER IF NOT EXISTS resume_event_review AFTER UPDATE OF payload_json ON events
+WHEN old.payload_json IS NOT new.payload_json BEGIN
+  UPDATE maintenance_progress SET retry_at=NULL WHERE reason='needs-evidence'
+    AND slug IN (SELECT slug FROM page_evidence WHERE source_id=new.id);
+END;
 CREATE TABLE IF NOT EXISTS maintenance_daily (
     kind TEXT NOT NULL, day TEXT NOT NULL, first_pending INTEGER NOT NULL,
     last_pending INTEGER NOT NULL, added INTEGER NOT NULL DEFAULT 0,

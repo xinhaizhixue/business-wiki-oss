@@ -301,6 +301,9 @@ eligible merely because its data directory was preserved.
 
 Use relevant pages as leads:
 
+- Check `review` first. Treat a pending correction as a reason to verify the original evidence before acting. Inspect `remaining_passages` when the first passage is insufficient.
+- For a `comparison`, separate prerequisites, applicable conditions, exceptions and sources. Similar outcomes alone do not establish a cause.
+- For an explicit user assessment, record `feedback --query-id ID --rating RATING` on the matching recorded query only when writing is allowed. Choose `useful`, `partial`, `unhelpful`, `misled`, `incorrect`, `outdated` or `unknown` from the evidence. Do not rate your own success.
 - Prefer `verified` claims over `provisional`; clearly label `disputed`.
 - Cite the page source ID and locator when relying on a durable claim.
 - A historical code locator is not proof of current code. For code-sensitive questions,

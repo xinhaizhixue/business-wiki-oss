@@ -1,3 +1,4 @@
+import { replayLearning } from "./learning.js";
 import { directOutcome, directPages, queryUsage } from "./query-usage.js";
 import { performance } from "node:perf_hooks";
 import type { SQLInputValue } from "node:sqlite";
@@ -40,6 +41,7 @@ function cutoff(days: number): string {
 
 export interface KnowledgeValueReport {
   usage: ReturnType<typeof queryUsage>;
+  learning: ReturnType<typeof replayLearning>;
   period_days: number;
   query_count: number;
   no_result_count: number;
@@ -47,10 +49,21 @@ export interface KnowledgeValueReport {
   feedback_count: number;
   feedback: Record<string, number>;
   automatic_feedback_count: number;
+  impact: {
+    linked: number;
+    judged: number;
+    solved: number;
+    partial: number;
+    unhelpful: number;
+    misled: number;
+    unknown: number;
+  };
   automatic: {
     assessed_count: number;
     judged_count: number;
     helped_count: number;
+    partial_count: number;
+    misled_count: number;
     adopted_count: number;
     not_helped_count: number;
     unknown_count: number;
@@ -167,7 +180,7 @@ export function knowledgeValueReport(store: Store, days = 30): KnowledgeValueRep
       const rating = text(row.rating);
       feedback[rating] = (feedback[rating] ?? 0) + 1;
     }
-    const judged = Object.values(feedback).reduce((sum, value) => sum + value, 0);
+    const judged = explicitFeedback.length - (feedback.unknown ?? 0);
     const sortedDurations = [...durations].sort((left, right) => left - right);
     const p95Index = Math.max(0, Math.ceil(sortedDurations.length * 0.95) - 1);
     const topPages = [...pageHits]
@@ -218,36 +231,58 @@ export function knowledgeValueReport(store: Store, days = 30): KnowledgeValueRep
     });
     const assessed = [...outcomes.values()];
     const helped = assessed.filter(row => row.status === "helped");
-    const adopted = assessed.filter(row => row.status === "helped" || row.status === "adopted");
+    const partial = assessed.filter(row => row.status === "partial");
+    const misled = assessed.filter(row => row.status === "misled");
+    const adopted = assessed.filter(row => ["helped", "partial", "adopted", "misled"].includes(row.status));
     const notHelped = assessed.filter(row => row.status === "not_helped");
-    const judgedOutcomes = helped.length + notHelped.length;
-    const usage = queryUsage(database,queries,since,new Set([...judgedQueries,...helped.map(row=>row.query_id),...notHelped.map(row=>row.query_id)]));
+    const judgedOutcomes = helped.length + partial.length + notHelped.length + misled.length;
+    // A trace can have both a model estimate and feedback. Count it once,
+    // preserving an explicit "unknown" and retaining both original reports.
+    const verdicts = new Map<string, string>(assessed.map(row => [row.query_id, row.status]));
+    for (const row of explicitFeedback) verdicts.set(text(row.query_id), text(row.rating));
+    const impact = { linked: verdicts.size, judged: 0, solved: 0, partial: 0, unhelpful: 0, misled: 0, unknown: queries.length };
+    const decided = new Set<string>();
+    for (const [id, status] of verdicts) {
+      if (status === "helped" || status === "useful") impact.solved++;
+      else if (status === "partial") impact.partial++;
+      else if (status === "misled") impact.misled++;
+      else if (["not_helped", "unhelpful", "incorrect", "outdated"].includes(status)) impact.unhelpful++;
+      else continue;
+      decided.add(id);
+    }
+    impact.judged = decided.size;
+    impact.unknown -= decided.size;
+    const usage = queryUsage(database, queries, since, decided);
     const directKnown = usage.direct_hits + usage.direct_misses;
     const queryTexts = new Map(queries.map(row => [text(row.id), text(row.query)]));
     return {
       period_days: Math.max(1, days),
       query_count: queries.length,
       usage,
+      learning: replayLearning(store, since, buildSearchContext),
+      impact,
       no_result_count: usage.direct_misses,
       no_result_rate: directKnown ? usage.direct_misses / directKnown : 0,
-      feedback_count: judged,
+      feedback_count: explicitFeedback.length,
       feedback,
       automatic_feedback_count: automaticFeedback.length,
       automatic: {
         assessed_count: assessed.length,
         judged_count: judgedOutcomes,
         helped_count: helped.length,
+        partial_count: partial.length,
+        misled_count: misled.length,
         adopted_count: adopted.length,
         not_helped_count: notHelped.length,
         unknown_count: queries.length - adopted.length - notHelped.length,
         coverage: queries.length ? judgedOutcomes / queries.length : 0,
-        helpful_rate: judgedOutcomes ? helped.length / judgedOutcomes : null,
+        helpful_rate: judgedOutcomes ? (helped.length + partial.length) / judgedOutcomes : null,
         adopted_page_count: new Set(adopted.flatMap(row => row.page_slugs)).size,
         last_run: store.getState("knowledge-value.last-success"),
         last_error: store.getState("knowledge-value.last-error") || null,
         recent: assessed.sort((a, b) => b.evaluated_at.localeCompare(a.evaluated_at)).slice(0, 30).map(row => ({ ...row, query: queryTexts.get(row.query_id) ?? "" })),
       },
-      useful_rate: judged > 0 ? (feedback.useful ?? 0) / judged : null,
+      useful_rate: judged > 0 ? ((feedback.useful ?? 0) + (feedback.partial ?? 0)) / judged : null,
       average_duration_ms:
         durations.length > 0 ? durations.reduce((sum, value) => sum + value, 0) / durations.length : 0,
       p95_duration_ms: sortedDurations[p95Index] ?? 0,
@@ -280,7 +315,7 @@ export function knowledgeValueReport(store: Store, days = 30): KnowledgeValueRep
 }
 
 interface ForegroundTimings { applicability: number; delivery: number; search: number; rendering: number; total: number; retries: number }
-export interface TaskBrief {
+export interface TaskBrief extends Pick<SearchResult, "comparison"> {
   timings_ms: ForegroundTimings;
   query: string;
   generation: string | null;
@@ -381,6 +416,7 @@ function readPacket(store: Store, query: string, options: TaskBriefOptions, star
   const contextRules = delivery.delivered.map(({ page, reason, required_by }) => ({
     slug: page.slug, title: page.title, status: page.status, freshness: page.freshness,
     ...(page.freshness_requires_review ? { freshness_requires_review: true } : {}),
+    ...(page.review ? { review: page.review } : {}),
     summary: page.summary, validity_scope: page.validity_scope, sources: page.sources,
     applicability: page.applicability ?? null, reason, required_by,
   }));
@@ -393,6 +429,7 @@ function readPacket(store: Store, query: string, options: TaskBriefOptions, star
     record: false,
     filters,
     mode: options.mode ?? "brief",
+    task: context,
     ...searchOptions,
   });
   options.onRead?.(store,result);
@@ -417,6 +454,7 @@ function readPacket(store: Store, query: string, options: TaskBriefOptions, star
       status: page.status,
       freshness: page.freshness,
       ...(page.freshness_requires_review ? { freshness_requires_review: true } : {}),
+      ...(page.review ? { review: page.review } : {}),
       summary: page.summary,
     }));
   const unknowns = context.project_choices ? ["项目名称不唯一，请选择完整项目标识。"] :
@@ -431,13 +469,14 @@ function readPacket(store: Store, query: string, options: TaskBriefOptions, star
   const packet = {
     query,
     generation: result.current_generation,
+    ...(result.comparison ? { comparison: result.comparison } : {}),
     filters,
     current_directory: currentDirectory,
     task_context: {
       id: context.id, generation: context.generation, complete: delivery.complete,
       entry_count: context.entries.length, omitted_count: delivery.omitted.length,
       next_offset: delivery.next_offset, pending: delivery.pending,
-      cwd_subject: context.cwd_subject, subjects: context.subjects, actions: context.actions,
+      cwd_subject: context.cwd_subject, subjects: context.subjects, targets: context.targets, actions: context.actions,
       ...(context.project_choices ? { project_choices: context.project_choices } : {}),
       action_resolution: context.action_resolution,
       execution: context.execution,
@@ -464,7 +503,7 @@ function readPacket(store: Store, query: string, options: TaskBriefOptions, star
     const refs = [...new Set(page.sources.map(source => String(source.source_id ?? "")).filter(Boolean))].slice(0, 3);
     const summary = page.summary.length > 220 ? `${page.summary.slice(0, 220)}… [partial summary; inspect the record]` : page.summary;
     const scope = page.validity_scope.length > 200 ? "[scope not delivered in this lead; inspect the full page before applying it]" : page.validity_scope;
-    const block = `- [compiled lead; ${page.status}/${page.freshness_requires_review ? "code review pending" : page.freshness}] ${page.title} (\`${page.slug}\`)\n  ${summary}\n  Scope: ${scope}\n  Inspect: context page ${page.slug}${refs.length ? `; context source ${refs.join("; context source ")}` : ""}`;
+    const block = `- [compiled lead; ${page.review ? page.review.kind + "; " : ""}${page.status}/${page.freshness_requires_review ? "code review pending" : page.freshness}] ${page.title} (\`${page.slug}\`)\n  ${summary}\n  Scope: ${scope}\n  Inspect: context page ${page.slug}${refs.length ? `; context source ${refs.join("; context source ")}` : ""}`;
     if ([...leadBlocks, block].join("\n").length + 190 > leadBudget) break;
     leadBlocks.push(block); leadSlugs.push(page.slug);
   }
@@ -503,6 +542,12 @@ function readPacket(store: Store, query: string, options: TaskBriefOptions, star
         id: context.id, complete: delivery.complete, receipt_version: 2,
         ...(context.project_choices ? { project_ambiguous: true } : {}),
         direct_pages: result.pages.map(page => page.slug),
+        ...(options.contextId ? { continuation: true } : {}),
+        replay: {
+          subjects: options.subjects ?? [], actions: options.actions ?? [],
+          limit: searchOptions?.limit ?? options.limit ?? 12, max_chars: maxChars,
+          include_sources: options.includeSources ?? true, include_ephemeral: options.includeEphemeral ?? false,
+        },
         delivery_scope: options.frontend==="ui" ? "awaiting-render":"output",
         shown_pages:[...visiblePages], shown_sources:[...visibleSources], visible_evidence:[...shownEvidence], reference_only:shown.references,
         subjects: context.subjects.slice(0, 16), actions: context.actions.slice(0, 16),

@@ -33,4 +33,6 @@ node scripts/rehearse-federation.mjs --tarball "$OUT"/*.tgz
 
 The receipt must show a complete test run, matching generated assets, the audited archive, a clean install and CLI smoke. Run the same check with `--revision HEAD` and a fresh output directory on the clean commit. For UI changes install the Playwright browser with `npx playwright install chromium` and run `npm run test:browser -- "$OUT/browser"`. To use a preinstalled Chromium or Chrome executable, set `PW_EXECUTABLE` to its absolute path.
 
+For retrieval changes compare the same question, scope and required prerequisites through CLI, MCP and the browser. Keep held-out questions separate. Verify that a read-only replay adds no trace. Exercise stale corrections, unverified outcomes and provider recovery in disposable workspaces. See [the release checklist](docs/release.md) for the main-only trusted publishing workflow.
+
 Include test counts, platform, version, artifact digest, untested scenarios and relevant screenshots from synthetic fixtures in the review. Distinguish native CLI verification, simulated services and live account tests. Never publish artifacts or reports from a contributor test. See [the release checklist](docs/release.md).

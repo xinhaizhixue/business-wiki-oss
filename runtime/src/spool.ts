@@ -251,3 +251,34 @@ export function importEventSpool(config: BusinessWikiConfig, store: Store): Reco
   result.remaining = pendingSpoolCount(config);
   return result;
 }
+
+/** A foreground reader may see a prompt before the Worker imports it. Look
+ * only inside this instance's existing private spool. Never drain it, create
+ * a directory or return conversation text to the caller. */
+export function pendingCorrectionHints(config: BusinessWikiConfig) {
+  const hints: Array<Pick<SpooledEvent, "session_id" | "cwd" | "created_at"> & { agent: string }> = [];
+  const state = join(config._brain_home, "state"), dir = join(state, "event-spool");
+  for (const path of [state, dir]) {
+    const meta = lstatSync(path, { throwIfNoEntry: false });
+    if (!meta?.isDirectory() || (meta.mode & 0o077) || meta.uid !== process.getuid?.()) return hints;
+  }
+  const recent = readdirSync(dir).filter(name => EVENT_FILE.test(name)).map(name => {
+    const path = join(dir, name);
+    const meta = lstatSync(path, { throwIfNoEntry: false });
+    return { path, time: meta?.isFile() ? meta.mtimeMs : 0 };
+  }).filter(file => file.time).sort((a, b) => b.time - a.time).slice(0, 32);
+  for (const { path } of recent) {
+    try {
+      const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK | (constants.O_NOFOLLOW ?? 0));
+      try {
+        const meta = fstatSync(fd);
+        if (!meta.isFile() || meta.uid !== process.getuid?.() || (meta.mode & 0o077) || meta.size > 300_000) continue;
+        const raw = JSON.parse(readFileSync(fd, "utf8"));
+        if (raw?.event_type !== "UserPromptSubmit" || !raw.session_id || !raw.payload || !directCorrection(raw.event_type, raw.payload)) continue;
+        const { event } = validate(config, path, raw);
+        hints.push({ session_id: event.session_id ?? null, cwd: event.cwd, created_at: event.created_at, agent: String(event.payload._business_wiki_agent ?? "") });
+      } finally { closeSync(fd); }
+    } catch { /* Import reports malformed deliveries. A concurrent drain is normal. */ }
+  }
+  return hints;
+}

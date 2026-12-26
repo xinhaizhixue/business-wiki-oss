@@ -185,7 +185,14 @@ business-wiki-oss federate serve --config ./private/server.json
 pulling. A private CA can be trusted for an individual CLI process with
 `NODE_EXTRA_CA_CERTS=/path/to/ca.pem`. Keep certificate verification enabled.
 Plain HTTP is limited to loopback. The server only supports one active TLS
-pair at a time. Restart it to apply configuration changes.
+pair at a time. To narrow access, atomically replace the private configuration
+file. Each transfer reads the current clients, allowed teams and limits.
+An upload is checked again after the body arrives. Missing or invalid policy
+blocks transfers until fixed. Restart after changing the database, listener
+or TLS settings. Withdrawing a grant stops subsequent transfers. It cannot
+recall a download or erase evidence, local indexes or derived knowledge in
+an independent recipient library. Review those copies with each operator.
+Use a separate library for material with a different readership.
 
 ```sh
 business-wiki-oss federate publish --remote garden-relay --role gardener

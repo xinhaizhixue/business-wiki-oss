@@ -324,3 +324,49 @@ test("update preemption never persists a partial evaluation after yielding the W
   await assert.rejects(assessKnowledgeUse(store,{runner,force:true,limit:2}),error=>error===preempt);
   const check=store.connect();try{assert.equal((check.prepare('SELECT count(*) n FROM query_outcomes').get() as {n:number}).n,0);}finally{check.close();}
 });
+
+test("older traces survive busy libraries, oversized answers and rotating transcript windows", async () => {
+  const id = query(), path = attach(id);
+  const db = store.connect();
+  try {
+    // These newer queries and sessions have no relation to the original task.
+    db.prepare(`WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<1100)
+      INSERT INTO query_log(id,query,result_slugs_json,duration_ms,created_at,cwd,session_id)
+      SELECT 'other-'||n,'other','[]',1,?,'elsewhere','other' FROM seq`).run(new Date().toISOString());
+    db.prepare(`WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<120)
+      INSERT INTO events(id,event_type,session_id,cwd,payload_json,created_at,available_at)
+      SELECT 'other-'||n,'Stop','else-'||n,'elsewhere','{}',?,? FROM seq`).run(new Date().toISOString(), new Date().toISOString());
+  } finally { db.close(); }
+  writeFileSync(path, lines(id).replace(`Trace: ${id}`, `${slug} ${"x".repeat(80_000)} Trace: ${id}`) +
+    JSON.stringify({ type: "function_call_output", output: "x".repeat(4_300_000) }) + "\n");
+  const runner = new OutcomeRunner(store.config);
+  assert.equal((await assessKnowledgeUse(store, { runner, force: true })).assessed, 0);
+  assert.equal((await assessKnowledgeUse(store, { runner, force: true })).assessed, 1);
+  assert.equal(knowledgeValueReport(store, 7).automatic.recent[0]?.query_id, id);
+  assert.equal(runner.calls, 1);
+});
+
+test("impact separates partial use, later contradiction, unknown and explicit overrides", async () => {
+  const id = query();
+  attach(id);
+  const packet = outcomePacket({ id, query: "check", pages: [slug] }, parseOutcomeTranscript(lines(id)), new Date().toISOString())!;
+  const outcome = helped(packet);
+  const [use, result] = outcome.evidence as Record<string, unknown>[];
+  const contradiction = { ...result, kind: "contradiction" };
+  assert.doesNotThrow(() => validateOutcome({ ...outcome, status: "partial" }, packet));
+  assert.throws(() => validateOutcome({ ...outcome, status: "partial", evidence: [use] }, packet), /independent/);
+  assert.throws(() => validateOutcome({ ...outcome, status: "misled", evidence: [contradiction] }, packet), /adoption/);
+  assert.doesNotThrow(() => validateOutcome({ ...outcome, status: "misled", evidence: [use, contradiction] }, packet));
+  assert.throws(() => validateOutcome(outcome, { ...packet, subsequent: [...packet.subsequent].reverse() }), /independent/);
+  await assessKnowledgeUse(store, { runner: new OutcomeRunner(store.config), force: true });
+  const partial = query(), unknown = query(), missed = query();
+  store.recordFeedback(id, "misled");
+  store.recordFeedback(partial, "partial");
+  store.recordFeedback(unknown, "unknown");
+  store.recordFeedback(missed, "unhelpful");
+  const report = knowledgeValueReport(store, 7);
+  assert.equal(report.automatic.helped_count, 1);
+  assert.equal(report.feedback_count, 4);
+  assert.equal(report.useful_rate, 1 / 3);
+  assert.deepEqual(report.impact, { linked: 4, judged: 3, solved: 0, partial: 1, unhelpful: 1, misled: 1, unknown: 1 });
+});

@@ -24,7 +24,7 @@ macOS 上的 Codex 桌面应用还在 `/Applications/Codex.app/Contents/Resource
 
 ## 安装
 
-使用 macOS 或 Linux、Node.js 22.17 及以上版本和 npm。安装[公开 npm 包](https://www.npmjs.com/package/business-wiki-oss)的最新正式版。如需固定到 [v0.9.18](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v0.9.18)，把 `@latest` 换成 `@0.9.18`。
+使用 macOS 或 Linux、Node.js 22.17 及以上版本和 npm。安装[公开 npm 包](https://www.npmjs.com/package/business-wiki-oss)的最新正式版。如需固定到 [v1.0.0](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.0)，把 `@latest` 换成 `@1.0.0`。
 
 ```sh
 npm install -g --ignore-scripts business-wiki-oss@latest --registry=https://registry.npmjs.org
@@ -385,6 +385,21 @@ business-wiki-oss team outbox
 
 多实例更新、保留快照和演练回退见[升级说明](manual-upgrade.md)。指标和复测方法见[检索验收说明](task-context-validation.md)。
 
+### 纠正一条结论
+
+在知识页选择“纠正”，核对当前知识库和要纠正的结论，填写正确做法、适用条件和依据。
+也可读出 `content_hash`，用下列命令提交第 1 条结论的修正。省略 `--claim` 表示整页。
+
+```bash
+business-wiki-oss context page "$SLUG"
+business-wiki-oss correct "$SLUG" --revision "$HASH" --claim 1 --stdin < correction.txt
+```
+
+登记后可凭来源编号追踪。待审核时，后续检索提醒先核对原文。修正不直接覆盖知识页，
+也不授予权限。旧版本已变化时重新打开并核对。无法明确目标页时，用 `remember`
+保存独立证据。对比多个案例时可用 `--mode related`，优先检查各自适用条件、反例
+和原文。重复引用同一份证据不能算多次独立验证。
+
 ### 智能体检索与知识价值
 
 Agent 应在开始实质任务、进入新阶段、遇到卡点，以及准备向用户追问已有信息前检索。
@@ -410,22 +425,22 @@ business-wiki-oss value --days 30
 business-wiki-oss eval --from-traces --days 90 --output trace-candidates.json
 ```
 
-“知识价值”的有用率只统计所选时间范围内检索的明确评价，同一次检索取最新评价；
-没有明确评价时显示“暂无评价”。自动捕获的对话纠正单独列为待核查信号，不计入分子或分母。
-钩子只关联纠正事件发生前 24 小时内、同一目录的最近一次检索，重复信号不会扩散到更早检索。
-“零召回”表示知识页和来源都为空；返回规则、背景或候选来源不代表问题已有答案。
-“召回知识”统计被检索选中的不同知识页，不表示已经采纳或确认有用。
+“知识价值”分别列出有记录、已关联、可判定、解决、部分帮助、没有帮助、误导及未知。
+同一次检索优先取最新人工评价。`useful` 表示解决，`partial` 表示部分帮助，
+`unhelpful`、`incorrect` 和 `outdated` 计入未帮助，造成错误操作可选 `misled`。
+`unknown` 保留不确定，未关联和只有采用记录的调用也不算解决。人工有用率和自动帮助率
+分别计算，各自用解决和部分帮助之和除以本类结果明确的次数。没有样本就不计算。
+“零召回”表示知识页和来源都为空，规则、背景或候选来源不能证明问题已有答案。
 
-后台 Worker 默认自动评估知识是否帮助了任务，无需逐次手动打分。它将检索回执
-与同一会话的后续回答、工具调用及结果关联，区分“已采用”“有帮助”“发现相关问题”
-和“证据不足”。“有帮助”需要采用依据和工具结果或用户确认两类证据；Agent 自述成功、
-没有纠正和仅仅命中搜索都不算验证。模型必须引用后续日志的原文，程序检查引用、
-知识页归属和证据角色；自动评估仍是有证据的估计，不证明没有 Wiki 时任务一定失败。
+后台把回执和同一会话的后续回答、工具调用及结果关联。自动判为有帮助需要采用依据
+及工具结果或用户确认。程序核验引用、知识页归属和证据角色。助手自述、没有纠正、
+仅仅命中或打开都不算验证。对话纠正是复查线索，不自动作为误导判决。
+自动评估仍是有证据的估计，无法证明没有 Wiki 时任务一定失败。
 
-UI 展示自动帮助率及其样本数、结果明确的覆盖率、采用的知识页数和可展开的原文依据。
-帮助率 = 有帮助次数 /（有帮助次数 + 发现相关问题次数）；结果未验证、未关联或日志缺失
-的调用保持未知，不进入帮助率分母。人工评价单独保留。缺少旧会话回执的历史调用
-无法可靠回溯，页面会如实显示覆盖不足。
+近期反复漏答、前置条件缺失和负面评价会进入待复查问题。新资料包含相关内容时，
+后台在正常调查中核对。知识更新后按原目录、问题和条件限量重查，不重复记账。
+检索命中且有原文支持后，还需要同一修订的有效反馈或已核实采用才能确认改善。
+缺少依据、环境无法复现、超出本轮预算时保留待查状态。`--no-record` 不参与这项学习。
 
 默认每五分钟最多评估两次检索，复用已配置的后台模型适配器，普通检索不会等待评估。
 `knowledge_value.automatic_assessment=false` 可关闭；`knowledge_value.batch_size` 可调整
@@ -983,18 +998,18 @@ business-wiki-oss instances
 business-wiki-oss update --check
 ```
 
-核对来源、版本和工作区后，执行一次 `business-wiki-oss update`，统一更新本机当前用户在此发行版注册的所有活动实例。要固定版本，可先运行 `business-wiki-oss update --check --package-version 0.9.18`，确认后执行 `business-wiki-oss update --package-version 0.9.18`。手动调度模式和已有的后台工具设置会保留。
+核对来源、版本和工作区后，执行一次 `business-wiki-oss update`，统一更新本机当前用户在此发行版注册的所有活动实例。要固定版本，可先运行 `business-wiki-oss update --check --package-version 1.0.0`，确认后执行 `business-wiki-oss update --package-version 1.0.0`。手动调度模式和已有的后台工具设置会保留。
 
-**从 0.9.17 受管升级至 0.9.18**。请先做一致性备份，核对所有活动实例。如果改过通用 Skill 的受管文件，先在目录外备份改动，并从可信的同版本副本恢复该文件。额外添加的文件会保留。升级后，在目标项目中核对一条熟悉的任务简报，确认仍有全工作区规则和明确引用的依赖。对于之前提取失败的资料，先核对原件和模型授权范围，再安排重试。
+**从 0.9.18 受管升级至 1.0.0**。请先做一致性备份，核对所有活动实例。如果改过通用 Skill 的受管文件，先在目录外备份改动，并从可信的同版本副本恢复该文件。额外添加的文件会保留。升级后，在目标项目中核对一条熟悉的任务简报，确认仍有全工作区规则和明确引用的依赖。对于之前提取失败的资料，先核对原件和模型授权范围，再安排重试。
 
 **从已注册的候选版升级**。例如 `0.9.16-rc.5` 使用 `next` 标签，尚未配置默认仓库。若之前设置过 `BUSINESS_WIKI_OSS_UPDATE_REMOTE`，先在当前终端取消该变量。检查时明确指定 npm 仓库和版本。
 
 ```sh
 business-wiki-oss instances
-business-wiki-oss update --check --registry https://registry.npmjs.org --package-version 0.9.18
+business-wiki-oss update --check --registry https://registry.npmjs.org --package-version 1.0.0
 ```
 
-确认返回的包名、来源和版本，再执行 `business-wiki-oss update --registry https://registry.npmjs.org --package-version 0.9.18`。此流程只适用于同一发行版。
+确认返回的包名、来源和版本，再执行 `business-wiki-oss update --registry https://registry.npmjs.org --package-version 1.0.0`。此流程只适用于同一发行版。
 
 **验证与回滚**。更新后重启单独启动的网页服务，逐个工作区检查 `business-wiki-oss status`。需要恢复上一次受管更新时，请先阅读[中断恢复与回滚](manual-upgrade.md#interrupted-updates-and-rollback)，确认快照有效再执行 `business-wiki-oss update --rollback`。程序回滚不能代替知识库备份，也不会撤销全局 npm 安装。如果全局 npm 包较新，它仍可能运行自己的内置版本。请同时核对两个入口。
 
@@ -1005,23 +1020,23 @@ business-wiki-oss version
 
 ### 通过 Git 安装与更新
 
-使用已包含编译产物的正式版标签。npm 10.9.2 通过 GitHub 地址直接全局安装时可能报 `ENOTEMPTY`。可以先克隆，将 `git rev-parse HEAD` 的结果与[发布记录](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v0.9.18)核对，再离线安装。
+使用已包含编译产物的正式版标签。npm 10.9.2 通过 GitHub 地址直接全局安装时可能报 `ENOTEMPTY`。可以先克隆，将 `git rev-parse HEAD` 的结果与[发布记录](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.0)核对，再离线安装。
 
 ```sh
-git clone --branch v0.9.18 --single-branch https://github.com/xinhaizhixue/business-wiki-oss.git
+git clone --branch v1.0.0 --single-branch https://github.com/xinhaizhixue/business-wiki-oss.git
 cd business-wiki-oss
 git rev-parse HEAD
 npm install -g --install-links=true --ignore-scripts --offline .
 business-wiki-oss version
 ```
 
-`--install-links=true` 会复制安装文件，安装后可移动源码目录。npm 11.21.3 也可以直接运行 `npm install -g --install-links=true --ignore-scripts "git+https://github.com/xinhaizhixue/business-wiki-oss.git#v0.9.18"`。
+`--install-links=true` 会复制安装文件，安装后可移动源码目录。npm 11.21.3 也可以直接运行 `npm install -g --install-links=true --ignore-scripts "git+https://github.com/xinhaizhixue/business-wiki-oss.git#v1.0.0"`。
 
 已注册实例若要从 Git 受管更新，请显式指定远端和版本。
 
 ```sh
 REMOTE=https://github.com/xinhaizhixue/business-wiki-oss.git
-REVISION=v0.9.18
+REVISION=v1.0.0
 business-wiki-oss update --check --remote "$REMOTE" --revision "$REVISION"
 ```
 

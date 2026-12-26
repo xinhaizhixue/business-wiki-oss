@@ -166,7 +166,9 @@ Reissue the same question with `--context-id` and the returned
 A zero count in one stream says nothing about the other stream. References
 carry exact page identifiers. The compatibility projection points to
 `task_context.entries` via `rules_path`. Full output remains the default.
-Keep the same workspace and filters for both cursors. Restart the query after a generation change.
+Keep the same library, working directory, subject, action and filters for both cursors. A new generation or changed review notice can invalidate a cursor. Restart the original query when this happens.
+
+Compact JSON carries a short index in place of repeated Markdown. For sources with `remaining_passages`, request the additional locators with `context source` or use full JSON. A `review` notice flags material to check before use. A pending correction may come from a specific page submission or a possible match to the last shown page in the same task. Neither is permission to replace a published claim. Related and global searches can also return a `comparison` of supported claims within the visible scope. Inspect the cited passages and exceptions. Repeated citations of the same origin do not establish causality.
 
 The project, environment, version and status filters apply before candidate
 limits. Explicit environment declarations override incidental body words.
