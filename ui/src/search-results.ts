@@ -193,10 +193,9 @@ export function explainPage(p: Page, evidence: Array<{ id: string; title: string
         const change = c.revised_by?.length ? "已有修订，参看第 " + c.revised_by.join("、") + " 条" : "";
         const checked = c.code_check;
         const code = checked ? " · " + (checked.status === "fresh" ? "代码已核对" : checked.status === "stale" ? "代码已变化" : "代码待核对") + " " + dateLabel(checked.checked_at) : "";
-        const status = esc(`${i + 1}. ${pending ? "此条纠正待复核" : change || statuses[c.status] || c.status}${code}`);
-        const state = c.incomplete_citations
-          ? `<span class="badge caution">引用待核对</span> <span class="claim-state">记录状态 · ${status}</span>`
-          : `<span class="claim-state">${status}</span>`;
+        const status = esc(pending ? "此条纠正待复核" : change || statuses[c.status] || c.status);
+        const badge = c.incomplete_citations ? '<span class="badge caution">引用待核对</span> ' : "";
+        const state = `${badge}<span class="claim-state">${i + 1}. ${badge ? "记录状态 · " : ""}${status}${esc(code)}</span>`;
         return `<div class="claim-row">${state}${render(c.text)}${refs(c.evidence)}</div>`;
       },
     )

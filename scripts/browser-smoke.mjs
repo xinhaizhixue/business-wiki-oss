@@ -806,7 +806,7 @@ try {
       await step.tap();
       await page.locator("#drawerContent .detail-scope").getByText("引用待核对", { exact: true }).waitFor();
       await page.locator("#drawerContent .claim-row").getByText("引用待核对", { exact: true }).waitFor();
-      assert.match(await page.innerText("#drawerContent .claim-row"), /记录状态 · 已复核/);
+      assert.equal(await page.innerText("#drawerContent .claim-row .claim-state"), "1. 记录状态 · 已复核");
       const detail = await page.innerText("#drawerContent");
       assert.match(detail, /与本页资料不符/);
       assert.match(detail, /适用范围依据/);
