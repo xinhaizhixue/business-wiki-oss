@@ -1,3 +1,4 @@
+import type { PageRecord, EvidenceComparison } from "../../runtime/src/contracts.js";
 import { citationRange, positionToken } from "../../runtime/src/citation-range.js";
 import { count, dateLabel, esc } from "./display";
 
@@ -23,7 +24,8 @@ interface Page {
   title: string;
   slug: string;
   page_type: string;
-  retrieval_signals?: { source_title?: string };
+  retrieval_signals?: PageRecord["retrieval_signals"];
+  review?: PageRecord["review"];
   incomplete_citations?: boolean;
   kind?: string;
   status: string;
@@ -43,7 +45,7 @@ interface Page {
     relation: string;
     validity_scope: string;
   }>;
-  claims?: Array<{ text: string; status: string; evidence: Reference[]; incomplete_citations?: boolean }>;
+  claims?: Array<{ text: string; status: string; evidence: Reference[]; incomplete_citations?: boolean; revised_by?: number[]; code_check?: { status: string; checked_at: string } }>;
 }
 interface Context {
   id: string;
@@ -74,6 +76,7 @@ export interface SearchResponse {
     external_label?: string;
   }>;
   task_context?: Context;
+  comparison?: EvidenceComparison;
 }
 interface Position {
   offset: number;
@@ -91,6 +94,7 @@ export const statuses: Record<string, string> = {
   expired: "已过期",
 };
 const gaps: Record<string, string> = {
+  pending_correction: "有新纠正待复核，请先核对原文",
   unknown_subject: "没有找到这个项目的适用范围",
   unknown_action: "没有找到这个动作的适用范围",
   unresolved_subject: "项目待确认，可在上方补充",
@@ -111,9 +115,18 @@ const gaps: Record<string, string> = {
   unindexed_dependency: "前置知识缺少适用条件",
   unspecified_environment: "请在上方补充环境",
 };
+function reviewLabel(p: Page) {
+  const review = p.review;
+  if (!review) return "";
+  const labels = {
+    pending_correction: review.possible ? "可能涉及纠正，需复核" : "纠正待复核",
+    other_scope: "属于其他范围", conflict: "证据有冲突", superseded: "已被替代", ambiguous: "请先确认范围",
+  };
+  return labels[review.kind] || "";
+}
 function label(p: Page) {
   const stale = p.freshness === "stale" || (p.retention_until && Date.parse(p.retention_until) < Date.now());
-  const warning = stale ? "可能已过期" : p.freshness_requires_review ? "代码待复核" : p.incomplete_citations ? "引用待核对" : "";
+  const warning = reviewLabel(p) || (stale ? "可能已过期" : p.freshness_requires_review ? "代码待复核" : p.incomplete_citations ? "引用待核对" : "");
   const status = statuses[p.status] || p.status || "待确认";
   const text = warning && p.status !== "verified" ? status + " · " + warning : warning || status;
   return `<span class="badge ${p.status === "verified" && !warning ? "green" : "caution"}">${esc(text)}</span>`;
@@ -128,6 +141,7 @@ export function scope(p: Pick<Page, "applicability" | "validity_scope" | "retent
   );
   const fields = [
     subject,
+    ...(!details ? [line("适用条件", a?.conditions)] : []),
     line("环境", a?.environments),
     line("范围", p.validity_scope ? [p.validity_scope] : undefined),
   ];
@@ -174,11 +188,14 @@ export function explainPage(p: Page, evidence: Array<{ id: string; title: string
   const conditions = `<section class="detail-scope">${label(p)}${warning}${scope(p, true)}${refs(p.applicability?.evidence)}${related}</section>`;
   const claims = (p.claims || [])
     .map(
-      (c) => {
-        const status = esc(statuses[c.status] || c.status);
-        const state = c.incomplete_citations
-          ? `<span class="badge caution">引用待核对</span> <span class="claim-state">记录状态 · ${status}</span>`
-          : `<span class="claim-state">${status}</span>`;
+      (c, i) => {
+        const pending = p.review?.kind === "pending_correction" && p.review.claim === i + 1;
+        const change = c.revised_by?.length ? "已有修订，参看第 " + c.revised_by.join("、") + " 条" : "";
+        const checked = c.code_check;
+        const code = checked ? " · " + (checked.status === "fresh" ? "代码已核对" : checked.status === "stale" ? "代码已变化" : "代码待核对") + " " + dateLabel(checked.checked_at) : "";
+        const status = esc(pending ? "此条纠正待复核" : change || statuses[c.status] || c.status);
+        const badge = c.incomplete_citations ? '<span class="badge caution">引用待核对</span> ' : "";
+        const state = `${badge}<span class="claim-state">${i + 1}. ${badge ? "记录状态 · " : ""}${status}${esc(code)}</span>`;
         return `<div class="claim-row">${state}${render(c.text)}${refs(c.evidence)}</div>`;
       },
     )
@@ -188,7 +205,10 @@ export function explainPage(p: Page, evidence: Array<{ id: string; title: string
 
 export function pageHit(page: Page, kind: string, date: string) {
   const role = page.retrieval_signals?.source_title;
-  const match = role === "claim" ? "结论引用了这份资料" : role === "applicability" ? "适用范围引用了这份资料" : "";
+  const signals = page.retrieval_signals;
+  const match = role === "claim" ? "结论引用了这份资料" : role === "applicability" ? "适用范围引用了这份资料" :
+    signals?.action === "matched" ? "项目和操作都匹配" : signals?.scope === "target" ? "适用于当前对象" :
+    signals?.graph ? "来自已匹配页面的关联" : Number(signals?.lexical) > 0 ? "正文或结论包含检索词" : "";
   return `<button type="button" class="result-card" data-slug="${esc(page.slug)}">
     <span class="result-card-head"><strong class="result-card-title">${esc(page.title)}</strong>${label(page)}</span>
     ${match ? `<span class="muted">${match}</span>` : ""}
@@ -269,4 +289,23 @@ export class ResultPages {
     }
     return { context, choose, totals: data.query ? totals.join(" · ") : "等待输入问题" };
   }
+}
+export function compareHits(response: SearchResponse) {
+  const comparison = response.comparison;
+  if (!comparison) return "";
+  const pages = new Map(response.pages.map(p => [p.slug, p.title]));
+  const titles = new Map(response.sources.map(s => [s.source_id, s.title]));
+  const open = (slug: string) => `<button type="button" data-slug="${esc(slug)}" class="text-button">${esc(pages.get(slug) || slug)} ↗</button>`;
+  const relations = { requires: "前置步骤", conflicts: "存在冲突", supersedes: "替代了", link: "相关记录" };
+  const next = comparison.check_first.map(open).join(" · ");
+  return `<section class="evidence-comparison panel">
+    <h3>跨资料对照</h3><p>只比较本次命中的原文。重复记录合并计算，关联和重复出现都不能证明因果。</p>
+    ${next ? `<p>优先核对　${next}</p>` : ""}
+    ${comparison.observations.map(o => `<details>
+      <summary>${esc(o.text)} <span class="badge ${o.state === "check" ? "caution" : ""}">${o.state === "check" ? "待核对 · " : ""}${count(o.cases.length)} 份原文</span></summary>
+      <p>${esc([o.validity_scope, ...o.conditions].filter(Boolean).join(" · "))}</p>
+      ${o.cases.map(c => `<div>${open(c.slug)} ${citation(c, titles)}</div>`).join("")}
+    </details>`).join("") || "<p>尚无可以逐字核对的结论，请查看各页原文。</p>"}
+    ${comparison.relations.map(r => `<p>${open(r.from)}　${relations[r.kind]}　${open(r.to)}</p>`).join("")}
+  </section>`;
 }

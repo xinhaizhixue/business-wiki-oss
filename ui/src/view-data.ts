@@ -171,6 +171,9 @@ export interface ImportPlan {
 }
 
 export interface Overview extends WorkspaceTarget {
+  helped?: { slug: string; title: string; evaluated_at: string };
+  attention?: { slug: string; title: string; status: string };
+  stats?: { oldest_pending_at?: string };
   workspace?: { name: string; root?: string };
   metrics?: Record<string, number>;
   generation?: { published_at?: string };

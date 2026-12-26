@@ -158,6 +158,17 @@ function envelopeHeader(value: Buffer): EnvelopeHeader {
 export async function serveFederation(configPath: string): Promise<void> {
   const config = privateConfig(configPath);
   const db = database(config);
+  // The file is the authority for every new transfer. Policy changes need no
+  // restart. Never apply a new client's grant to a different database/listener.
+  function livePolicy(response: ServerResponse) {
+    try {
+      const current = privateConfig(configPath);
+      if (current.database === config.database && current.host === config.host && current.port === config.port &&
+        current.tls_cert === config.tls_cert && current.tls_key === config.tls_key) return current;
+    } catch { /* A partial replacement must not retain a previous grant. */ }
+    json(response, 503, { error: "federation policy unavailable" });
+    return null;
+  }
   const rates = new Map<string, { minute: number; count: number }>();
   const handler = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     try {
@@ -165,7 +176,9 @@ export async function serveFederation(configPath: string): Promise<void> {
         json(response, 200, { status: "ok", time: utcNow() });
         return;
       }
-      const client = clientFor(config, request);
+      const policy = livePolicy(response);
+      if (!policy) return;
+      const client = clientFor(policy, request);
       if (!client) {
         json(response, 401, { error: "unauthorized" });
         return;
@@ -174,7 +187,7 @@ export async function serveFederation(configPath: string): Promise<void> {
       const rate = rates.get(client.id);
       const current = rate?.minute === minute ? { minute, count: rate.count + 1 } : { minute, count: 1 };
       rates.set(client.id, current);
-      if (current.count > Number(config.requests_per_minute ?? 120)) {
+      if (current.count > Number(policy.requests_per_minute ?? 120)) {
         json(response, 429, { error: "rate limit exceeded" });
         return;
       }
@@ -185,13 +198,20 @@ export async function serveFederation(configPath: string): Promise<void> {
           return;
         }
         const raw = await body(request, MAX_PACKAGE_BYTES * 2);
+        const latest = livePolicy(response);
+        if (!latest) return;
+        const publisher = clientFor(latest, request);
+        if (!publisher?.can_publish || publisher.id !== client.id) {
+          json(response, 403, { error: "publish authorization changed" });
+          return;
+        }
         const header = envelopeHeader(raw);
         const teamId = String(header.team_id);
         if (request.headers["idempotency-key"] !== undefined && request.headers["idempotency-key"] !== header.package_id) {
           json(response, 400, { error: "idempotency key does not match this package" });
           return;
         }
-        if (!client.team_ids.includes(teamId)) {
+        if (!client.team_ids.includes(teamId) || !publisher.team_ids.includes(teamId)) {
           json(response, 403, { error: "team denied" });
           return;
         }
@@ -241,10 +261,10 @@ export async function serveFederation(configPath: string): Promise<void> {
           return;
         }
         const cursor = Number(url.searchParams.get("cursor") ?? 0);
-        const requestedLimit = Number(url.searchParams.get("limit") ?? config.max_items_per_pull ?? 50);
+        const requestedLimit = Number(url.searchParams.get("limit") ?? policy.max_items_per_pull ?? 50);
         if (!Number.isSafeInteger(cursor) || cursor < 0 || !Number.isSafeInteger(requestedLimit) || requestedLimit < 1)
           throw new Error("invalid federation page");
-        const limit = Math.min(requestedLimit, config.max_items_per_pull ?? 200, 200);
+        const limit = Math.min(requestedLimit, policy.max_items_per_pull ?? 200, 200);
         const rows: Array<{ cursor: number; package_id: string; envelope_sha256: string; envelope: Uint8Array; created_at: string }> = [];
         const feed = db.prepare("SELECT cursor,package_id,envelope_sha256,envelope,created_at FROM packages WHERE team_id=? AND cursor>? ORDER BY cursor LIMIT ?");
         // Cap a batch in bytes too. A single large valid package can still be retrieved.

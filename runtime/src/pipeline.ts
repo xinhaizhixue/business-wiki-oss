@@ -22,6 +22,7 @@ import {
   protectedExistingClaims,
 } from "./normalization.js";
 import { contextActionHints, evidenceContextSubjects } from "./context-identity.js";
+import { learningFocus } from "./learning.js";
 import { Publisher } from "./publisher.js";
 import { formatContext, search } from "./retrieval.js";
 import { automaticRecheckDelaySeconds } from "./retry-policy.js";
@@ -352,6 +353,7 @@ export class Pipeline {
       context_action_catalog: actions.coverage,
       evidence: sourcePacket(records),
       relevant_wiki: relevantContext(this.store, records),
+      learning_focus: learningFocus(this.store, records),
     };
     const images = visual.images;
     if (images.length > 0) {

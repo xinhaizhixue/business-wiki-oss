@@ -118,6 +118,11 @@
           <button type="button" class="home-alert" id="homeAlert" data-view-target="health" hidden>
             <span class="health-marker" aria-hidden="true"></span><span><strong id="homeAlertTitle"></strong><small id="homeAlertDetail"></small></span><span class="alert-go">查看进度 ↗</span>
           </button>
+          <section id="homeNext" class="home-next" hidden>
+            <div id="homeGuidance"></div>
+            <button type="button" class="text-button" id="homeAdd" data-view-target="manage">添加资料 ↗</button>
+            <button type="button" class="text-button" id="homeValue" data-view-target="value">查看实际效果 ↗</button>
+          </section>
           <div class="metrics-grid" id="metricsGrid">
             <article class="metric-card accent-indigo" data-metric-target="library" role="button" tabindex="0" aria-label="打开我的知识"><div class="metric-icon">✦</div><div><span>知识页</span><strong data-metric="pages">—</strong><small>已发布，含待确认内容</small></div><i>↗</i></article>
             <article class="metric-card accent-cyan" data-metric-target="search" role="button" tabindex="0" aria-label="搜索背后的证据"><div class="metric-icon">◌</div><div><span>原始资料</span><strong data-metric="sources">—</strong><small>文档、图片与记录</small></div><i>↗</i></article>
@@ -146,13 +151,17 @@
             <button class="outline-button" type="submit">应用</button><button class="text-button" type="reset">清除</button>
           </form>
           <div id="searchNotice" class="search-notice" hidden role="status"></div>
-          <div class="search-layout"><div><div class="subheading"><h2>知识结论</h2><span id="pageResultCount" class="muted"></span></div><div id="searchPages" class="result-list"></div><div id="searchContext" class="search-context"></div></div><aside class="panel evidence-search-panel"><div class="panel-heading"><h3>证据来源</h3><span class="muted">可追溯</span></div><div id="searchSources" class="source-list"></div></aside></div>
-          <div class="search-feedback panel" id="searchFeedback" hidden><div><strong>这次检索帮到你了吗？</strong><span>反馈会用于真实问题回归评测，不会直接改写知识。</span></div><div class="feedback-actions"><button type="button" data-feedback="useful">有用</button><button type="button" data-feedback="unhelpful">没用</button><button type="button" data-feedback="outdated">已过时</button><button type="button" data-feedback="incorrect">不正确</button></div></div>
+          <div id="searchComparison"></div><div class="search-layout"><div><div class="subheading"><h2>知识结论</h2><span id="pageResultCount" class="muted"></span></div><div id="searchPages" class="result-list"></div><div id="searchContext" class="search-context"></div></div><aside class="panel evidence-search-panel"><div class="panel-heading"><h3>证据来源</h3><span class="muted">可追溯</span></div><div id="searchSources" class="source-list"></div></aside></div>
+          <div class="search-feedback panel" id="searchFeedback" hidden><div><strong>这次检索帮到你了吗？</strong><span>反馈会用于真实问题回归评测，不会直接改写知识。</span></div><div class="feedback-actions"><button type="button" data-feedback="useful">解决了</button><button type="button" data-feedback="partial">部分有用</button><button type="button" data-feedback="unhelpful">没用</button><button type="button" data-feedback="outdated">已过时</button><button type="button" data-feedback="incorrect">不正确</button><button type="button" data-feedback="misled">产生误导</button><button type="button" data-feedback="unknown">无法判断</button></div></div>
         </section>
 
         <section class="view-panel" data-view-panel="value">
           <div class="page-heading"><div><span class="eyebrow">KNOWLEDGE ROI</span><h1>知识价值</h1><p>查看知识是否被采用、是否帮到任务，以及具体判断依据。</p></div><div class="timeline-presets" id="valueRange"><button class="filter-chip" data-value-days="7">7 天</button><button class="filter-chip active" data-value-days="30">30 天</button><button class="filter-chip" data-value-days="90">90 天</button></div></div>
           <div id="valueMetrics" class="project-summary-grid"></div>
+          <section class="panel">
+            <div class="panel-heading"><h3>待补全的问题</h3><button type="button" class="text-button" data-view-target="manage">补充资料 ↗</button></div>
+            <div id="learningList" class="value-list"></div>
+          </section>
           <section class="panel"><div class="panel-heading"><h3>自动效果评估</h3><span class="muted">采用、结果与依据</span></div><div id="valueOutcomes" class="value-list"></div></section>
           <section class="panel trace-audit-panel"><div class="panel-heading"><div><span class="eyebrow">RETRIEVAL RECEIPTS</span><h3>最近查询</h3><span class="muted">回看每次调用实际带入的知识页、来源和任务上下文</span></div><span class="badge">仅显示已记录</span></div><p class="trace-audit-note">这是检索回执，不是回答正确性的证明。使用 <code>--no-record</code> 的只读调用不会出现在这里，需要回到对应的 Codex 任务日志确认。</p><div id="valueTraces" class="trace-audit-list"></div></section>
           <div class="value-columns"><section class="panel"><div class="panel-heading"><h3>最常召回的知识</h3><span class="muted">检索选中次数</span></div><div id="valueTopPages" class="value-list"></div></section><section class="panel"><div class="panel-heading"><h3>需要检查的检索</h3><span class="muted">零召回与明确负反馈</span></div><div id="valueMisses" class="value-list"></div></section></div>

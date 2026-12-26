@@ -1,5 +1,5 @@
-import type { SearchFilters } from "./contracts.js";
-import { search } from "./retrieval.js";
+import { buildSearchContext } from "./intelligence.js";
+import { queryOptions } from "./query-contract.js";
 import { Store } from "./store.js";
 import { sha256 } from "./util.js";
 
@@ -14,10 +14,12 @@ export function verifySourceQuotes(store: Store, raw: unknown): ObjectValue {
   const request = object(raw), query = String(request.query ?? "").trim();
   if (!query || query.length > 4000 || !Array.isArray(request.citations) || request.citations.length < 1 || request.citations.length > 100) throw new Error("query and 1..100 citations are required");
   const filters = request.filters === undefined ? {} : object(request.filters);
-  for (const [key, value] of Object.entries(filters)) if (!["workspace", "environment", "version", "since", "until", "status", "scope"].includes(key) || typeof value !== "string") throw new Error("invalid citation filters");
+  for (const [key, value] of Object.entries(filters)) if (!["workspace", "project", "environment", "version", "since", "until", "status", "scope"].includes(key) || typeof value !== "string") throw new Error("invalid citation filters");
   const limit = Number(request.limit ?? 10);
   if (!Number.isInteger(limit) || limit < 1 || limit > 30) throw new Error("invalid citation retrieval limit");
-  const result = search(store, query, { filters: filters as SearchFilters, limit, record: false });
+  const options = queryOptions({ query, filters, limit, subjects: request.subjects, actions: request.actions, mode: request.mode });
+  const result = buildSearchContext(store, query, { ...options, record: false,
+    cwd: typeof request.cwd === "string" ? request.cwd : store.config._workspace_root });
   if (request.generation_id !== undefined && request.generation_id !== result.current_generation) throw new Error("citation context generation changed; retrieve again");
   const ids = [...new Set([...result.sources.map(source => source.source_id), ...result.pages.flatMap(page => page.sources.map(ref => String(ref.source_id)))])];
   const allowed = new Set(ids);

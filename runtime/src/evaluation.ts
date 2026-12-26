@@ -1,11 +1,12 @@
-import { directPages } from "./query-usage.js";
+import { queryOptions } from "./query-contract.js";
+import { directPages, receiptObject } from "./query-usage.js";
 import { readFileSync, statSync } from "node:fs";
 import type { SQLInputValue } from "node:sqlite";
 
-import type { SearchFilters, SearchResult } from "./contracts.js";
+import type { SearchFilters, SearchResult, SearchMode } from "./contracts.js";
 import { buildAnswerTemplate, evaluateAnswers, type RetrievedCase } from "./answer-evaluation.js";
 import { structuralReport } from "./publisher.js";
-import { search } from "./retrieval.js";
+import { buildSearchContext } from "./intelligence.js";
 import { Store } from "./store.js";
 import { atomicWrite, sha256, stableJson, utcNow } from "./util.js";
 
@@ -38,6 +39,9 @@ export interface GoldCase {
   max_rank: number | null;
   relevance: Record<string, number>;
   filters: SearchFilters;
+  mode?: SearchMode;
+  subjects?: string[];
+  actions?: string[];
   expected_empty: boolean;
   answerable: boolean;
 }
@@ -52,6 +56,18 @@ interface GoldSuite {
 
 function object(value: unknown): JsonObject {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as JsonObject) : {};
+}
+
+function evaluationScope(item: JsonObject) {
+  const { filters, subjects, actions, mode } = queryOptions({
+    query: item.query, filters: item.filters, subjects: item.subjects, actions: item.actions, mode: item.mode,
+  });
+  return {
+    filters: filters ?? {},
+    ...(mode === "auto" ? {} : { mode }),
+    ...(subjects?.length ? { subjects } : {}),
+    ...(actions?.length ? { actions } : {}),
+  };
 }
 
 export function normalizeGold(value: unknown): GoldSuite {
@@ -107,14 +123,12 @@ export function normalizeGold(value: unknown): GoldSuite {
     if (!expectedEmpty && answerable && !expectedSources.length && !Object.values(relevance).some(grade => grade > 0)) throw new Error(`case ${id} needs relevant pages, expected_sources, or an explicit negative label`);
     if (expectedEmpty && Object.values(relevance).some(grade => grade > 0)) throw new Error(`case ${id} cannot expect both empty and relevant results`);
     if (expectedEmpty && expectedSources.length) throw new Error(`case ${id} cannot expect both empty and source results`);
-    const filters = object(item.filters);
-    for (const [key, value] of Object.entries(filters)) if (!["workspace", "environment", "version", "since", "until", "status", "scope"].includes(key) || typeof value !== "string") throw new Error(`invalid filters in ${id}`);
     const top1 = item.expected_top1 == null ? null : String(item.expected_top1);
     const maxRank = item.max_rank == null ? null : Number(item.max_rank);
     if (top1 && Number(relevance[top1] ?? 0) <= 0) throw new Error(`case ${id} expected_top1 must also be relevant`);
     if (maxRank !== null && (!Number.isInteger(maxRank) || maxRank < 1 || maxRank > 10)) throw new Error(`case ${id} max_rank must be 1..10`);
     return { id, query, expected_any: [...new Set(expectedAny)].sort(), expected_all: [...new Set(expectedAll)].sort(), expected_sources: [...new Set(expectedSources)].sort(), expected_top1: top1, max_rank: maxRank,
-      relevance, filters: filters as SearchFilters, expected_empty: expectedEmpty, answerable };
+      relevance, ...evaluationScope(item), expected_empty: expectedEmpty, answerable };
   }).sort((left, right) => left.id.localeCompare(right.id));
   return { version: payload.version as 1 | 2, name: String(payload.name ?? "business-wiki-oss-offline-eval"), retrieval_limit: retrievalLimit, gates, cases };
 }
@@ -129,6 +143,10 @@ function percentile(values: number[], value: number): number {
   return sorted[Math.max(0, Math.ceil(value * sorted.length) - 1)] ?? 0;
 }
 
+function retrieveCase(store: Store, { query, filters, subjects = [], actions = [], mode = "auto" }: GoldCase, limit: number) {
+  return buildSearchContext(store, query, { limit, includeSources: true, record: false, filters, subjects, actions, mode });
+}
+
 function retrieval(store: Store, cases: GoldCase[], limit = 10): JsonObject {
   const details: JsonObject[] = [];
   const durations: number[] = [];
@@ -141,7 +159,7 @@ function retrieval(store: Store, cases: GoldCase[], limit = 10): JsonObject {
   let positiveCases = 0, negativeCases = 0, labelledCases = 0, falsePositives = 0, recall5 = 0, recall10 = 0, mrr = 0, ndcg = 0;
   let sourceCases = 0, sourceHits5 = 0, sourceHits10 = 0;
   for (const item of cases) {
-    const result = search(store, item.query, { limit, includeSources: true, record: false, filters: item.filters });
+    const result = retrieveCase(store, item, limit);
     const slugs = [...new Set(result.pages.map((page) => page.slug))].slice(0, 10);
     const sourceIds = result.sources.map(source => source.source_id);
     if (item.expected_sources.length) {
@@ -174,7 +192,7 @@ function retrieval(store: Store, cases: GoldCase[], limit = 10): JsonObject {
       rank = matched(slugs.slice(0, item.max_rank));
       rankHits += Number(rank);
     }
-    durations.push(result.duration_ms);
+    durations.push(result.timings_ms.total);
     const dcg = (grades: number[]): number => grades.reduce((sum, grade, index) => sum + (2 ** grade - 1) / Math.log2(index + 2), 0);
     const r5 = relevant.length ? relevant.filter(slug => slugs.slice(0, 5).includes(slug)).length / relevant.length : null;
     const r10 = relevant.length ? relevant.filter(slug => slugs.includes(slug)).length / relevant.length : null;
@@ -252,8 +270,8 @@ function evidence(store: Store): JsonObject {
 
 function idempotence(store: Store, cases: GoldCase[], limit = 10): JsonObject {
   const details = cases.map((item) => {
-    const first = search(store, item.query, { limit, includeSources: true, record: false, filters: item.filters });
-    const second = search(store, item.query, { limit, includeSources: true, record: false, filters: item.filters });
+    const first = retrieveCase(store, item, limit);
+    const second = retrieveCase(store, item, limit);
     const projection = (result: SearchResult): unknown => ({ pages: result.pages.map((page) => page.slug), sources: result.sources.map((source) => source.source_id), mode: result.mode, filters: result.filters });
     const passed = stableJson(projection(first)) === stableJson(projection(second));
     return { id: item.id, passed };
@@ -338,7 +356,10 @@ export function goldCandidatesFromTraces(store: Store, days = 90): Record<string
       .prepare(
         `SELECT q.*,f.rating,f.note
          FROM query_log q JOIN query_feedback f ON f.query_id=q.id
-         WHERE q.created_at>=? AND f.rating='useful' ORDER BY q.created_at DESC`,
+         WHERE q.created_at>=? AND f.rating='useful' AND f.rowid=(
+           SELECT rowid FROM query_feedback WHERE query_id=q.id AND source!='hook-auto'
+           ORDER BY created_at DESC,rowid DESC LIMIT 1)
+         ORDER BY q.created_at DESC,q.rowid DESC`,
       )
       .all(cutoff) as Row[];
   } finally {
@@ -348,13 +369,23 @@ export function goldCandidatesFromTraces(store: Store, days = 90): Record<string
   const cases: JsonObject[] = [];
   for (const row of rows) {
     const query = String(row.query).trim();
-    if (!query || seen.has(query.toLocaleLowerCase())) continue;
-    const slugs = directPages(row);
+    const trace = receiptObject(row.context_json);
+    if (!query || query.length > 4000 || trace.continuation || trace.project_ambiguous) continue;
+    const shown = trace.shown_pages;
+    const slugs = directPages(row).filter(slug => !Array.isArray(shown) || shown.includes(slug));
     if (slugs.length === 0) continue;
-    seen.add(query.toLocaleLowerCase());
+    // Keep explicit selections, but never copy private working paths or a
+    // full trace into a portable evaluation suite.
+    let scope;
+    try {
+      scope = evaluationScope({ ...object(trace.replay), query, mode: row.mode, filters: JSON.parse(String(row.filters_json ?? "{}")) });
+    } catch { continue; }
+    const key = stableJson([query.toLocaleLowerCase(), scope]);
+    if (seen.has(key)) continue;
+    seen.add(key);
     cases.push({
-      id: `trace-${sha256(query).slice(0, 16)}`,
-      query,
+      id: `trace-${sha256(key).slice(0, 16)}`,
+      query, ...scope,
       expected_any: [...new Set(slugs)].slice(0, 10),
       expected_all: [],
       expected_top1: slugs[0],
@@ -362,6 +393,7 @@ export function goldCandidatesFromTraces(store: Store, days = 90): Record<string
       trace_id: String(row.id),
       review_note: String(row.note ?? ""),
     });
+    if (cases.length === 500) break;
   }
   return {
     version: 1,

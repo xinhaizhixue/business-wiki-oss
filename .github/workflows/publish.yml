@@ -1,0 +1,109 @@
+name: Publish verified npm package
+
+on:
+  workflow_dispatch:
+    inputs:
+      verify_run:
+        description: Successful main push run ID from verify.yml
+        required: true
+        type: string
+      version:
+        description: Stable version in that run, without v
+        required: true
+        type: string
+      sha256:
+        description: SHA-256 from the independent fixed-revision check
+        required: true
+        type: string
+      publish:
+        description: Publish after preview and verification
+        required: true
+        type: boolean
+        default: false
+
+concurrency:
+  group: npm-production
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && github.repository == 'xinhaizhixue/business-wiki-oss'
+    runs-on: ubuntu-latest
+    environment: npm-production
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    env:
+      GH_REPO: ${{ github.repository }}
+      VERIFY_RUN: ${{ inputs.verify_run }}
+      VERSION: ${{ inputs.version }}
+      EXPECTED: ${{ inputs.sha256 }}
+      REGISTRY: https://registry.npmjs.org/
+    steps:
+      # Never check out or run project code in the OIDC-enabled job.
+      - name: Fetch an archive built by the full main CI matrix
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$VERIFY_RUN" =~ ^[1-9][0-9]*$ ]]
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$EXPECTED" =~ ^[0-9a-f]{64}$ ]]
+          gh api "repos/$GH_REPO/actions/runs/$VERIFY_RUN" | jq -e \
+            --arg sha "$GITHUB_SHA" --arg repo "$GH_REPO" '
+              .head_sha == $sha and .head_branch == "main" and .head_repository.full_name == $repo
+              and .event == "push" and .path == ".github/workflows/verify.yml"
+              and .status == "completed" and .conclusion == "success"'
+          gh run download "$VERIFY_RUN" --repo "$GH_REPO" --name verified-package --dir "$RUNNER_TEMP/release"
+          cd "$RUNNER_TEMP/release"
+          echo "$EXPECTED  business-wiki-oss-$VERSION.tgz" | sha256sum --check -
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Verify identity, channel and npm preview
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/release"
+          archive="business-wiki-oss-$VERSION.tgz"
+          tar -xOf "$archive" package/package.json | jq -e --arg v "$VERSION" --arg repo "$GH_REPO" '
+            .name == "business-wiki-oss" and .version == $v and .private == false
+            and .repository.url == ("git+https://github.com/" + $repo + ".git")
+            and .publishConfig == {registry:"https://registry.npmjs.org", tag:"latest", access:"public"}'
+          curl -fsSL --retry 3 "${REGISTRY}business-wiki-oss" | jq -e --arg v "$VERSION" '
+            (.versions | has($v) | not) and
+            ((."dist-tags".latest | split(".") | map(tonumber)) < ($v | split(".") | map(tonumber)))'
+          npm --version
+          npm publish "$archive" --ignore-scripts --dry-run --access public --tag latest --registry "$REGISTRY"
+      - name: Confirm the live main revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" = "$GITHUB_SHA"
+      - name: Publish the same archive with npm trusted publishing
+        if: inputs.publish
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/release"
+          archive="business-wiki-oss-$VERSION.tgz"
+          echo "$EXPECTED  $archive" | sha256sum --check -
+          npm publish "$archive" --ignore-scripts --provenance --access public --tag latest --registry "$REGISTRY"
+      - name: Compare public registry bytes
+        if: inputs.publish
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/release"
+          archive="business-wiki-oss-$VERSION.tgz"
+          for attempt in {1..20}; do
+            if curl -fsSL "${REGISTRY}business-wiki-oss/latest" | jq -e --arg v "$VERSION" '.version == $v' &&
+               curl -fsSL "${REGISTRY}business-wiki-oss/-/$archive" -o public.tgz; then
+              cmp "$archive" public.tgz
+              exit 0
+            fi
+            sleep 10
+          done
+          echo 'Registry confirmation pending. Check the published version before any retry.' >&2
+          exit 1

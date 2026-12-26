@@ -28,15 +28,23 @@ export function contextIndexDemand(store: Store) {
         .all()
         .some((column) => column.name === "context_json")
     ) {
+      const hasOutcomes = db.prepare("SELECT 1 FROM sqlite_master WHERE name='query_outcomes'").get();
       let rank = 0;
       for (const row of db
         .prepare(
-          "SELECT context_json,created_at FROM query_log WHERE context_json != '{}' ORDER BY created_at DESC, rowid DESC LIMIT 100",
+          `SELECT q.context_json,q.created_at,
+             COALESCE((SELECT rating FROM query_feedback WHERE query_id=q.id AND source!='hook-auto' ORDER BY created_at DESC,rowid DESC LIMIT 1),
+               ${hasOutcomes ? "(SELECT status FROM query_outcomes WHERE query_id=q.id)" : "NULL"}) verdict
+           FROM query_log q WHERE q.context_json != '{}' ORDER BY q.created_at DESC, q.rowid DESC LIMIT 100`,
         )
         .iterate()) {
         try {
           const trace = JSON.parse(String(row.context_json));
           if (!Array.isArray(trace.legacy_candidates)) continue;
+          const urgent = ["incorrect", "outdated", "misled"].includes(String(row.verdict));
+          if (urgent && Array.isArray(trace.shown_pages)) for (const slug of new Set(trace.shown_pages)) {
+            if (typeof slug === "string") scores.set(slug, (scores.get(slug) ?? 0) + 2000);
+          }
           for (const slug of new Set(trace.legacy_candidates)) {
             if (typeof slug !== "string") continue;
             requestedAt ??= String(row.created_at);
@@ -58,7 +66,7 @@ function catalog(store: Store) {
   const directory = store.contextDirectory();
   if (!directory) {
     const rows = store.contextCatalog();
-    return { total: rows.length, missing: rows.filter((page) => !contextMetadata(page.applicability)) as LegacyRow[] };
+    return { total: rows.length, linked: new Set(rows.flatMap(page => page.applicability?.requires ?? [])), missing: rows.filter((page) => !contextMetadata(page.applicability)) as LegacyRow[] };
   }
   const db = store.connect();
   try {
@@ -67,7 +75,7 @@ function catalog(store: Store) {
         "SELECT slug,title,page_type,status,content_hash,created_at FROM pages WHERE slug IN (SELECT value FROM json_each(?)) ORDER BY slug",
       )
       .all(JSON.stringify(directory.legacy.map((item) => item.slug))) as unknown as LegacyRow[];
-    return { total: directory.indexed + directory.legacy.length, missing };
+    return { total: directory.indexed + directory.legacy.length, linked: new Set(directory.links.flatMap(([, to]) => to)), missing };
   } finally {
     store.release(db);
   }
@@ -103,7 +111,7 @@ export function contextIndexStatus(
 }
 
 export function indexSchedule(store: Store, options: IndexOptions) {
-  const { missing } = catalog(store);
+  const { missing, linked } = catalog(store);
   const unresolved = backlog(store, "applicability");
   const matched = new Set(missing.map((item) => item.slug));
   if (!options.preview)
@@ -117,7 +125,7 @@ export function indexSchedule(store: Store, options: IndexOptions) {
   const candidates = missing.filter((row) => !specific || options.pages!.includes(row.slug));
   const ready = candidates.filter((page) => {
     const item = unresolved.get(page.slug);
-    return specific || !item?.retryAt || item.pageHash !== page.content_hash || Date.parse(item.retryAt) <= Date.now();
+    return specific || !item?.retryAt || item.pageHash !== page.content_hash || (!item.waitingForEvidence && Date.parse(item.retryAt) <= Date.now());
   });
   const cursor = specific ? "" : (store.getState("context-index.cursor") ?? "");
   const rotating = [...ready.filter((page) => page.slug > cursor), ...ready.filter((page) => page.slug <= cursor)];
@@ -125,7 +133,7 @@ export function indexSchedule(store: Store, options: IndexOptions) {
   const slots = limit === 1 ? Number(priorityTurn) : Math.ceil(limit / 2);
   const demand = contextIndexDemand(store).scores;
   const score = (row: LegacyRow) =>
-    (demand.get(row.slug) ?? 0) +
+    (demand.get(row.slug) ?? 0) + (linked.has(row.slug) ? 100 : 0) +
     (["procedure", "decision", "checklist"].includes(row.page_type) || row.status === "disputed" ? 50 : 0);
   const priority = specific
     ? []

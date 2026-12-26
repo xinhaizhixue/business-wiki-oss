@@ -12,7 +12,7 @@ import { ValidationError, validateWithSchema } from "./validation.js";
 import { isUpdatePreempted } from "./update-intent.js";
 
 type ObjectValue = Record<string, unknown>;
-export type OutcomeStatus = "helped" | "adopted" | "not_helped" | "unknown";
+export type OutcomeStatus = "helped" | "partial" | "adopted" | "not_helped" | "misled" | "unknown";
 export interface OutcomeEvidence {
   kind: "adoption" | "verification" | "contradiction";
   page_slug: string;
@@ -65,7 +65,14 @@ export function parseOutcomeTranscript(content: string, baseOffset = 0): Transcr
     const timestamp = string(value.timestamp);
     let part = 0;
     const add = (role: TranscriptRecord["role"], text: string) => {
-      if (text.trim()) records.push({ id: `byte:${offset}:${part++}`, role, timestamp, text: redactEvidence(text).slice(0, 64_000) });
+      if (!text.trim()) return;
+      // Historical JSON responses placed trace_id after a potentially long
+      // context. Keep both ends, never joining separated quotations.
+      const safe = redactEvidence(text);
+      const clipped = safe.length > 64_000;
+      records.push({ id: `byte:${offset}:${part++}`, role, timestamp,
+        text: clipped ? safe.slice(0, 48_000) + EVIDENCE_GAP + safe.slice(-16_000 + EVIDENCE_GAP.length) : safe,
+        ...(clipped ? { truncated: true } : {}) });
     };
     if (row.type === "function_call" || row.type === "custom_tool_call") add("tool_call", `${string(row.name)}\n${string(row.arguments || row.input)}`);
     else if (row.type === "function_call_output" || row.type === "custom_tool_call_output") add("tool_result", typeof row.output === "string" ? row.output : JSON.stringify(row.output ?? ""));
@@ -90,7 +97,8 @@ export function parseOutcomeTranscript(content: string, baseOffset = 0): Transcr
 }
 
 /** Only owner-controlled regular files in existing capture/workspace roots may be read. */
-export function readOutcomeTranscript(config: BusinessWikiConfig, path: string, maxBytes = 4 * 1024 * 1024, expectedSession?: string): TranscriptRecord[] {
+export function readOutcomeTranscript(config: BusinessWikiConfig, path: string, maxBytes = 4 * 1024 * 1024,
+  expectedSession?: string, scan?: { before: number }): TranscriptRecord[] {
   const absolute = resolve(path);
   const real = realpathSync(absolute);
   const roots = [config._workspace_root, join(homedir(), ".codex", "sessions"), join(homedir(), ".claude", "projects"), join(homedir(), ".trae"), join(homedir(), ".traex")];
@@ -112,12 +120,18 @@ export function readOutcomeTranscript(config: BusinessWikiConfig, path: string, 
       const session = row.type === "session_meta" ? string(object(row.payload).id) : string(row.sessionId || row.session_id);
       if (expectedSession && session && session !== expectedSession) throw new Error("transcript belongs to a different session");
     }
-    const size = Math.min(opened.size, maxBytes);
-    const start = Math.max(0, opened.size - size);
+    const end = scan && scan.before > 0 ? Math.min(opened.size, scan.before) : opened.size;
+    const size = Math.min(end, maxBytes);
+    const start = end - size;
+    // Resume into older records, overlapping the boundary for split JSONL
+    // lines. Never splice disconnected windows into one evidence packet.
+    if (scan) scan.before = start ? start + Math.floor(size / 8) : 0;
     const bytes = Buffer.alloc(size);
     const read = readSync(descriptor, bytes, 0, size, start);
     const first = start ? bytes.indexOf(10) + 1 : 0;
-    return parseOutcomeTranscript(bytes.subarray(first, read).toString("utf8"), start + first);
+    const last = end < opened.size ? bytes.lastIndexOf(10) + 1 : read;
+    if ((start && !first) || last <= first) return [];
+    return parseOutcomeTranscript(bytes.subarray(first, last).toString("utf8"), start + first);
   } finally { closeSync(descriptor); }
 }
 
@@ -195,9 +209,17 @@ export function validateOutcome(value: ObjectValue, packet: OutcomePacket): void
     if (["verification", "contradiction"].includes(item.kind) && !["user", "tool_result"].includes(record.role)) throw new Error("an assistant self-report cannot verify an outcome");
   }
   const adopted = pages.length > 0 && pages.every(slug => evidence.some(item => item.kind === "adoption" && item.page_slug === slug));
-  if (["helped", "adopted"].includes(string(value.status)) && !adopted) throw new Error("positive outcome lacks adoption evidence");
-  if (value.status === "helped" && !evidence.some(item => item.kind === "verification")) throw new Error("helpful outcome lacks independent result evidence");
-  if (value.status === "not_helped" && !evidence.some(item => item.kind === "contradiction")) throw new Error("negative outcome lacks a related contradiction");
+  const status = string(value.status);
+  if (["helped", "partial", "adopted", "misled"].includes(status) && !adopted) throw new Error("positive outcome lacks adoption evidence");
+  const order = new Map(packet.subsequent.map((record, i) => [record.id, i]));
+  const confirmed = (slug: string, kind: OutcomeEvidence["kind"]) => evidence.some(result =>
+    result.page_slug === slug && result.kind === kind && evidence.some(use =>
+      use.page_slug === slug && use.kind === "adoption" && order.get(use.record_id)! < order.get(result.record_id)!));
+  if (["helped", "partial"].includes(status) && (!pages.every(slug => confirmed(slug, "verification")) ||
+      evidence.some(item => item.kind === "contradiction"))) throw new Error("helpful outcome lacks independent result evidence for each use or contains a contradiction");
+  if (status === "misled" && !pages.every(slug => confirmed(slug, "contradiction"))) throw new Error("misleading outcome requires a contradiction after adoption");
+  if (status === "not_helped" && (!pages.length || !pages.every(slug => evidence.some(item => item.kind === "contradiction" && item.page_slug === slug)))) throw new Error("negative outcome lacks a related contradiction");
+  if (status === "unknown" && (pages.length || evidence.length)) throw new Error("unknown outcome cannot attribute a page");
 }
 
 export function queryOutcomes(store: Store, since: string): Map<string, QueryOutcome> {
@@ -273,52 +295,64 @@ export async function assessKnowledgeUse(store: Store, options: { runner?: Agent
   if (!options.force && Number.isFinite(last) && Date.now() - last < 300_000) return { assessed: 0, reason: "interval-not-due" };
   const limit = Math.max(1, Math.min(6, options.limit ?? Number(settings.batch_size ?? 2)));
   const since = new Date(Date.now() - 30 * 86_400_000).toISOString();
-  const database = store.connect();
-  let queries: ObjectValue[];
-  let events: ObjectValue[];
-  let previous: Map<string, string>;
-  try {
-    queries = database.prepare("SELECT * FROM query_log WHERE created_at>=? AND cwd!='' ORDER BY created_at DESC LIMIT 1000").all(since) as ObjectValue[];
-    events = database.prepare("SELECT id,session_id,cwd,payload_json,created_at FROM events WHERE event_type IN ('Stop','SessionEnd') AND created_at>=? ORDER BY created_at DESC LIMIT 100").all(since) as ObjectValue[];
-    previous = new Map((database.prepare("SELECT query_id,input_hash FROM query_outcomes").all() as ObjectValue[]).map(row => [String(row.query_id), String(row.input_hash)]));
-  } finally { database.close(); }
-  if (!queries.length || !events.length) return { assessed: 0, reason: "awaiting-session-evidence" };
-  store.setState("knowledge-value.last-run", new Date().toISOString());
-  const cache = new Map<string, TranscriptRecord[]>();
   const candidates = new Map<string, { packet: OutcomePacket; eventId: string; hash: string }>();
-  const queriesById = new Map(queries.map(query => [String(query.id), query]));
+  const rotation = object(parse(store.getState("knowledge-value.scan")));
+  const windows = object(rotation.windows);
   let unavailable = 0;
-  const sessions = new Set<string>();
-  // Read each of at most twenty recent sessions once, rather than rescanning
-  // every transcript for each of the potentially thousands of query receipts.
-  for (const event of events) {
-    const sessionKey = `${String(event.session_id)}:${String(event.cwd)}`;
-    if (sessions.has(sessionKey)) continue;
-    if (sessions.size >= 20) break;
-    sessions.add(sessionKey);
-    const payload = object(parse(event.payload_json));
-    const path = string(payload.transcript_path) || (payload._business_wiki_agent === "codex" ? codexTranscript(String(event.session_id), String(event.created_at)) : null);
-    if (!path) continue;
-    if (!cache.has(path)) {
-      try { cache.set(path, readOutcomeTranscript(store.config, path, 4 * 1024 * 1024, String(event.session_id))); }
-      catch { cache.set(path, []); unavailable += 1; }
+  const database = store.connect();
+  try {
+    // Narrow to sessions which can have a receipt before bounding the work.
+    // Fetch payloads only for the selected stops, not every captured event.
+    const events = database.prepare(`WITH eligible AS (
+        SELECT rowid seq, row_number() OVER (PARTITION BY session_id,cwd ORDER BY created_at DESC,rowid DESC) position
+        FROM events WHERE event_type IN ('Stop','SessionEnd') AND created_at>=? AND (
+          session_id IN (SELECT session_id FROM query_log WHERE created_at>=? AND session_id!='' AND frontend!='ui')
+          OR cwd IN (SELECT cwd FROM query_log WHERE created_at>=? AND cwd!='' AND session_id='' AND frontend!='ui'))
+      )
+      SELECT seq,id,session_id,cwd,payload_json,created_at FROM eligible JOIN events ON events.rowid=seq
+      WHERE position=1 ORDER BY (seq>=?),seq DESC LIMIT 10`)
+      .all(since, since, since, Number(rotation.before) || 0) as ObjectValue[];
+    if (!events.length) return { assessed: 0, reason: "awaiting-session-evidence" };
+    const lookup = database.prepare(`SELECT q.id,q.session_id,q.agent,q.cwd,q.created_at,q.query,q.context_json,q.result_slugs_json,o.input_hash,o.event_id
+      FROM query_log q LEFT JOIN query_outcomes o ON o.query_id=q.id
+      WHERE q.id IN (SELECT value FROM json_each(?)) AND q.created_at>=? AND q.created_at<=?
+        AND q.cwd!='' AND q.frontend!='ui'`);
+    for (const event of events) {
+      const payload = object(parse(event.payload_json));
+      const session = String(event.session_id ?? "");
+      const path = string(payload.transcript_path) || (payload._business_wiki_agent === "codex" ? codexTranscript(session, String(event.created_at)) : null);
+      if (!path) continue;
+      const key = sha256(stableJson([session, path, event.cwd])).slice(0, 24);
+      const scan = { before: Number(windows[key]) || 0 };
+      const olderWindow = scan.before > 0;
+      let records: TranscriptRecord[];
+      try { records = readOutcomeTranscript(store.config, path, 4 * 1024 * 1024, session, scan); }
+      catch { unavailable++; continue; }
+      delete windows[key];
+      if (scan.before) windows[key] = scan.before;
+      const ids = new Set(records.filter(record => record.role === "tool_result" && /Trace:|trace_id/i.test(record.text))
+        .flatMap(record => record.text.match(/query-[a-f0-9]{20,40}/g) ?? []));
+      if (!ids.size) continue;
+      for (const query of lookup.iterate(JSON.stringify([...ids]), since, String(event.created_at))) {
+        const id = String(query.id);
+        if (candidates.has(id) || query.event_id === event.id) continue;
+        if (query.session_id ? query.session_id !== session : query.cwd !== event.cwd) continue;
+        if (query.agent && query.agent !== payload._business_wiki_agent) continue;
+        const context = object(parse(query.context_json));
+        // A rank or reference alone does not establish delivery.
+        const selected = [...new Set([...(context.receipt_version === 2 ? strings(context.shown_pages) :
+          strings(parse(query.result_slugs_json))), ...strings(context.delivered)])];
+        const packet = outcomePacket({ id, query: String(query.query), pages: selected, createdAt: String(query.created_at) }, records, String(event.created_at));
+        if (!packet) continue;
+        // A cut through a task cannot disprove earlier, more complete evidence.
+        if (olderWindow && packet.subsequent.at(-1)?.role !== "user") continue;
+        const hash = sha256(stableJson(packet));
+        if (query.input_hash !== hash) candidates.set(id, { packet, eventId: String(event.id), hash });
+      }
     }
-    const records = cache.get(path)!;
-    const ids = new Set(records.filter(record => record.role === "tool_result" && /Trace:|trace_id/i.test(record.text))
-      .flatMap(record => record.text.match(/query-[a-f0-9]{20,40}/g) ?? []));
-    for (const id of ids) {
-      const query = queriesById.get(id);
-      if (!query || candidates.has(id) || Date.parse(String(event.created_at)) < Date.parse(String(query.created_at))) continue;
-      if (query.session_id ? query.session_id !== event.session_id : query.cwd !== event.cwd) continue;
-      if (query.agent && query.agent !== payload._business_wiki_agent) continue;
-      const context = parse(query.context_json) as ObjectValue | null;
-      const selected = [...new Set([...strings(parse(query.result_slugs_json)), ...strings(context?.delivered)])];
-      const packet = outcomePacket({ id, query: String(query.query), pages: selected, createdAt: String(query.created_at) }, records, String(event.created_at));
-      if (!packet) continue;
-      const hash = sha256(stableJson(packet));
-      if (previous.get(id) !== hash) candidates.set(id, { packet, eventId: String(event.id), hash });
-    }
-  }
+    store.setState("knowledge-value.scan", JSON.stringify({ before: events.at(-1)!.seq, windows: Object.fromEntries(Object.entries(windows).slice(-128)) }));
+  } finally { database.close(); }
+  store.setState("knowledge-value.last-run", new Date().toISOString());
   // Rotate bounded scans so older receipts also get a turn under continuous use.
   const cursor = store.getState("knowledge-value.cursor") ?? "";
   const ids = [...candidates.keys()].sort();

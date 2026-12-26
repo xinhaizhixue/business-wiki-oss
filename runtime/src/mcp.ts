@@ -1,3 +1,4 @@
+import { readerPage } from "./corrections.js";
 import { VERSION } from "./version.js";
 import { assertLocalInstance, assertLocalTarget } from "./local-instance.js";
 import { createInterface } from "node:readline";
@@ -24,10 +25,12 @@ interface McpContent {
   text: string;
 }
 
-function textResult(value: unknown): { content: McpContent[]; structuredContent?: Record<string, unknown> } {
+function textResult(value: unknown, compact = false): { content: McpContent[]; structuredContent?: Record<string, unknown> } {
   const rendered = typeof value === "string" ? value : value && typeof value === "object" && "markdown" in value && typeof value.markdown === "string" ? value.markdown : JSON.stringify(value, null, 2);
   if (value && typeof value === "object" && !Array.isArray(value)) {
-    return { content: [{ type: "text", text: rendered }], structuredContent: value as Record<string, unknown> };
+    const structuredContent = compact && "markdown" in value && typeof value.markdown === "string"
+      ? queryOutput(value as { markdown: string }, true) : value as Record<string, unknown>;
+    return { content: [{ type: "text", text: rendered }], structuredContent };
   }
   return { content: [{ type: "text", text: rendered }] };
 }
@@ -133,6 +136,8 @@ function tools(allowWrites: boolean): Array<Record<string, unknown>> {
     description: "Verify original citations within the current query/filter boundary. Prefer a returned passage_id or fingerprint-bound offset/end_offset to materialize exact text without copying it. Semantic support still needs review.",
     inputSchema: { type: "object", required: ["query", "citations"], additionalProperties: false,
       properties: { query: { type: "string", maxLength: 4000 }, filters: { type: "object" }, limit: { type: "integer", minimum: 1, maximum: 30 }, generation_id: { type: "string" },
+        cwd: { type: "string" }, mode: { type: "string" },
+        subjects: { type: "array", items: { type: "string" } }, actions: { type: "array", items: { type: "string" } },
         citations: { type: "array", minItems: 1, maxItems: 100,
           items: { type: "object", required: ["source_id"], additionalProperties: false,
             anyOf: [{ required: ["quote"] }, { required: ["passage_id"] }, { required: ["offset", "end_offset", "content_fingerprint"] }],
@@ -171,10 +176,10 @@ async function callTool(store: Store, name: string, args: Record<string, unknown
       ...validated, record: false, structured: true, frontend: "ts-mcp",
       cwd: typeof args.cwd === "string" ? args.cwd : store.config._workspace_root,
     };
-    return queryOutput(brief ? buildBrief(store, query, read) : buildSearchContext(store, query, read), validated.compact === true);
+    return brief ? buildBrief(store, query, read) : buildSearchContext(store, query, read);
   }
   if (name === "business_wiki_get_page") {
-    const page = store.pageRecordsBySlugs([String(args.slug ?? "")]).get(String(args.slug ?? ""));
+    const page = readerPage(store, String(args.slug ?? ""));
     if (!page) throw new Error("unknown Business Wiki page");
     return page;
   }
@@ -215,7 +220,8 @@ async function handle(store: Store, request: JsonRpcRequest, allowWrites: boolea
     if (!args || typeof args !== "object" || Array.isArray(args)) {
       throw new Error("tool arguments must be an object");
     }
-    return textResult(await callTool(store, name, args as Record<string, unknown>, allowWrites));
+    const compact = ["business_wiki_search", "business_wiki_brief"].includes(name) && (args as Record<string, unknown>).compact === true;
+    return textResult(await callTool(store, name, args as Record<string, unknown>, allowWrites), compact);
   }
   if (method === "resources/list") {
     return {
@@ -232,7 +238,8 @@ async function handle(store: Store, request: JsonRpcRequest, allowWrites: boolea
     // Existing local page references remain valid within this selected instance.
     const match = /^business-wiki(?:-oss)?:\/\/page\/(.+)$/.exec(uri);
     if (!match?.[1]) throw new Error("unsupported Business Wiki resource URI");
-    const page = store.currentPages().get(decodeURIComponent(match[1]));
+    const slug = decodeURIComponent(match[1]);
+    const page = readerPage(store, slug);
     if (!page) throw new Error("unknown Business Wiki page resource");
     return { contents: [{ uri, mimeType: "application/json", text: JSON.stringify(page, null, 2) }] };
   }

@@ -20,7 +20,7 @@ const codes = new Set([
   "needs-evidence", "review-concern", "invalid-audit-output", "review-unavailable", "unit-over-budget",
   "coherence-over-budget", "missing-cited-evidence", "candidate-exceeds-prompt-budget", "needs-split",
   "retry-pending", "index-current", "review-needs-split", "review-not-accepted", "validation-rejected",
-  "conflict", "needs-input", "no-change", "noop", "provisional", "publish", "disputed", "quarantine",
+  "conflict", "needs-input", "awaiting-session-evidence", "no-new-linked-evidence", "no-change", "noop", "provisional", "publish", "disputed", "quarantine",
 ]);
 function code(value: unknown): string | undefined {
   if (value == null) return undefined;
@@ -112,7 +112,7 @@ function audit(input: unknown) {
       keys_omitted: Math.max(0, slugs.length - 24) + Math.max(0, attempted.length - 24),
     },
     backlog: {
-      ...counters(backlog, "pending"),
+      ...counters(backlog, "pending waiting_for_evidence oldest_wait_seconds"),
       oldest_at: typeof oldest === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?(?:Z|[+-]\d\d:\d\d)$/.test(oldest) ? oldest : undefined,
     },
     segment: entry.segment ? {
@@ -141,7 +141,7 @@ export function workerReceipt(result: Row) {
   const health = list(result.health);
   const connectors = list(result.connectors);
   const failures: Record<string, string> = {};
-  for (const name of ["pointer_reconciliation", "root_reconciliation", "source_discovery", "knowledge_value",
+  for (const name of ["pointer_reconciliation", "root_reconciliation", "source_discovery", "knowledge_value", "learning",
     "event_triage", "knowledge_navigation", "generation_history", "claim_freshness", "semantic_index"]) {
     const kind = errorKind(row(result[name]).error);
     if (kind) failures[name] = kind;
@@ -162,6 +162,8 @@ export function workerReceipt(result: Row) {
     // At most two semantic/deep checks plus structural checks before and after publication.
     health: health.slice(0, 8).map(audit),
     health_omitted: Math.max(0, health.length - 8),
+    learning: result.learning ? counters(result.learning, "groups checked verified") : undefined,
+    knowledge_value: result.knowledge_value ? state(result.knowledge_value, "assessed rejected unavailable_transcripts") : undefined,
     context_index: result.context_index ? indexSummary(result.context_index) : undefined,
     lark_collector: result.lark_collector ? state(result.lark_collector, "new_sources connected_accounts accounts_remaining progress_made retry alert_required") : undefined,
     connectors: { runs: connectors.length, errors: connectors.reduce<number>((n, c) => n + list(row(c).errors).length, 0) },

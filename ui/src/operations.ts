@@ -63,8 +63,9 @@ export interface Health {
 }
 interface Debt {
   pending?: number;
+  waiting_for_evidence?: number;
   oldest_at?: string;
-  next?: Array<{ slug: string; reason: string; retry_at?: string | null; completed?: number; total?: number; finding?: string; awaiting_evidence?: number }>;
+  next?: Array<{ slug: string; reason: string; retry_at?: string | null; resume_on?: string; completed?: number; total?: number; finding?: string; awaiting_evidence?: number }>;
   days?: Array<{ day: string; added: number; completed: number; failed: number; last_pending: number }>;
 }
 export interface Maintenance {
@@ -284,15 +285,15 @@ export function healthSections(health: Health, maintenance: Maintenance = {}, qu
   const pendingRows = (label: string, debt?: Debt) => {
     if (!debt?.pending) return "";
     const sample = debt.next ?? [];
-    const hint = sample.length < debt.pending ? `<p class="op-note">这里展示其中 ${count(sample.length)} 页。后台会继续处理其余页面。</p>` : "";
+    const hint = sample.length < debt.pending ? `<p class="op-note">这里展示其中 ${count(sample.length)} 页。其余记录仍保留在队列中。</p>` : "";
     const rows = sample.map((row) => `<div class="record-debt">
       <button type="button" class="text-button" data-slug="${esc(row.slug)}">${esc(row.slug)}</button>
-      <span>${esc(reviewState(row, Boolean(row.retry_at)) + retryWindow(row.retry_at))}</span>
+      <span>${esc(reviewState(row, Boolean(row.retry_at) || row.resume_on === "evidence-change") + (row.resume_on === "evidence-change" ? " · 等待页面或引用依据更新" : retryWindow(row.retry_at)))}</span>
       ${row.finding ? `<small>复核意见　${esc(row.finding)}</small>` : ""}
     </div>`).join("");
-    return `<details class="queue-details"><summary>${label} · ${count(debt.pending)} 页待处理　最早登记于 ${dateLabel(debt.oldest_at)}</summary>${hint}${rows}</details>`;
+    return `<details class="queue-details"><summary>${label} · ${count(debt.pending)} 页待处理${debt.waiting_for_evidence ? "，其中 " + count(debt.waiting_for_evidence) + " 页等待补充依据" : ""}　最早登记于 ${dateLabel(debt.oldest_at)}</summary>${hint}${rows}</details>`;
   };
-  const banner = `<article class="health-banner ${signal.tone === "warn" ? "warning" : ""}"><div class="health-orb">${signal.tone === "good" ? "✓" : signal.tone === "work" ? "◷" : "!"}</div><div><strong>${esc(signal.title)}</strong><p>${esc(signal.body)}</p></div></article><article class="health-stat"><span>待整理</span><strong>${count(pending)}</strong><small>排队和处理中</small></article><article class="health-stat"><span>后台调度</span><strong>${health.scheduler?.healthy ? "正常" : health.scheduler?.loaded ? "待检查" : "未就绪"}</strong><small>${esc(providerLine(b))}</small></article>`;
+  const banner = `<article class="health-banner ${signal.tone === "warn" ? "warning" : ""}"><div class="health-orb">${signal.tone === "good" ? "✓" : signal.tone === "work" ? "◷" : "!"}</div><div><strong>${esc(signal.title)}</strong><p>${esc(signal.body)}</p></div></article><article class="health-stat"><span>待整理</span><strong>${count(pending)}</strong><small>排队和处理中</small></article><article class="health-stat"><span>后台调度</span><strong>${health.scheduler?.platform === "manual" ? "手动整理" : health.scheduler?.healthy ? "正常" : health.scheduler?.loaded ? "待检查" : "未就绪"}</strong><small>${esc(providerLine(b))}</small></article>`;
   const details = `<section class="panel"><div class="panel-heading"><h3>${esc(providerLine(b))}</h3><span class="muted">${b.fallback_allowed ? "允许换用备用工具" : "故障时保留任务"}</span></div>
     <div class="op-grid">
       ${metric("最近使用", toolLabel(b.last_provider), dateLabel(b.last_attempt_at))}

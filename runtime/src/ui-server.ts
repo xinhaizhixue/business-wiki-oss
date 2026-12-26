@@ -1,3 +1,5 @@
+import { readerPage } from "./corrections.js";
+import { proposeCorrection } from "./sources.js";
 import { PAGE_FRESHNESS_SQL } from "./page-evidence.js";
 import { VERSION } from "./version.js";
 import { storageFootprint } from "./storage-footprint.js";
@@ -217,13 +219,24 @@ function overview(config: BusinessWikiConfig, store: Store): Record<string, unkn
   const pending = ["sources.queued", "sources.processing", "events.queued", "events.processing"].reduce((sum, key) => sum + Number(queue[key] ?? 0), 0);
   const database = store.connect();
   let typeRows: Row[] = [];
+  let helped: Row | undefined;
+  let attention: Row | undefined;
   try {
     typeRows = database.prepare("SELECT page_type,COUNT(*) count FROM pages GROUP BY page_type ORDER BY count DESC,page_type").all() as Row[];
+    attention = database.prepare("SELECT slug,title,status FROM pages WHERE status='disputed' ORDER BY updated_at DESC LIMIT 1").get();
+    if (database.prepare("SELECT 1 FROM sqlite_master WHERE name='query_outcomes'").get()) {
+      helped = database.prepare(`SELECT p.slug,p.title,o.evaluated_at FROM query_outcomes o JOIN query_log q ON q.id=o.query_id
+        JOIN generation_page_map m ON m.generation_id=q.generation_id AND m.slug=json_extract(o.page_slugs_json,'$[0]')
+        JOIN pages p ON p.slug=m.slug AND p.content_hash=m.content_hash
+        WHERE o.status='helped' AND json_valid(o.page_slugs_json) AND o.evaluated_at>=?
+        AND NOT EXISTS(SELECT 1 FROM query_feedback f WHERE f.query_id=q.id AND f.source!='hook-auto' AND f.rating!='useful')
+        ORDER BY o.evaluated_at DESC LIMIT 1`).get(new Date(Date.now() - 7 * 86400000).toISOString());
+    }
   } finally {
     database.close();
   }
   const recent = pagesPayload(store, null, 12, 0) as { pages: unknown[] };
-  return { version: VERSION, version_label: VERSION, workspace: { name: config.workspace?.name ?? "我的知识空间", root: config._workspace_root }, stats, metrics: { pages: Number(stats.pages ?? 0), sources: Number(stats.sources ?? 0), pending, claims: Number(stats.claims ?? 0) }, queue, generation: generation(store, String(stats.current_generation ?? "") || null), recent_pages: recent.pages, categories: typeRows.map((row) => ({ key: String(row.page_type ?? ""), label: kindLabel(String(row.page_type ?? "")).label, count: Number(row.count ?? 0) })), health: health(config, store) };
+  return { helped, attention, version: VERSION, version_label: VERSION, workspace: { name: config.workspace?.name ?? "我的知识空间", root: config._workspace_root }, stats, metrics: { pages: Number(stats.pages ?? 0), sources: Number(stats.sources ?? 0), pending, claims: Number(stats.claims ?? 0) }, queue, generation: generation(store, String(stats.current_generation ?? "") || null), recent_pages: recent.pages, categories: typeRows.map((row) => ({ key: String(row.page_type ?? ""), label: kindLabel(String(row.page_type ?? "")).label, count: Number(row.count ?? 0) })), health: health(config, store) };
 }
 
 function management(config: BusinessWikiConfig, store: Store): Record<string, unknown> {
@@ -342,7 +355,7 @@ function searchPayload(store: Store,args:Record<string,unknown>): Record<string,
       status_label:statusLabel(String(row?.status ?? "")),preview:source.snippet,has_full_text:Boolean(row?.has_text),
       ...sourcePresentation({kind,original_uri:source.original_uri,metadata:jsonObject(row?.metadata_json),origins:[]})};
   });
-  return {query:result.query,pages,sources,total:pages.length+sources.length,duration_ms:result.timings_ms.total,
+  return {query:result.query,pages,sources,comparison:result.comparison,total:pages.length+sources.length,duration_ms:result.timings_ms.total,
     trace_id:result.trace_id,query_plan:result.query_plan,generation:result.current_generation,task_context:result.task_context,filters:result.filters};
 }
 
@@ -356,20 +369,26 @@ function readDetail(store:Store,url:URL,read:(view:Store)=>Record<string,unknown
 }
 
 function pagePayload(store: Store, slug: string): Record<string, unknown> {
-  const page = store.wikiPage(slug);
+  const page = readerPage(store, slug);
   if (!page) throw new Error("knowledge page not found");
   const citations = pageCitations(page);
   const ids = [...new Set(citations.sources.map(source => source.source_id))];
   const usage = new Map<string, Set<string>>();
   for (const [key, roles] of citations.usage) { const id = key.split("\u0000")[0]!; usage.set(id, new Set([...(usage.get(id) ?? []), ...roles])); }
   const evidence = store.evidenceRecords(ids).map((item) => { const presentation = sourcePresentation(item); const { text, observations: _observations, origins: _origins, metadata: _metadata, ...safe } = item; return { ...safe, ...presentation, usage_roles: [...(usage.get(item.id) ?? ["supplementary"])], preview: text.slice(0, 700), kind_label: kindLabel(item.kind), status_label: statusLabel("") }; });
-  const details=store.pageRecordsBySlugs([slug]).get(slug);
   const related=new Map<string,string>();
-  const { applicability, claims, incomplete } = citations;
+  let corrections: Row[] = [];
+  const { applicability, incomplete } = citations;
+  const claims = citations.claims.map((item, i) => ({ ...page.claims[i], ...item }));
   for (const [field,values] of Object.entries({requires:applicability?.requires,supersedes:applicability?.supersedes,conflicts:applicability?.conflicts}))
     for(const id of values ?? []) related.set(id,field);
   const db=store.connect();
   try {
+    const cited = new Set(claims.flatMap(c => c.evidence.map(r => r.source_id)));
+    corrections = db.prepare(`SELECT id,status,created_at FROM sources WHERE kind='correction'
+      AND original_uri LIKE 'memory://content/%' AND json_valid(metadata_json)
+      AND json_extract(metadata_json,'$.correction.slug')=? ORDER BY created_at DESC LIMIT 4`)
+      .all(slug).map(item => ({ ...item, cited: Number(cited.has(String(item.id))) }));
     if (db.prepare("PRAGMA table_info(pages)").all().some(row=>row.name==="applicability_json")) {
       for(const row of db.prepare(`SELECT p.slug FROM pages p WHERE p.applicability_json IS NOT NULL AND
         EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(p.applicability_json) THEN p.applicability_json ELSE '{}' END,'$.supersedes') j WHERE j.value=?)`).all(slug)) related.set(String(row.slug),"successor");
@@ -378,9 +397,9 @@ function pagePayload(store: Store, slug: string): Record<string, unknown> {
   const links=[...store.pageRecordsBySlugs(related.keys()).values()].map(other=>({slug:other.slug,title:other.title,updated_at:other.updated_at,
     status:other.status,freshness:other.freshness,freshness_requires_review:other.freshness_requires_review,validity_scope:other.validity_scope,relation:related.get(other.slug)}));
   return {page:{...pageCard(page),aliases:page.aliases,body:page.body,claims,links:page.links,
-    content_hash:page.content_hash,generation_id:store.getState("current_generation"),applicability,
+    corrections,content_hash:page.content_hash,generation_id:store.getState("current_generation"),applicability,review:page.review,
     ...(incomplete ? { incomplete_citations: true } : {}),
-    freshness:details?.freshness ?? "unknown",freshness_requires_review:details?.freshness_requires_review,retention:page.retention,retention_until:page.retention_until,related:links,revision:revisionHint(store,page)},evidence};
+    freshness:page.freshness ?? "unknown",freshness_requires_review:page.freshness_requires_review,retention:page.retention,retention_until:page.retention_until,related:links,revision:revisionHint(store,page)},evidence};
 }
 
 function sourcePayload(store: Store, id: string, offset = 0, position: string | null = null): Record<string, unknown> {
@@ -896,7 +915,12 @@ export async function serveUi(options: { host?: string; port?: number; strictPor
           sendJson(response,recordInteraction(store,String(body.query_id ?? ""),String(body.kind ?? ""),String(body.target ?? ""),"ui"));
           return;
         }
-        if (url.pathname === "/api/feedback") { const body = JSON.parse((await requestBody(request, 16_384)).toString("utf8")) as Record<string, unknown>; sendJson(response, store.recordFeedback(String(body.query_id ?? ""), String(body.rating ?? ""), String(body.note ?? ""), "ui")); return; }
+        if (url.pathname === "/api/feedback") {
+          const body = JSON.parse((await requestBody(request, 16_384)).toString("utf8")) as Record<string, unknown>;
+          if (request.headers["x-business-wiki-oss-target"] !== undefined && !verifyTarget()) return;
+          sendJson(response, store.recordFeedback(String(body.query_id ?? ""), String(body.rating ?? ""), String(body.note ?? ""), "ui"));
+          return;
+        }
         if (url.pathname === "/api/exchange/export") {
           const body = jsonObject((await requestBody(request,65_536)).toString("utf8"));
           if(!verifyTarget()) return;
@@ -930,6 +954,14 @@ export async function serveUi(options: { host?: string; port?: number; strictPor
             previewed.delete(identity+plan);
             sendJson(response,result);
           }
+          return;
+        }
+        if (url.pathname === "/api/manage/correct") {
+          const body = JSON.parse((await requestBody(request, 2_100_000)).toString("utf8")) as Record<string, unknown>;
+          if (!verifyTarget()) return;
+          if (typeof body.text !== "string" || typeof body.content_hash !== "string" || !body.content_hash || (body.claim !== undefined && typeof body.claim !== "number")) throw new Error("请填写纠正内容并核对页面版本。");
+          sendJson(response, { source: proposeCorrection(store, String(body.slug), body.text, body.content_hash,
+            body.claim === undefined ? undefined : Number(body.claim)), queue: store.queueCounts() });
           return;
         }
         if (url.pathname === "/api/manage/add-text") {

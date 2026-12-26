@@ -6,14 +6,14 @@ Use macOS or Linux with Node.js 22.17 or later and npm. Run as your regular user
 
 ## Choose one installation source
 
-**Public npm package.** Use the latest stable version of [business-wiki-oss](https://www.npmjs.com/package/business-wiki-oss). For a reproducible installation, replace `@latest` with the exact version, such as `@0.9.18`.
+**Public npm package.** Use the latest stable version of [business-wiki-oss](https://www.npmjs.com/package/business-wiki-oss). For a reproducible installation, replace `@latest` with the exact version, such as `@1.0.0`.
 
 ```sh
 npm install -g --ignore-scripts business-wiki-oss@latest --registry=https://registry.npmjs.org
 business-wiki-oss version
 ```
 
-**Reviewed archive.** Choose the npm tarball named `business-wiki-oss-0.9.18.tgz` from [the matching release](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v0.9.18) and set `VERIFIED_TARBALL` to the absolute path of the downloaded file. Compare its SHA-256 with a digest obtained through a trusted channel. Inspect the contents before running a new build. Use `shasum -a 256` on macOS or `sha256sum` on Linux.
+**Reviewed archive.** Choose the npm tarball named `business-wiki-oss-1.0.0.tgz` from [the matching release](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.0) and set `VERIFIED_TARBALL` to the absolute path of the downloaded file. Compare its SHA-256 with a digest obtained through a trusted channel. Inspect the contents before running a new build. Use `shasum -a 256` on macOS or `sha256sum` on Linux.
 
 ```sh
 tar -tzf "$VERIFIED_TARBALL"

@@ -10,6 +10,7 @@ export interface Progress<T = Record<string, unknown>> {
   updatedAt: string;
   retryAt: string | null;
   attempts: number;
+  waitingForEvidence?: boolean;
   data: T;
 }
 
@@ -22,6 +23,22 @@ export function backlog(store: Store, kind: Lane): Map<string, Omit<Progress, "d
   const db = store.connect();
   try {
     if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='maintenance_progress'").get()) return new Map();
+    // Do not spend periodic model calls on a completed but inconclusive
+    // review. Resume on a changed page or an updated record it actually cites.
+    // Keep time-based recovery for old instances without a current index.
+    const indexed = db.prepare("SELECT 1 FROM state WHERE key='page_evidence.generation' AND value=(SELECT value FROM state WHERE key='current_generation')").get();
+    const waiting = indexed ? new Map(db.prepare(`
+      SELECT m.slug, NOT EXISTS(SELECT 1 FROM page_evidence e WHERE e.slug=m.slug AND (
+          EXISTS(SELECT 1 FROM sources s WHERE s.id=e.source_id AND s.processed_at>m.updated_at)
+          OR EXISTS(SELECT 1 FROM source_origins o WHERE o.source_id=e.source_id AND o.observed_at>m.updated_at)
+          OR EXISTS(SELECT 1 FROM source_observations o WHERE o.source_id=e.source_id AND o.observed_at>m.updated_at)
+          OR EXISTS(SELECT 1 FROM plaintext_authorizations a WHERE a.source_id=e.source_id AND a.authorized_at>m.updated_at)
+        )) wait_for_change
+      FROM maintenance_progress m JOIN pages p ON p.slug=m.slug AND p.content_hash=m.page_hash
+      WHERE m.kind=? AND m.reason='needs-evidence' AND m.retry_at IS NOT NULL
+        AND (unixepoch(m.retry_at)-unixepoch(m.updated_at))>=21600
+        AND EXISTS(SELECT 1 FROM page_evidence e WHERE e.slug=m.slug)`)
+      .all(kind).map(row => [String(row.slug), Boolean(row.wait_for_change)])) : new Map<string, boolean>();
     const rows = db
       .prepare(
         `SELECT slug,page_hash,reason,first_at,updated_at,retry_at,attempts FROM maintenance_progress
@@ -36,7 +53,8 @@ export function backlog(store: Store, kind: Lane): Map<string, Omit<Progress, "d
           pageHash: String(r.page_hash),
           firstAt: String(r.first_at),
           updatedAt: String(r.updated_at),
-          retryAt: r.retry_at ? String(r.retry_at) : null,
+          retryAt: r.retry_at && waiting.get(String(r.slug)) !== false ? String(r.retry_at) : null,
+          ...(waiting.get(String(r.slug)) ? { waitingForEvidence: true } : {}),
           attempts: Number(r.attempts),
           reason: String(r.reason),
         },
@@ -126,14 +144,17 @@ export function progressSummary(store: Store, kind: Lane): Record<string, unknow
     return {
       pending: queue.length,
       oldest_at: oldest,
+      waiting_for_evidence: queue.filter(item => item.waitingForEvidence).length,
+      oldest_wait_seconds: oldest ? Math.max(0, Math.floor((Date.now() - Date.parse(oldest)) / 1000)) : null,
       reasons: Object.fromEntries(reasons),
-      next: preview.map(({ slug, reason, firstAt, retryAt, attempts, pageHash }) => {
+      next: preview.map(({ slug, reason, firstAt, retryAt, attempts, pageHash, waitingForEvidence }) => {
         const data = progressData(store, kind, slug) as Record<string, unknown> | null;
         return {
           slug,
           reason,
           first_at: firstAt,
-          retry_at: retryAt,
+          retry_at: waitingForEvidence ? null : retryAt,
+          resume_on: waitingForEvidence ? "evidence-change" : retryAt ? "retry-time" : "next-turn",
           attempts,
           page_hash: pageHash,
           completed: Array.isArray(data?.passed) ? data.passed.length : null,

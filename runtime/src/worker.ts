@@ -10,6 +10,8 @@ import { eventBatchReady, Pipeline } from "./pipeline.js";
 import { Publisher } from "./publisher.js";
 import { importEventSpool, pendingSpoolCount, writeEventRaw } from "./spool.js";
 import { contextIndexDemand, indexApplicability } from "./context-index.js";
+import { buildSearchContext } from "./intelligence.js";
+import { replayLearning } from "./learning.js";
 import { assessKnowledgeUse } from "./knowledge-outcomes.js";
 import { Store } from "./store.js";
 import { pendingSourceCoverage, reconcileSourceCoverage, sourceCoverageReport } from "./source-coverage.js";
@@ -213,11 +215,17 @@ export class Worker {
     const processSources = async (availableBy?: string) => {
       if (sourceItems >= sourceLimit) return false;
       throwIfUpdateRequested();
-      const coverageTurn = this.store.getState("worker.source-coverage-turn") !== "regular";
-      const preferred = coverageTurn ? pendingSourceCoverage(this.store).filter(item => item.status === "queued").map(item => item.source_id) : [];
-      const rows = this.store.claimSources(Math.min(2, sourceLimit - sourceItems), preferred, availableBy);
+      // Keep every other claim FIFO. When both kinds of expedited work
+      // are present, alternate a correction with a coverage retry.
+      const turn = this.store.getState("worker.source-coverage-turn") ?? "priority";
+      const priority = !turn.startsWith("regular");
+      const preferred = priority ? pendingSourceCoverage(this.store).filter(item => item.status === "queued").map(item => item.source_id) : [];
+      const expedite = priority && (turn !== "coverage" || !preferred.length);
+      const rows = this.store.claimSources(Math.min(2, sourceLimit - sourceItems), preferred, availableBy, expedite);
       if (!rows.length) return false;
-      this.store.setState("worker.source-coverage-turn", coverageTurn ? "regular" : "coverage");
+      const next = priority ? (expedite && rows[0]?.kind === "correction" ? "regular-before-coverage" : "regular")
+        : (turn === "regular-before-coverage" ? "coverage" : "priority");
+      this.store.setState("worker.source-coverage-turn", next);
       const result = await this.processSafely("sources", rows);
       (results.sources as JsonObject[]).push(result);
       published ||= Boolean(result.published);
@@ -332,6 +340,14 @@ export class Worker {
       source_coverage_lane: true, mode: "alternating-source-event", early_sources: earlySources, early_deferred: earlyDeferred };
     results.queue_progress = { source_items: sourceItems, event_items: eventItems, source_limit: sourceLimit, event_limit: eventLimit };
     if (Date.now() >= deadline) { results.timed_out = true; results.stop_reason = "max_run_seconds"; }
+    if (published && Date.now() + 5000 < deadline) {
+      try {
+        const offset = Number(this.store.getState("learning.offset")) || 0;
+        const { groups, checked, verified } = replayLearning(this.store, new Date(Date.now() - 30 * 86_400_000).toISOString(), buildSearchContext, 4, offset);
+        results.learning = { groups, checked, verified };
+        if (groups) this.store.setState("learning.offset", String((offset + 1) % groups));
+      } catch (error) { results.learning = { error: redactText(String(error)).slice(0, 500) }; }
+    }
     if (published && !results.timed_out && this.store.getState("knowledge-maintenance.navigation-enabled") === "1") {
       try { results.knowledge_navigation = await repairKnowledgeNavigation(this.store); }
       catch (error) { results.knowledge_navigation = { error: redactText(error instanceof Error ? error.message : String(error)).slice(0, 1000) }; }

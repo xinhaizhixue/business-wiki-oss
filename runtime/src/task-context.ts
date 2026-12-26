@@ -17,6 +17,8 @@ export interface TaskContext {
   id: string;
   generation: string | null;
   cwd_subject: string | null;
+  /** Direct targets only. Ambient workspace rules still participate in delivery. */
+  targets: string[];
   subjects: string[];
   project_choices?: string[];
   actions: string[];
@@ -213,7 +215,7 @@ function resolveTaskContext(store: Store, query: string, options: TaskContextOpt
       if (target === slug) return false;
       const replacement = bySlug.get(target)!;
       const relation = applicable.get(target)!;
-      return parent ? !excluded(relation) && allowedEnvironment(relation) : matches(replacement, relation);
+      return passesFilters(replacement) && (parent ? !excluded(relation) && allowedEnvironment(relation) : matches(replacement, relation));
     });
     if (replacements.length) {
       const verified = replacements.filter(target => verifiedForUse(bySlug.get(target)));
@@ -231,7 +233,8 @@ function resolveTaskContext(store: Store, query: string, options: TaskContextOpt
     if (existing) { if (parent && !existing.required_by.includes(parent)) existing.required_by.push(parent); return; }
     if (entries.size >= limit) { gap("dependency_limit", [slug], "Expand the remaining dependency before the affected operation."); return; }
     entries.set(slug, { page, reason: parent ? relation : "required", required_by: parent ? [parent] : [] });
-    if (!verifiedForUse(page)) gap("unverified_required_context", [slug], `status=${page.status}, freshness=${page.freshness_requires_review ? "code review pending" : page.freshness}`);
+    if (page.review?.kind === "pending_correction") gap("pending_correction", [slug], "A correction awaits review. Check the original evidence before relying on this revision.");
+    else if (!verifiedForUse(page)) gap("unverified_required_context", [slug], `status=${page.status}, freshness=${page.freshness_requires_review ? "code review pending" : page.freshness}`);
     if (!app) gap("unindexed_dependency", [slug], "Applicability of this dependency has not been compiled.");
     if (app?.environments.length && !filters.environment) gap("unspecified_environment", [slug], `Applicable environments: ${app.environments.join(", ")}`);
     if (expanded.has(slug)) return;
@@ -260,6 +263,12 @@ function resolveTaskContext(store: Store, query: string, options: TaskContextOpt
     const { target, parent } = pendingConflicts[index]!;
     if (!entries.has(target)) visit(target, parent, [], "conflict");
   }
+  for (const item of gaps) if (item.kind === "known_conflict" || item.kind === "conflicting_successors") {
+    for (const slug of item.pages) {
+      const entry = entries.get(slug);
+      if (entry && !entry.page.review) entry.page.review = { kind: "conflict" };
+    }
+  }
   const legacyPriority = (page: PageRecord): number => legacyRanks.get(page.slug) ?? 2;
   const legacy = catalog.filter(page => legacyRanks.has(page.slug) && passesFilters(page))
     .sort((a, b) => legacyPriority(a) - legacyPriority(b));
@@ -284,6 +293,15 @@ function resolveTaskContext(store: Store, query: string, options: TaskContextOpt
     }
   }
   const scores = relevance([...entries.values()].map(entry => entry.page), query);
+  // An inferred action can move its prerequisites to the first packet, but
+  // never removes rules for later stages. Prefer direct, confirmed instructions.
+  const actionIds = new Set(actions);
+  for (const { page } of entries.values()) {
+    const app = applicable.get(page.slug);
+    if (app && actionIds.size && app.actions.some(action => actionIds.has(action.id))) {
+      scores.set(page.slug, scores.get(page.slug)! + 16);
+    }
+  }
   const scoreQueue = [...entries.keys()];
   for (let index = 0; index < scoreQueue.length; index += 1) {
     const parent = scoreQueue[index]!;
@@ -299,9 +317,9 @@ function resolveTaskContext(store: Store, query: string, options: TaskContextOpt
   const selectedSubjects = [...subjects].sort();
   const selectedActions = [...new Set(actions)].sort();
   const execution = taskExecutionGuidance(query);
-  const id = `context-${sha256(stableJson({ query, execution, generation, subjects: selectedSubjects, actions: selectedActions, explicit_subjects: requested, explicit_actions: options.actions ?? [], filters, entries: orderedEntries.map(entry => [entry.page.slug, entry.page.content_hash, entry.page.status, entry.page.freshness_requires_review ? "review" : entry.page.freshness]), gaps })).slice(0, 24)}`;
+  const id = `context-${sha256(stableJson({ library: store.config._brain_home, cwd: options.cwd ?? store.config._workspace_root, query, execution, generation, subjects: selectedSubjects, actions: selectedActions, explicit_subjects: requested, explicit_actions: options.actions ?? [], filters, entries: orderedEntries.map(entry => [entry.page.slug, entry.page.content_hash, entry.page.status, entry.page.freshness_requires_review ? "review" : entry.page.freshness, entry.page.review]), gaps })).slice(0, 24)}`;
   return {
-    id, generation, cwd_subject: identity?.id ?? null, subjects: selectedSubjects, actions: selectedActions,
+    id, generation, cwd_subject: identity?.id ?? null, subjects: selectedSubjects, targets: directSubjects, actions: selectedActions,
     ...(project && project.choices.length > 1 ? { project_choices: project.choices } : {}),
     action_resolution: options.actions?.length ? conservative ? "conservative" : "explicit" : actions.length ? "aliases" : "conservative",
     entries: orderedEntries, gaps, indexed_pages: index.indexed,
@@ -351,7 +369,7 @@ export function renderTaskContext(context: TaskContext, budget: number, offset =
       environments: app.environments, conditions: app.conditions, requires: app.requires, supersedes: app.supersedes, conflicts: app.conflicts,
     } : { indexing: "legacy applicability unknown" };
     const sourceText = page.sources.map(source => `${String(source.source_id ?? "")} @ ${String(source.locator ?? "")}`).join("; ");
-    const block = `- [${entry.reason}; ${page.status}/${page.freshness_requires_review ? "code review pending" : page.freshness}] ${page.title} (\`${page.slug}\`)\n  Scope: ${page.validity_scope}\n  Applicability: ${JSON.stringify(conditions)}\n  ${page.summary}\n  Sources: ${sourceText}`;
+    const block = `- [${entry.reason}; ${page.review ? page.review.kind + "; " : ""}${page.status}/${page.freshness_requires_review ? "code review pending" : page.freshness}] ${page.title} (\`${page.slug}\`)\n  Scope: ${page.validity_scope}\n  Applicability: ${JSON.stringify(conditions)}\n  ${page.summary}\n  Sources: ${sourceText}`;
     if (fits(block, delivered.length + 1, pending.length)) {
       blocks.push(block); delivered.push(entry); continue;
     }

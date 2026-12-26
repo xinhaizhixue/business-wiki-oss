@@ -62,7 +62,7 @@
       </nav>
 
       <div class="sidebar-facts" aria-label="当前版本信息">
-        <span>0.9.18</span>
+        <span>1.0.0</span>
         <small>Node.js 22.17+ · TypeScript 主运行时</small>
       </div>
     </aside>
@@ -141,7 +141,7 @@
 
           <div class="steps">
             <article class="step-card">
-              <span class="step-index">1</span><div><h3>安装命令</h3><p>使用公共 npm 仓库安装稳定版。离线安装时，可先核对 GitHub Release 的 SHA-256，再安装对应的 <code>business-wiki-oss-0.9.18.tgz</code>。</p>
+              <span class="step-index">1</span><div><h3>安装命令</h3><p>使用公共 npm 仓库安装稳定版。离线安装时，可先核对 GitHub Release 的 SHA-256，再安装对应的 <code>business-wiki-oss-1.0.0.tgz</code>。</p>
                 <div class="code-block"><button class="copy-button" type="button" data-copy-target="cmd-install">复制</button><pre id="cmd-install"><code>npm install -g business-wiki-oss@latest --ignore-scripts --registry=https://registry.npmjs.org/
 business-wiki-oss --version</code></pre></div>
                 <p>npm 10.9.2 直接安装 GitHub 地址时可能报 <code>ENOTEMPTY</code>。使用上面的 npm 包，或先克隆仓库并核对版本，再在源码目录运行 <code>npm install -g --install-links=true --ignore-scripts --offline .</code>。</p>
@@ -375,10 +375,11 @@ business-wiki-oss import --stdin --apply &lt; business-wiki-oss-package.txt</cod
           <h2>让接入的 Agent 越用越聪明</h2>
           <p class="section-lead">后台自动将检索回执与同一会话的后续采用、工具结果和相关纠正关联，判断知识是否帮到了任务，无需逐次手动打分。页面展示帮助率、样本数、覆盖率和原文依据；缺少证据的调用保持未知。自动评估是有证据的估计，人工评价单独保留。使用 <code>--no-record</code> 的调用不进入统计。</p>
           <div class="three-column">
-            <article class="panel-card"><span>01</span><h3>自动效果评估</h3><p>区分已采用、有帮助、发现相关问题和证据不足；有帮助必须有采用及结果依据，Agent 自述和没有纠正均不算成功。</p></article>
+            <article class="panel-card"><span>01</span><h3>自动效果评估</h3><p>分别看解决、部分帮助、无帮助、误导和未知。仅采用、打开页面或助手自述成功，仍缺结果依据。</p></article>
             <article class="panel-card"><span>02</span><h3>任务上下文包</h3><p><code>brief</code> 把当前事实、争议、过时风险和原始证据整理成有限上下文，不把整个 Wiki 塞给模型。</p></article>
             <article class="panel-card"><span>03</span><h3>现实变化复核</h3><p>代码 Claim 绑定不可变 Git observation；文件变化后标记 stale，dirty worktree 标记 unknown。</p></article>
           </div>
+          <p class="section-lead">打开知识页可纠正具体结论。先核实知识库、适用条件和依据，提交后按来源编号查看进展。审核前仍可查到旧内容和待核提醒。反复漏答的问题会在知识更新后按原条件重查，命中后还需原文和后续使用证据。</p>
           <div class="code-block"><button class="copy-button" type="button" data-copy-target="cmd-intelligence">复制</button><pre id="cmd-intelligence"><code>business-wiki-oss brief "排查发布失败" --environment prod --version-filter 2.7.0
 business-wiki-oss value --days 30
 business-wiki-oss feedback --query-id query-... --rating useful
@@ -545,7 +546,7 @@ business-wiki-oss version</code></pre></div>
           <div class="section-kicker">16 · RELEASE &amp; REFERENCES</div>
           <h2>版本、仓库与设计参考</h2>
           <div class="release-card">
-            <div><span>当前版本</span><strong>0.9.18</strong><small>Node.js 22.17+ · 纯 TypeScript 运行时</small></div>
+            <div><span>当前版本</span><strong>1.0.0</strong><small>Node.js 22.17+ · 纯 TypeScript 运行时</small></div>
             <div><span>源码项目</span><strong>business-wiki-oss</strong><small>请从项目发布页核对来源和版本</small></div>
           </div>
           <h3 class="subheading">设计源流</h3>

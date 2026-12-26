@@ -425,6 +425,12 @@ test("TypeScript value loop converts useful real traces into review-gated evalua
   const candidates = goldCandidatesFromTraces(store, 30) as { review_required: boolean; cases: Array<{ expected_top1: string }> };
   assert.equal(candidates.review_required, true);
   assert.equal(candidates.cases[0]?.expected_top1, "release-runbook");
+  const scoped = search(store, "发布失败端口", { record: true, filters: { environment: "prod" }, frontend: "ts-eval", cwd: workspace });
+  store.recordFeedback(scoped.trace_id!, "useful");
+  assert.equal((goldCandidatesFromTraces(store).cases as unknown[]).length, 2);
+  store.recordFeedback(result.trace_id, "incorrect", "newer correction");
+  const remaining = goldCandidatesFromTraces(store).cases as { filters: unknown }[];
+  assert.deepEqual(remaining.map(item => item.filters), [{ environment: "prod" }]);
   const report = evaluate(store, {
     version: 1,
     name: "runtime trace eval",

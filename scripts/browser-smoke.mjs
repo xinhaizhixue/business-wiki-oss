@@ -471,7 +471,7 @@ try {
     assert.match(await follow.innerText(), /旧段待核实/);
     const queues = page.locator("#operationFacts .queue-details");
     assert.match(await queues.filter({hasText: "语义巡检"}).textContent(), /单页独立复查 · 已到重试时间，正在排队/);
-    assert.match(await queues.filter({hasText: "旧页复核"}).textContent(), /最早可于 .* 重试/);
+    assert.match(await queues.filter({hasText: "旧页复核"}).textContent(), /等待页面或引用依据更新/);
     assert.doesNotMatch(await follow.innerText(), /正在排队|最早可于/);
     await capture("health");
     assert.match(await page.textContent("#operationFacts"), /TraeX/);
@@ -806,7 +806,7 @@ try {
       await step.tap();
       await page.locator("#drawerContent .detail-scope").getByText("引用待核对", { exact: true }).waitFor();
       await page.locator("#drawerContent .claim-row").getByText("引用待核对", { exact: true }).waitFor();
-      assert.match(await page.innerText("#drawerContent .claim-row"), /记录状态 · 已复核/);
+      assert.equal(await page.innerText("#drawerContent .claim-row .claim-state"), "1. 记录状态 · 已复核");
       const detail = await page.innerText("#drawerContent");
       assert.match(detail, /与本页资料不符/);
       assert.match(detail, /适用范围依据/);
@@ -903,8 +903,80 @@ try {
     cases.push({device:"source-pages-" + width, searches:1, passed:true});
     await page.close();
   }
+  for (const width of [1440, 320]) {
+    page = await browser.newPage({ viewport: {width, height: 900}, locale: "zh-CN" });
+    page.setDefaultTimeout(10000);
+    page.on("pageerror", error => errors.push(error.message));
+    await page.goto(base + "/?workspace=" + a.id);
+    await page.waitForSelector('#recentPages [data-slug="release-checks"]');
+    const click = selector => page.locator(selector).first().click();
+    const change = async library => {
+      await click("#workspaceSwitcher");
+      await click('[data-instance-id="' + library.id + '"]');
+      await page.waitForFunction(name => document.querySelector("#workspaceName").textContent === name, library.name);
+    };
+    const check = async () => {
+      await click('.nav-item[data-view="search"]');
+      await page.fill("#searchViewInput", "对比 ReleaseChecklist");
+      await page.press("#searchViewInput", "Enter");
+      await page.waitForSelector("#searchComparison .evidence-comparison");
+      await click('#searchPages [data-slug="release-checks"]');
+      await page.waitForSelector("#detailDrawer.open .correction-editor");
+      if (!await page.locator(".correction-editor").evaluate(node => node.open)) await click(".correction-editor summary");
+    };
+    const field = ".correction-editor textarea";
+    await check();
+    const text = "重新核对黄色通道生效时间 " + width;
+    await page.selectOption(".correction-editor select", "1");
+    await page.fill(field, text);
+    await page.keyboard.press("Escape");
+    await change(b);
+    await check();
+    assert.equal(await page.inputValue(field), "");
+    await page.keyboard.press("Escape");
+    await change(a);
+    await check();
+    assert.equal(await page.inputValue(field), text);
+    assert.equal(await page.inputValue(".correction-editor select"), "1");
+    const submit = ".correction-editor [type=submit]";
+    let fail = true;
+    await page.route("**/api/manage/correct?*", async route => {
+      assert.equal(new URL(route.request().url()).searchParams.get("workspace"), a.id);
+      if (fail) return route.abort("failed");
+      return route.continue();
+    });
+    await click(submit);
+    const receipt = page.locator(".correction-editor [role=status]");
+    await receipt.filter({hasText:/草稿已保留/}).waitFor();
+    assert.equal(await page.inputValue(field), text);
+    fail = false;
+    await click(submit);
+    await receipt.filter({hasText:/已登记/}).waitFor();
+    assert.equal(await page.inputValue(field), "");
+    assert.ok(await page.locator("#drawerContent").evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    await page.screenshot({path:join(out, "correction-" + width + ".png")});
+    await page.keyboard.press("Escape");
+    await check();
+    assert.match(await page.innerText(".detail-scope"), /纠正待复核/);
+    assert.match(await page.innerText(".claim-row"), /此条纠正待复核/);
+    assert.match(await page.innerText(".correction-history"), /等待整理/);
+    await page.keyboard.press("Escape");
+    await click('[data-feedback="misled"]');
+    await page.waitForSelector('[data-feedback="misled"].selected');
+    await click('.nav-item[data-view="value"]');
+    await page.waitForSelector("#learningList .learning-row");
+    assert.match(await page.innerText("#learningList"), /产生误导/);
+    assert.doesNotMatch(await page.innerText("#valueOutcomes"), /NaN|undefined/);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+    await page.waitForFunction(() => getComputedStyle(document.querySelector("#drawerBackdrop")).opacity === "0");
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+    await page.screenshot({path:join(out, "learning-" + width + ".png")});
+    cases.push({device:"correction-" + width, passed:true});
+    await page.close();
+  }
   const db = b.store.connect();
   try {
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sources WHERE kind='correction'").get().n, 0);
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sources WHERE title='甲的草稿'").get().n, 0);
   } finally {
     db.close();

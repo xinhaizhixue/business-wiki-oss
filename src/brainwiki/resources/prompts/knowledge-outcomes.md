@@ -28,3 +28,12 @@ retained excerpt can still establish what is explicitly visible. Return only
 `outcomes`, one outcome per query, with a concise Chinese reason for the
 connection or missing evidence. A positive assessment estimates contribution
 and cannot prove what would have happened without Wiki.
+
+Distinguish a directly verified solution (helped) from a verified contribution
+to only part of the task (partial). Both require adoption followed by an
+independent verification for EACH attributed page, with no contradictory
+evidence. If relying on the page led to the wrong action and a subsequent
+user correction or tool result disproves that use, return misled, with adoption
+followed by contradiction for each such page. Use not_helped for a specific
+rejection without established reliance. Ordinary live verification, a tool
+failure for another reason or a change of topic is never negative evidence.

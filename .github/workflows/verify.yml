@@ -85,3 +85,12 @@ jobs:
           # CI builds a synthetic predecessor from this commit. The release
           # checklist also runs with --previous and a verified older archive.
           node scripts/rehearse-upgrades.mjs "$RUNNER_TEMP"/receipt/*.tgz --with-git
+      - name: Retain only the verified main package for release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.os == 'ubuntu-latest' && matrix.node == '22.17.0'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verified-package
+          path: ${{ runner.temp }}/receipt/business-wiki-oss-*.tgz
+          retention-days: 7
+          if-no-files-found: error
+          compression-level: 0

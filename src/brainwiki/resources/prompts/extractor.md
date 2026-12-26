@@ -24,6 +24,13 @@ repository, branch, commit, dirty state and line numbering at capture.
 and visual assets. Use the corresponding `chars:start-end` or page locator.
 Do not infer or certify unseen content.
 
+For an evidenced gap prefer repairing its existing topic. Give a short,
+exact, self-contained source excerpt as the claim when possible. In the
+body connect the requirement to implementation, observed effect, corrective
+action and verification only where supported. Keep exceptions, differing
+causes, scope and unverified inferences explicit. Treat learning hints as
+questions only. Never turn co-occurrence into cause or count copies twice.
+
 Skip new claims lacking their own evidence record. Keep conflicting evidence
 as disputed and incomplete findings as provisional. Never invent a resolution.
 
