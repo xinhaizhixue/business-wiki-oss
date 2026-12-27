@@ -21,6 +21,7 @@ import { aliases, contextIdentity, explicitChoices, workspaceSubject, type Alias
 import { pageFilterSql, type ProjectFilter } from "./retrieval-filter.js";
 import { correctionNotices } from "./corrections.js";
 import { SCHEMA } from "./schema.js";
+import { ensurePageNames } from "./source-title.js";
 import {
   automaticRecheckDelaySeconds,
   normalizedFailureSignature,
@@ -159,6 +160,7 @@ export class Store {
       ] as const) {
         if (!pages.has(name)) database.exec(`ALTER TABLE pages ADD COLUMN ${name} ${declaration}`);
       }
+      ensurePageNames(database);
       const claims = this.columns(database, "claims");
       if (!claims.has("evidence_json")) {
         database.exec("ALTER TABLE claims ADD COLUMN evidence_json TEXT NOT NULL DEFAULT '[]'");

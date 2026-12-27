@@ -1,5 +1,10 @@
 import type { KnowledgeApplicability } from "./contracts.js";
 
+export function excludesActions(app: KnowledgeApplicability, actions: string[]): boolean {
+  const relevant = app.actions.length ? actions.filter(id => app.actions.some(item => item.id === id)) : actions;
+  return relevant.length > 0 && relevant.every(id => app.excluded_actions.includes(id));
+}
+
 export function contextMetadata(value: KnowledgeApplicability | undefined): KnowledgeApplicability | null {
   if (!value || value.version !== 1 || typeof value.required !== "boolean") return null;
   if (

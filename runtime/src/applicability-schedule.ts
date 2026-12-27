@@ -130,12 +130,14 @@ export function indexSchedule(store: Store, options: IndexOptions) {
   const cursor = specific ? "" : (store.getState("context-index.cursor") ?? "");
   const rotating = [...ready.filter((page) => page.slug > cursor), ...ready.filter((page) => page.slug <= cursor)];
   const priorityTurn = store.getState("context-index.priority-turn") !== "background";
-  const slots = limit === 1 ? Number(priorityTurn) : Math.ceil(limit / 2);
+  // A due isolated priority page takes the whole group, even at limit > 1.
+  // Give the cursor an actual turn between such reviews.
+  const slots = priorityTurn ? Math.ceil(limit / 2) : 0;
   const demand = contextIndexDemand(store).scores;
   const score = (row: LegacyRow) =>
     (demand.get(row.slug) ?? 0) + (linked.has(row.slug) ? 100 : 0) +
     (["procedure", "decision", "checklist"].includes(row.page_type) || row.status === "disputed" ? 50 : 0);
-  const priority = specific
+  const priority = specific || !slots
     ? []
     : rotating
         .map((row) => ({ row, score: score(row) }))
@@ -148,7 +150,7 @@ export function indexSchedule(store: Store, options: IndexOptions) {
   const resuming = [...unresolved.values()].find(
     (entry) =>
       (["in-progress", "run-budget"].includes(entry.reason) ||
-        (entry.reason === "needs-evidence" && !entry.retryAt)) &&
+        (!entry.retryAt && ["needs-evidence", "conflict", "review-not-accepted"].includes(entry.reason))) &&
       ready.some((row) => row.slug === entry.slug),
   );
   if (resuming && priorityTurn && !specific) {
@@ -159,19 +161,20 @@ export function indexSchedule(store: Store, options: IndexOptions) {
   }
   const urgent = priority.slice(0, slots);
   const order = [...urgent, ...rotating.filter((row) => !urgent.includes(row))].slice(0, limit);
-  const isolated = (slug: string) => unresolved.has(slug);
-  const selected = isolated(order[0]?.slug ?? "") ? order.slice(0, 1) : order.filter((row) => !isolated(row.slug));
+  const isolated = order.findIndex((row) => unresolved.has(row.slug));
+  const selected = isolated < 0 ? order : order.slice(0, Math.max(1, isolated));
   const finish = (slugs: string[], success: boolean, failed: boolean) => {
     if (specific || options.preview || !slugs.length) return;
     const sequential = rotating.filter((row) => slugs.includes(row.slug) && !urgent.includes(row));
     const position = sequential.at(-1)?.slug ?? (slugs.includes(rotating[0]?.slug ?? "") ? rotating[0]?.slug : undefined);
     if (position) store.setState("context-index.cursor", position);
     store.setState("context-index.priority-turn", priorityTurn ? "background" : "priority");
-    if (failed || success)
-      store.setState(
-        "context-index.batch",
-        String(failed ? Math.max(1, Math.floor(limit / 2)) : Math.min(maximum, limit + 1)),
-      );
+    // A single unresolved page says nothing about the size of the next
+    // group. Only shrink after a group failure, never for an isolated retry.
+    if (failed && slugs.length > 1)
+      store.setState("context-index.batch", String(Math.floor(slugs.length / 2)));
+    else if (!options.busy && limit < maximum && (success || failed))
+      store.setState("context-index.batch", String(limit + 1));
   };
   return { selected, limit, finish, before: missing.length, candidates: candidates.length, unresolved };
 }

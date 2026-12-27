@@ -34,7 +34,7 @@ test("a scheduled receipt retains every batch total without writing raw reports 
     sources: Array(1000).fill({ published: true, health: report, reason: privateText }),
     events: [{ published: false, deferred: 3, reason: "requests" }, { failed: true, error: "timeout " + privateText }],
     health: [report], lark_collector: { status: "degraded", new_sources: 12, alert_required: true, alert_message: privateText },
-    context_index: { attempted: 14, indexed: 12, published: true, deferred: [{ ...detail, reason: "conflict" }, detail] },
+    context_index: { attempted: 14, indexed: 12, published: true, calls: 4, groups: [detail], deferred: [{ ...detail, reason: "conflict" }, detail] },
     connectors: [{ errors: [detail] }], agent_budget: { calls: 45, max_calls: 96 },
     queue: { "sources.done": 200, [privateText]: 20 }, pending: 3, source_coverage: { pending: 1, recent: highVolume },
   };
@@ -45,6 +45,7 @@ test("a scheduled receipt retains every batch total without writing raw reports 
   assert.deepEqual(out.ingestion.sources, { batches: 1000, published: 1000, failed: 0, deferred: 0, errors: {}, reasons: { other: 1000 } });
   assert.deepEqual(out.ingestion.events, { batches: 2, published: 0, failed: 1, deferred: 3, errors: { "agent-timeout": 1 }, reasons: { requests: 1 } });
   assert.deepEqual(out.context_index.deferred_reasons, { conflict: 1, other: 1 });
+  assert.equal(out.context_index.calls, 4);
   assert.deepEqual(out.queue, { "sources.done": 200 });
   assert.equal(out.pending, 3);
   assert.equal(out.source_coverage.pending, 1);

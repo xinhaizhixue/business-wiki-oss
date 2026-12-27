@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.1](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.1)
+
+- A full page title or alias can find a long page even when many short mentions fill the initial results. Scope, expiry, revision and review checks still apply.
+- Segment reviews request one concise finding while retaining every unit key. A length correction cannot turn an objection into approval. Repeated overflows on the same packet back off without discarding evidence or completed checks.
+- Background applicability indexing alternates priority work with the regular scan. A single disputed page no longer reduces the next group. An idle Worker can review one more page independently within the configured limits. Updated citations wake deferred conflicts.
+- Independent reviewers receive the original pages and evidence once, along with the proposed metadata changes. Scheduled receipts count the Agent calls used by indexing.
+
 ## [1.0.0](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.0)
 
 - Task briefs and search share scope, action and revision checks. Compact JSON keeps resumable requirements, passage pointers and a trace without repeating the full Markdown answer.

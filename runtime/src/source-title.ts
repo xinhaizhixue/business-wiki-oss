@@ -5,30 +5,82 @@ import { boundReferences, references } from "./source-roles.js";
 
 type Filter = { sql: string; values: SQLInputValue[] };
 
+export function wholeTitle(query: string): string {
+  const literal = query.trim();
+  return /^《([^《》]+)》$/u.exec(literal)?.[1] ?? literal;
+}
+
+function hasPageNames(db: DatabaseSync) {
+  return db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='page_names'").get();
+}
+
+/** Index only the names, not every mention of those names in prose. Install
+ * after the legacy aliases column exists. Triggers keep the derived rows in
+ * the same transaction as full publication, small edits and rollback. */
+export function ensurePageNames(db: DatabaseSync): void {
+  if (hasPageNames(db)) return;
+  const aliases = (row: string) =>
+    `json_each(CASE WHEN json_valid(${row}.aliases_json) THEN ${row}.aliases_json END)`;
+  const remove = `DELETE FROM page_names WHERE slug=old.slug AND name IN
+    (SELECT old.title UNION ALL SELECT value FROM ${aliases("old")} WHERE type='text');`;
+  const add = `INSERT OR IGNORE INTO page_names(name,slug)
+    SELECT new.title,new.slug UNION ALL SELECT value,new.slug FROM ${aliases("new")} WHERE type='text';`;
+  db.exec(`BEGIN IMMEDIATE;
+    CREATE TABLE IF NOT EXISTS page_names (
+      name TEXT COLLATE NOCASE, slug TEXT, PRIMARY KEY(name,slug)
+    ) WITHOUT ROWID;
+    INSERT OR IGNORE INTO page_names(name,slug)
+      SELECT title,slug FROM pages UNION ALL
+      SELECT a.value,p.slug FROM pages p JOIN ${aliases("p")} a WHERE a.type='text';
+    CREATE TRIGGER IF NOT EXISTS page_names_insert AFTER INSERT ON pages BEGIN ${add} END;
+    CREATE TRIGGER IF NOT EXISTS page_names_delete AFTER DELETE ON pages BEGIN ${remove} END;
+    CREATE TRIGGER IF NOT EXISTS page_names_update AFTER UPDATE OF slug,title,aliases_json ON pages
+      BEGIN ${remove} ${add} END;
+    COMMIT;`);
+}
+
+/** Recheck the actual name and visibility before limiting results. Older
+ * read-only libraries can still find candidates via the phrase index. */
+export function namedPages(db: DatabaseSync, title: string, filter: Filter): string[] {
+  if (!title || title.includes("\0")) return [];
+  const indexed = hasPageNames(db);
+  const candidates = indexed ? "SELECT slug FROM page_names WHERE name IN names" :
+    "SELECT slug FROM pages_fts WHERE pages_fts MATCH ?";
+  const args = indexed ? [] : [`{title search_blob} : "${title.replaceAll('"', '""')}"`];
+  return db.prepare(`WITH names(name) AS (VALUES (?), (?))
+    SELECT p.slug FROM pages p WHERE p.slug IN (${candidates})
+      AND (p.title COLLATE NOCASE IN names OR
+      (p.aliases_json!='[]' AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(p.aliases_json) THEN p.aliases_json END)
+         WHERE value COLLATE NOCASE IN names)))
+      AND ${filter.sql}
+    ORDER BY (p.title COLLATE NOCASE IN names) DESC, (p.status='verified') DESC, p.updated_at DESC, p.slug LIMIT 30`)
+    .all(title, "《" + title + "》", ...args, ...filter.values).map(row => String(row.slug));
+}
+
 /** Quoting a title in a longer question still helps find the original.
  * Follow it back to pages only for a unique, whole-title lookup. */
 export function namedSources(db: DatabaseSync, query: string, eligible?: ReadonlySet<string>) {
   const literal = query.trim();
-  const unwrapped = /^《([^《》]+)》$/u.exec(literal)?.[1] ?? literal;
+  const unwrapped = wholeTitle(literal);
   const titles = new Set([...query.matchAll(/《([^》]{2,150})》/g)].map(match => match[1]!));
   const whole = new Set([unwrapped, literal].filter(title => title.trim().length && !title.includes("\0")));
   const find = db.prepare("SELECT id FROM sources WHERE title=? COLLATE NOCASE ORDER BY id");
   const named = new Set<string>();
-  const direct = new Map<string, string>();
+  const direct = new Set<string>();
   for (const title of new Set([...titles, ...whole])) {
     if (title.includes("\0")) continue;
     let count = 0;
     for (const row of find.iterate(title)) {
       const id = String(row.id);
       if (eligible && !eligible.has(id)) continue;
-      if (whole.has(title)) direct.set(id, title);
+      if (whole.has(title)) direct.add(id);
       if (titles.has(title)) named.add(id);
       if (++count === 20) break;
     }
   }
   const unique = direct.size === 1 ? direct.keys().next().value : undefined;
   if (unique) named.add(unique);
-  return { named, unique, title: unique ? direct.get(unique)! : literal };
+  return { named, unique };
 }
 
 /** A page can list further reading. Only a current claim or a scope citation

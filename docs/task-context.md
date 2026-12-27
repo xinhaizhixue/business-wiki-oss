@@ -214,5 +214,18 @@ behind the scan cursor remains eligible, and background scan slots prevent an
 unresolved requested page from monopolizing every attempt. Existing legacy
 retrieval remains available throughout migration.
 
+Whole titles and aliases use a local name index updated in the same transaction
+as the page. Older read-only libraries use full-text phrase lookup until the
+next writable initialization. Each hit must match an actual name and pass the same visibility checks.
+Ambiguous names can surface leads that still require review. A name match grants
+no authority and never removes a prerequisite.
+
+Only rejected groups reduce the adaptive batch size. After a single-page review,
+an idle Worker may use one spare page slot for a separate extraction and review
+within the original time, page and call budgets. The reviewer sees each original
+once, with the exact proposed applicability fields keyed by slug. Repeated
+single-page conflicts back off for up to a day. Changed citations can make the
+page eligible earlier. Scheduled receipts include `context_index.calls`.
+
 The provider-only strict schema omits unsupported `uniqueItems`; the canonical AJV
 schema retains that validation. See the [official Structured Outputs schema subset](https://developers.openai.com/api/docs/guides/structured-outputs).

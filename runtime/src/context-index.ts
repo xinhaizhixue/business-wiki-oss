@@ -27,6 +27,13 @@ type IndexRequest = IndexOptions & {
 };
 type Json = Record<string, unknown>;
 const lane = "applicability";
+type IndexResult = Json & {
+  indexed: number;
+  remaining: number;
+  attempted: number;
+  batch_limit: number;
+  deferred: Array<{ slug: string; reason: string; retry_in_seconds: number }>;
+};
 
 /** Earlier releases hashed the exact prompt, including the global action
  * count. For a growing, incomplete catalog we can prove a small count-only
@@ -161,7 +168,7 @@ function currentStamp(store: Store, pages: WikiPage[]) {
 }
 
 /** Caller holds the ordinary worker lease. Foreground search records demand only. */
-export async function indexApplicability(store: Store, options: IndexRequest = {}): Promise<Json> {
+export async function indexApplicability(store: Store, options: IndexRequest = {}): Promise<IndexResult> {
   if (store.readOnly && !options.preview)
     throw new Error("context indexing requires a writable Store and worker lease");
   const runner = options.runner ?? new AgentRunner(store.config);
@@ -169,12 +176,17 @@ export async function indexApplicability(store: Store, options: IndexRequest = {
   const schedule = indexSchedule(store, options);
   const maximum = Math.max(12000, Math.min(200000, options.maxPromptChars ?? 80000));
   const selected = schedule.selected.map((row) => store.wikiPage(row.slug)).filter((p): p is WikiPage => Boolean(p));
-  const deferred: Array<{ slug: string; reason: string; retry_in_seconds: number }> = [];
+  const deferred: IndexResult["deferred"] = [];
   const delay = (page: WikiPage, reason: string, detail: Json, seconds: number) => {
+    const prior = schedule.unresolved.get(page.slug);
+    if (selected.length === 1 && prior?.pageHash === page.content_hash && prior?.reason === reason &&
+        (reason === "conflict" || reason === "review-not-accepted")) {
+      seconds *= prior.attempts > 1 ? 4 : 2;
+    }
     if (!options.preview) deferPage(store, lane, page, reason, detail, seconds, true);
     deferred.push({ slug: page.slug, reason, retry_in_seconds: seconds });
   };
-  const finish = (indexed: number, extra: Json = {}, failed = deferred.length): Json => {
+  const finish = (indexed: number, extra: Json = {}, failed = deferred.length): IndexResult => {
     if (!options.preview) {
       schedule.finish(
         selected.map((page) => page.slug),
@@ -280,13 +292,14 @@ export async function indexApplicability(store: Store, options: IndexRequest = {
         21600,
       );
     }
+    const changes = pages.map(({ slug, applicability }) => ({ slug, applicability }));
     let segments;
     if (pages.length) {
       const instructions = readFileSync(join(runtimeConfig._brain_home, "prompts", "skeptic.md"), "utf8");
       const reviewInput =
         instructions +
-        "\n\nOnly applicability metadata changes. Check scope, exceptions, exclusions, authorization boundaries and prerequisites against the original evidence. Require exact page sources. State the affected slug and specific missing evidence or conflict on rejection.\n" +
-        JSON.stringify({ ...packet, proposal });
+        "\n\nThe immutable originals are in pages_to_index. Only the listed proposal.pages change, and only their applicability. Match by slug. Check scope, exceptions, exclusions, authorization boundaries and prerequisites against the original evidence. Require exact page sources. State the affected slug and specific missing evidence or conflict on rejection.\n" +
+        JSON.stringify({ ...packet, proposal: { ...proposal, pages: changes } });
       const budget = { maxChars: maximum * 2, maxTokens: Math.ceil(maximum * 0.7) };
       if (
         resume || prepared.segmented ||
@@ -361,11 +374,7 @@ export async function indexApplicability(store: Store, options: IndexRequest = {
       currentStamp(store, selected) !== sourceHash
     )
       throw new Error("context index generation changed during review; retry against current evidence");
-    const summary = {
-      unresolved,
-      segments,
-      pages: pages.map((page) => ({ slug: page.slug, applicability: page.applicability })),
-    };
+    const summary = { unresolved, segments, pages: changes };
     if (options.preview) return finish(0, { preview: true, would_index: pages.length, ...summary });
     const result = pages.length
       ? new Publisher(store.config, store).publish(proposal, "task applicability index")

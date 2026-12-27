@@ -6,7 +6,7 @@
 
 Suppose a print studio moves a proof to another wall. An old drawing still shows the previous location. A search should find both records. A task brief should distinguish the current rule from the old one, show that it applies only to paper samples and let you inspect the underlying note. Try the [Night Garden exercise](examples/night-garden/README.md) to follow both source revisions without a model.
 
-[Version 1.0.0](CHANGELOG.md) ranks the current procedure for the task, shows conflicting evidence and lets you flag a specific claim for review. Compare original examples and see which recurring questions still need evidence in [the guide](docs/guide.md#recall-and-verify). If you are upgrading from 0.9.16 or earlier, [check your retention settings](docs/manual-upgrade.md#before-upgrading-to-100).
+[Version 1.0.1](CHANGELOG.md) helps you find a page by its full title or alias, even when many pages mention it. Background reviews handle long findings and disputed pages without holding up the rest of the index. See how to check a claim and its sources in [the guide](docs/guide.md#recall-and-verify). If you are upgrading from 0.9.16 or earlier, [check your retention settings](docs/manual-upgrade.md#before-upgrading-to-101).
 
 Reinstalling an Agent integration preserves disabled Hooks and existing trust decisions. If setup asks for review, check the command in the Agent's [Hook settings](docs/troubleshooting.md#hooks-or-scheduling-are-inactive). A failed Git lookup now stops a scoped query before it can use the wrong project identity.
 
@@ -14,7 +14,7 @@ Reinstalling an Agent integration preserves disabled Hooks and existing trust de
 
 Use **macOS or Linux, Node.js 22.17+ and npm**. You can store and search local sources without Git, a model subscription or a collaboration account.
 
-Install the [public npm package](https://www.npmjs.com/package/business-wiki-oss) and check the running version. To pin [v1.0.0](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.0), replace `@latest` with `@1.0.0`.
+Install the [public npm package](https://www.npmjs.com/package/business-wiki-oss) and check the running version. To pin [v1.0.1](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.1), replace `@latest` with `@1.0.1`.
 
 ```sh
 npm install -g --ignore-scripts business-wiki-oss@latest --registry=https://registry.npmjs.org
@@ -66,7 +66,7 @@ business-wiki-oss instances
 business-wiki-oss update --check
 ```
 
-Review the target version and active workspaces before running `business-wiki-oss update`. It updates **all active registrations** for this user and distribution on this machine. To upgrade from 0.9.18 to this exact release, use `business-wiki-oss update --package-version 1.0.0`. Restart any running Web UI and verify the managed launcher with `"$HOME/.config/business-wiki-oss/bin/business-wiki-oss" version`.
+Review the target version and active workspaces before running `business-wiki-oss update`. It updates **all active registrations** for this user and distribution on this machine. To upgrade from 1.0.0 to this exact release, use `business-wiki-oss update --package-version 1.0.1`. Restart any running Web UI and verify the managed launcher with `"$HOME/.config/business-wiki-oss/bin/business-wiki-oss" version`.
 
 To undo the last managed update, review the [rollback steps](docs/manual-upgrade.md#interrupted-updates-and-rollback) and run `business-wiki-oss update --rollback`. A separately installed global npm package keeps its own version.
 
