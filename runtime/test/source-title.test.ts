@@ -14,6 +14,7 @@ import { evidenceIndexReady } from "../src/page-evidence.js";
 import { Publisher } from "../src/publisher.js";
 import { search } from "../src/retrieval.js";
 import { pageCitations } from "../src/source-roles.js";
+import { namedPages } from "../src/source-title.js";
 import { sourcePageArguments, sourcePageParameters, sourcePages } from "../src/source-pages.js";
 import { Store } from "../src/store.js";
 
@@ -67,6 +68,37 @@ test("a whole page name survives a crowded lexical window without needing a name
     assert.deepEqual(search(store, query, { filters: { project: "Elsewhere" } }).pages, []);
   }
   assert.equal(search(store, "notes on 《" + name + "》").pages.some(p => p.retrieval_signals.name_match), false);
+});
+
+test("exact names migrate on writable open and follow changes without trusting stale rows", () => {
+  publish(page("manual", other, { title: "《Amber map》", aliases: ["A-17", "a-17"] }), page("other", other));
+  const lookup = (s: Store, name: string) => {
+    const db = s.connect();
+    try { return namedPages(db, name, { sql: "1", values: [] }); }
+    finally { s.release(db); }
+  };
+  const old = store.connect();
+  try {
+    old.exec("DROP TRIGGER page_names_update; DROP TRIGGER page_names_delete; DROP TRIGGER page_names_insert; DROP TABLE page_names");
+  } finally { old.close(); }
+  const legacy = new Store(config);
+  assert.deepEqual(lookup(legacy, "A-17"), ["manual"]);
+  store.initialize();
+  assert.deepEqual(lookup(legacy, "amber map"), ["manual"]);
+  assert.deepEqual(lookup(legacy, "A-17"), ["manual"]);
+  const db = store.connect();
+  try {
+    db.exec("INSERT INTO page_names VALUES('A-17','other')");
+    assert.deepEqual(lookup(legacy, "A-17"), ["manual"]);
+    db.prepare("UPDATE pages SET aliases_json=?,title=? WHERE slug='manual'").run('["B-28"]', "Blue map");
+    assert.deepEqual(lookup(legacy, "a-17"), []);
+    assert.deepEqual(lookup(legacy, "b-28"), ["manual"]);
+    assert.equal(db.prepare("SELECT count(*) n FROM page_names WHERE slug='manual'").get()?.n, 2);
+    db.exec("BEGIN; DELETE FROM pages WHERE slug='manual'");
+    assert.equal(db.prepare("SELECT count(*) n FROM page_names WHERE slug='manual'").get()?.n, 0);
+    db.exec("ROLLBACK");
+    assert.deepEqual(lookup(legacy, "Blue map"), ["manual"]);
+  } finally { db.close(); }
 });
 
 test("a single source title recalls differently named pages even when the lexical window is full", () => {

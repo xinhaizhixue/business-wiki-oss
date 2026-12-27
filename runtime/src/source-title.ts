@@ -10,20 +10,51 @@ export function wholeTitle(query: string): string {
   return /^《([^《》]+)》$/u.exec(literal)?.[1] ?? literal;
 }
 
-/** A long book can lose to many short mentions before reranking. Use the
- * existing phrase index to find names independently of the BM25 window.
- * A phrase in body text alone is never enough to admit an extra result. */
+function hasPageNames(db: DatabaseSync) {
+  return db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='page_names'").get();
+}
+
+/** Index only the names, not every mention of those names in prose. Install
+ * after the legacy aliases column exists. Triggers keep the derived rows in
+ * the same transaction as full publication, small edits and rollback. */
+export function ensurePageNames(db: DatabaseSync): void {
+  if (hasPageNames(db)) return;
+  const aliases = (row: string) =>
+    `json_each(CASE WHEN json_valid(${row}.aliases_json) THEN ${row}.aliases_json END)`;
+  const remove = `DELETE FROM page_names WHERE slug=old.slug AND name IN
+    (SELECT old.title UNION ALL SELECT value FROM ${aliases("old")} WHERE type='text');`;
+  const add = `INSERT OR IGNORE INTO page_names(name,slug)
+    SELECT new.title,new.slug UNION ALL SELECT value,new.slug FROM ${aliases("new")} WHERE type='text';`;
+  db.exec(`BEGIN IMMEDIATE;
+    CREATE TABLE IF NOT EXISTS page_names (
+      name TEXT COLLATE NOCASE, slug TEXT, PRIMARY KEY(name,slug)
+    ) WITHOUT ROWID;
+    INSERT OR IGNORE INTO page_names(name,slug)
+      SELECT title,slug FROM pages UNION ALL
+      SELECT a.value,p.slug FROM pages p JOIN ${aliases("p")} a WHERE a.type='text';
+    CREATE TRIGGER IF NOT EXISTS page_names_insert AFTER INSERT ON pages BEGIN ${add} END;
+    CREATE TRIGGER IF NOT EXISTS page_names_delete AFTER DELETE ON pages BEGIN ${remove} END;
+    CREATE TRIGGER IF NOT EXISTS page_names_update AFTER UPDATE OF slug,title,aliases_json ON pages
+      BEGIN ${remove} ${add} END;
+    COMMIT;`);
+}
+
+/** Recheck the actual name and visibility before limiting results. Older
+ * read-only libraries can still find candidates via the phrase index. */
 export function namedPages(db: DatabaseSync, title: string, filter: Filter): string[] {
-  if (title.length > 320 || title.includes("\0") || !/[\p{L}\p{N}]/u.test(title)) return [];
-  const match = `{title search_blob} : "${title.replaceAll('"', '""')}"`;
+  if (!title || title.includes("\0")) return [];
+  const indexed = hasPageNames(db);
+  const candidates = indexed ? "SELECT slug FROM page_names WHERE name IN names" :
+    "SELECT slug FROM pages_fts WHERE pages_fts MATCH ?";
+  const args = indexed ? [] : [`{title search_blob} : "${title.replaceAll('"', '""')}"`];
   return db.prepare(`WITH names(name) AS (VALUES (?), (?))
-    SELECT p.slug FROM pages_fts JOIN pages p ON p.slug=pages_fts.slug
-    WHERE pages_fts MATCH ? AND (p.title COLLATE NOCASE IN names OR
+    SELECT p.slug FROM pages p WHERE p.slug IN (${candidates})
+      AND (p.title COLLATE NOCASE IN names OR
       (p.aliases_json!='[]' AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(p.aliases_json) THEN p.aliases_json END)
          WHERE value COLLATE NOCASE IN names)))
       AND ${filter.sql}
     ORDER BY (p.title COLLATE NOCASE IN names) DESC, (p.status='verified') DESC, p.updated_at DESC, p.slug LIMIT 30`)
-    .all(title, "《" + title + "》", match, ...filter.values).map(row => String(row.slug));
+    .all(title, "《" + title + "》", ...args, ...filter.values).map(row => String(row.slug));
 }
 
 /** Quoting a title in a longer question still helps find the original.

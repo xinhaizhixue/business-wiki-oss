@@ -214,8 +214,9 @@ behind the scan cursor remains eligible, and background scan slots prevent an
 unresolved requested page from monopolizing every attempt. Existing legacy
 retrieval remains available throughout migration.
 
-Whole titles and aliases use a separate phrase lookup in the existing full-text
-index. The result must match an actual name and pass the same visibility checks.
+Whole titles and aliases use a local name index updated in the same transaction
+as the page. Older read-only libraries use full-text phrase lookup until the
+next writable initialization. Each hit must match an actual name and pass the same visibility checks.
 Ambiguous names can surface leads that still require review. A name match grants
 no authority and never removes a prerequisite.
 
