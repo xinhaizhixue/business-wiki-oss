@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import test, { beforeEach, afterEach } from "node:test";
 
 import { AgentRunner } from "../src/agent.js";
+import { reserveAgentCall } from "../src/agent-budget.js";
 import { learningFocus } from "../src/learning.js";
 import { indexSchedule } from "../src/applicability-schedule.js";
 import { agentInputPrompt } from "../src/agent-output.js";
@@ -899,6 +900,52 @@ test("legacy demand behind the cursor is indexed and unresolved priority cannot 
   assert.equal(store.wikiPage("a-needed")?.applicability, undefined);
 });
 
+for (const cap of [3, 5]) test(`an isolated dispute leaves a separately reviewed slot within ${cap} calls`, async () => {
+  const rows = ["a-fresh", "b-fresh", "z-held"].map(slug => page(slug));
+  for (const row of rows) delete row.applicability;
+  publish(rows);
+  const held = store.wikiPage("z-held")!;
+  store.recordQuery({ query: "rule", resultSlugs: [], sourceIds: [], durationMs: 1, mode: "auto",
+    filters: {}, taskContext: { legacy_candidates: [held.slug] } });
+  deferPage(store, "applicability", held, "conflict", {}, 0, true);
+  store.setState("context-index.batch", "2");
+  config.worker = { ...(config.worker as Record<string, unknown>), max_agent_calls_per_run: cap };
+  for (const kind of ["semantic", "deep"])
+    store.recordHealth(kind, "healthy", {}, store.getState("current_generation"), new Date().toISOString());
+  const checked: string[] = [];
+  class Independent extends IndexRunner {
+    override async run(...args: Parameters<AgentRunner["run"]>) {
+      reserveAgentCall(60);
+      if (args[0] === "skeptic") {
+        const packet = JSON.parse(args[1].trim().split("\n").at(-1)!);
+        const [original] = packet.pages_to_index;
+        assert.equal(packet.pages_to_index.length, 1);
+        assert.equal(original.body, held.body);
+        assert.deepEqual(original.claims, held.claims);
+        assert.ok(packet.evidence.some((item: { id: string }) => item.id === sourceId));
+        assert.deepEqual(packet.proposal.pages, [{ slug: original.slug, applicability: applicability() }]);
+        checked.push(original.slug);
+        if (original.slug === held.slug)
+          return { verdict: "dispute", reason: "dated sources conflict", unsupported_claims: [], conflicts: ["a vs b"], required_actions: [] };
+      }
+      return super.run(...args);
+    }
+  }
+  const result = await new Worker(config, store, new Pipeline(config, store, new Independent(config))).runOnce();
+  const index = result.context_index as { indexed: number; attempted: number; calls: number };
+  assert.deepEqual(checked, cap === 5 ? ["z-held", "a-fresh"] : ["z-held"]);
+  assert.deepEqual([index.indexed, index.attempted, index.calls], cap === 5 ? [1, 2, 4] : [0, 1, 2]);
+  assert.equal(store.getState("context-index.batch"), "2");
+  assert.equal(store.wikiPage(held.slug)?.applicability, undefined);
+  const pending = backlog(store, "applicability").get(held.slug)!;
+  assert.equal(Date.parse(pending.retryAt!) - Date.parse(pending.updatedAt), 12 * 3600_000);
+  assert.ok(!pending.waitingForEvidence);
+  const db = store.connect();
+  try { db.prepare("UPDATE sources SET extracted_text=extracted_text || ' updated' WHERE id=?").run(sourceId); }
+  finally { db.close(); }
+  assert.equal(backlog(store, "applicability").get(held.slug)?.retryAt, null);
+});
+
 test("Worker services new retrieval demand despite pending ingestion and the hourly scan interval", async () => {
   const needed = page("needed", { validity_scope: "catalog project" }); delete needed.applicability;
   publish([needed]);
@@ -1742,6 +1789,28 @@ test("optional current results flag old findings without carrying a replacement 
   assert.deepEqual(answer.facts.map(p => p.slug), ["late"]);
   assert.deepEqual(answer.cautions.find(p => p.slug === "early")?.review, { kind: "superseded", related: ["late"] });
   assert.deepEqual(answer.cautions.find(p => p.slug === "different")?.review, { kind: "other_scope" });
+  assert.equal(buildSearchContext(store, titles.title, { cwd: root, subjects: [project], limit: 1 }).pages[0]?.slug, "late");
+});
+
+test("a literal title never overrides an explicit exclusion or displaces required context", () => {
+  const name = "Amber handover";
+  publish([
+    page("excluded", { title: name, applicability: applicability({ excluded_actions: ["ship"] }) }),
+    page("component", { title: "Amber notes", aliases: [name], applicability: applicability({ excluded_subjects: [bff] }) }),
+    page("ship", { title: "Amber handover instructions", applicability: applicability({
+      actions: [{ id: "ship", aliases: ["deploy"] }], requires: ["permit"],
+    }) }),
+    page("permit", { applicability: applicability({ required: false }) }),
+  ]);
+  const options = { cwd: repo, subjects: [bff], actions: ["ship"] };
+  const brief = buildBrief(store, name, options);
+  for (const slug of ["excluded", "component"]) {
+    assert.deepEqual(brief.cautions.find(p => p.slug === slug)?.review, { kind: "other_scope" });
+    assert.ok(!brief.facts.some(p => p.slug === slug));
+  }
+  const result = buildSearchContext(store, name, { ...options, limit: 1 });
+  assert.equal(result.pages[0]?.slug, "ship");
+  assert.ok(result.task_context.entries.some(entry => entry.slug === "permit"));
 });
 
 test("a correction warns across sessions, stays scoped to its accepted revision and preserves original evidence", () => {

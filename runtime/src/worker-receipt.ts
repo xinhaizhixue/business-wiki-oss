@@ -129,7 +129,7 @@ const queueFields = ["sources", "events"].flatMap(table =>
 function indexSummary(input: unknown) {
   const reasons: Record<string, number> = {};
   for (const item of list(row(input).deferred)) increment(reasons, code(row(item).reason) ?? "other");
-  return { ...state(input, "attempted indexed remaining published batch_limit"), deferred_reasons: reasons };
+  return { ...state(input, "attempted indexed remaining published batch_limit calls"), deferred_reasons: reasons };
 }
 
 /** An opt-in projection after runOnce. Does not change the work or the store. */

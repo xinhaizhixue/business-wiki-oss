@@ -25,7 +25,8 @@ export function backlog(store: Store, kind: Lane): Map<string, Omit<Progress, "d
     if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='maintenance_progress'").get()) return new Map();
     // Do not spend periodic model calls on a completed but inconclusive
     // review. Resume on a changed page or an updated record it actually cites.
-    // Keep time-based recovery for old instances without a current index.
+    // A changed citation also wakes an isolated applicability conflict early.
+    // Conflicts keep a timed retry even when all citations are unchanged.
     const indexed = db.prepare("SELECT 1 FROM state WHERE key='page_evidence.generation' AND value=(SELECT value FROM state WHERE key='current_generation')").get();
     const waiting = indexed ? new Map(db.prepare(`
       SELECT m.slug, NOT EXISTS(SELECT 1 FROM page_evidence e WHERE e.slug=m.slug AND (
@@ -35,7 +36,8 @@ export function backlog(store: Store, kind: Lane): Map<string, Omit<Progress, "d
           OR EXISTS(SELECT 1 FROM plaintext_authorizations a WHERE a.source_id=e.source_id AND a.authorized_at>m.updated_at)
         )) wait_for_change
       FROM maintenance_progress m JOIN pages p ON p.slug=m.slug AND p.content_hash=m.page_hash
-      WHERE m.kind=? AND m.reason='needs-evidence' AND m.retry_at IS NOT NULL
+      WHERE m.kind=? AND (m.reason='needs-evidence' OR
+        (m.kind='applicability' AND m.reason IN ('conflict','review-not-accepted'))) AND m.retry_at IS NOT NULL
         AND (unixepoch(m.retry_at)-unixepoch(m.updated_at))>=21600
         AND EXISTS(SELECT 1 FROM page_evidence e WHERE e.slug=m.slug)`)
       .all(kind).map(row => [String(row.slug), Boolean(row.wait_for_change)])) : new Map<string, boolean>();
@@ -54,7 +56,7 @@ export function backlog(store: Store, kind: Lane): Map<string, Omit<Progress, "d
           firstAt: String(r.first_at),
           updatedAt: String(r.updated_at),
           retryAt: r.retry_at && waiting.get(String(r.slug)) !== false ? String(r.retry_at) : null,
-          ...(waiting.get(String(r.slug)) ? { waitingForEvidence: true } : {}),
+          ...(r.reason === "needs-evidence" && waiting.get(String(r.slug)) ? { waitingForEvidence: true } : {}),
           attempts: Number(r.attempts),
           reason: String(r.reason),
         },
@@ -105,7 +107,7 @@ export function deferPage(
       reason,
       now,
       now,
-      retryAfterSeconds > 0 ? new Date(Date.now() + retryAfterSeconds * 1000).toISOString() : null,
+      retryAfterSeconds > 0 ? new Date(Date.parse(now) + retryAfterSeconds * 1000).toISOString() : null,
       Number(failed),
       stableJson(data),
     );

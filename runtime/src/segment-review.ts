@@ -9,7 +9,7 @@ import {
 } from "./agent.js";
 import { AgentBudgetExhausted } from "./agent-budget.js";
 import { legacyAudit, PAGE_SCOPE, type AuditCheckpoint } from "./audit-scope.js";
-import { agentInputPrompt, withinAgentInputBudget, type AgentInputBudget } from "./agent-output.js";
+import { agentInputPrompt, summaryTooLong, withinAgentInputBudget, type AgentInputBudget } from "./agent-output.js";
 import type {
   BusinessWikiConfig,
   EvidenceRecord,
@@ -29,6 +29,8 @@ type Unit = { key: string; [name: string]: unknown };
 type Packet = Record<string, unknown>;
 interface Checkpoint extends CheckpointParts, AuditCheckpoint {
   total: number;
+  segment?: string;
+  summaryFailures?: number;
   reviewPage?: string;
   reviewNotes?: string;
   candidate?: KnowledgeApplicability;
@@ -476,7 +478,22 @@ export async function reviewSegments(
         ...sizeInfo,
         budget,
       });
-    const check = (value: Packet) => validateResult(config, value, input.segment, parts);
+    // Shortening a rejected finding is not a new review. An objection may
+    // keep this packet pending, but it must never become a pass by editing.
+    let objection = false;
+    let overlong = false;
+    const check = (value: Packet) => {
+      try {
+        validateResult(config, value, input.segment, parts);
+      } catch (error) {
+        overlong = error instanceof ValidationError && summaryTooLong(error.errors);
+        if (overlong && value.segment === input.segment && value.verdict !== "clear") objection = true;
+        throw error;
+      }
+      overlong = false;
+      if (objection && value.verdict === "clear")
+        throw new ValidationError(["shortening a segment summary cannot clear a prior objection"]);
+    };
     try {
       calls++;
       const value = await runner.run(
@@ -518,9 +535,16 @@ export async function reviewSegments(
         ? Math.max(60, Math.ceil((Date.parse(retry) - Date.now()) / 1000))
         : Math.min(3600, 120 * 2 ** Math.min(5, attempts));
       const invalid = invalidAgentOutput(error);
-      const cooldown = invalid ? Math.max(delay, Math.min(3600, 300 * 2 ** Math.min(4, attempts))) : delay;
+      // Count exhausted calls, not individual adapter retries or unrelated
+      // historical deferrals. Any change to the packet starts a new streak.
+      const summaryFailures = invalid && overlong
+        ? 1 + (old?.segment === input.segment ? old.summaryFailures ?? 0 : 0)
+        : 0;
+      const cooldown = invalid ? Math.max(delay, Math.min(3600, 300 * 2 ** Math.min(4, attempts)),
+        summaryFailures >= 3 ? 21600 : summaryFailures === 2 ? 3600 : 0) : delay;
       return pending(invalid ? "invalid-audit-output" : "review-unavailable", cooldown, true, {
         ...sizeInfo,
+        ...(summaryFailures ? { summaryFailures } : {}),
         error: redactText(error instanceof Error ? error.message : String(error)).slice(0, 480),
       });
     }

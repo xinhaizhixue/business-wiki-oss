@@ -155,9 +155,9 @@ export class Worker {
     const reservedCalls = ingestionReserve ? Math.min(INGESTION_RESERVE_CALLS, Math.ceil(maximumCalls * 0.35)) : 0;
     let available = maximumCalls - reservedCalls;
     results.maintenance_budget = {ingestion_reserved_seconds:ingestionReserve, ingestion_reserved_calls:reservedCalls, calls};
-    const service = <T>(name:string, limit:number, action:()=>Promise<T>, until=maintenanceDeadline) =>
+    const service = <T>(name:string, limit:number, action:(budget: { remaining: number })=>Promise<T>, until=maintenanceDeadline) =>
       withAgentBudget(until,Math.min(limit, available),async scope=>{
-        try { return await action(); } finally { calls[name] = scope.calls; available -= scope.calls; }
+        try { return await action(scope); } finally { calls[name] = scope.calls; available -= scope.calls; }
       });
     const larkEnabled = hasLarkCollectors(this.config);
     if (larkEnabled) {
@@ -200,13 +200,36 @@ export class Worker {
     if (runHealth && indexBatch > 0 && (indexDue || newDemand) && Date.now() + 30_000 < maintenanceDeadline) {
       this.store.setState("context-index.last-run", utcNow());
       try {
-        const indexed = await service("applicability",5,()=>indexApplicability(this.store, { limit: indexBatch, busy: this.store.readyWorkCount()>0, runner: this.pipeline.runner }));
-        results.context_index = indexed;
-        published ||= Boolean(indexed.published);
+        await service("applicability", 5, async budget => {
+          const runner = this.pipeline.runner;
+          const busy = this.store.readyWorkCount() > 0;
+          const first = await indexApplicability(this.store, { limit: indexBatch, busy, runner });
+          results.context_index = first;
+          published ||= Boolean(first.published);
+          // An isolated page can leave a spare slot. Use it once, with its
+          // own snapshot and review, only after the first page is settled
+          // or cooling down. Never compete with ingestion or resume twice.
+          const held = first.deferred[0];
+          if (busy || indexBatch < 2 || first.attempted !== 1 || !first.remaining ||
+              (!first.indexed && !(held?.retry_in_seconds &&
+                ["needs-evidence", "conflict", "review-not-accepted", "review-concern"].includes(held.reason))) ||
+              budget.remaining < 2 || Date.now() + 30_000 >= maintenanceDeadline ||
+              this.store.readyWorkCount() || pendingSpoolCount(this.config)) return;
+          throwIfUpdateRequested();
+          const next = await indexApplicability(this.store, { limit: 1, runner });
+          if (!next.attempted) return;
+          published ||= Boolean(next.published);
+          results.context_index = {
+            attempted: 2, indexed: first.indexed + next.indexed, remaining: next.remaining,
+            batch_limit: Math.max(first.batch_limit, 2), published: Boolean(first.published || next.published),
+            deferred: [...first.deferred, ...next.deferred], groups: [first, next],
+          };
+        });
       } catch (error) {
         if (isUpdatePreempted(error)) throw error;
-        results.context_index = { indexed: 0, error: redactText(error instanceof Error ? error.message : String(error)).slice(0, 1000) };
+        results.context_index = { indexed: 0, ...object(results.context_index), error: redactText(error instanceof Error ? error.message : String(error)).slice(0, 1000) };
       }
+      object(results.context_index).calls = calls.applicability;
     }
     let sourceItems = 0;
     let earlySources = 0;

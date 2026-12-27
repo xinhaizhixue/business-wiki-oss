@@ -49,6 +49,26 @@ function publish(...pages: WikiPage[]) {
   );
 }
 
+test("a whole page name survives a crowded lexical window without needing a named source", () => {
+  const name = 'Copper "Atlas" 交接清单';
+  const alias = "Copper handover";
+  const body = "Evidence for the archive. ".repeat(500);
+  publish(page("handbook", other, { title: name, aliases: [alias], body }),
+    page("expired", other, { title: alias, retention: "ephemeral", retention_until: "2001-01-01T00:00:00Z" }));
+  for (let batch = 0; batch < 3; batch++)
+    publish(...Array.from({ length: 10 }, (_, i) => page("noise-" + (batch * 10 + i), other, {
+      title: name + " " + i + "-" + batch, summary: name + " " + alias, aliases: [alias + " notes"],
+    })));
+  for (const [query, match] of [[name, "title"], ["《" + name + "》", "title"], [alias.toUpperCase(), "alias"]] as const) {
+    const hit = search(store, query, { limit: 1, includeSources: false }).pages[0];
+    assert.equal(hit?.slug, "handbook");
+    assert.equal(hit?.retrieval_signals.name_match, match);
+    assert.equal(buildBrief(store, query, { limit: 1 }).facts[0]?.slug, "handbook");
+    assert.deepEqual(search(store, query, { filters: { project: "Elsewhere" } }).pages, []);
+  }
+  assert.equal(search(store, "notes on 《" + name + "》").pages.some(p => p.retrieval_signals.name_match), false);
+});
+
 test("a single source title recalls differently named pages even when the lexical window is full", () => {
   publish(page("target-one"), page("target-two"), page("target-three"));
   for (let batch = 0; batch < 4; batch++) {

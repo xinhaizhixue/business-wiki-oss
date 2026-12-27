@@ -40,7 +40,7 @@ export interface TaskContextOptions {
 }
 
 export { contextMetadata } from "./context-metadata.js";
-import { contextMetadata } from "./context-metadata.js";
+import { contextMetadata, excludesActions } from "./context-metadata.js";
 function active(page: PageRecord, now: number): boolean {
   return ["verified", "provisional", "disputed"].includes(page.status) && !(page.retention_until && Number.isFinite(Date.parse(page.retention_until)) && Date.parse(page.retention_until) <= now);
 }
@@ -184,11 +184,7 @@ function resolveTaskContext(store: Store, query: string, options: TaskContextOpt
   // Unknown/unspecified actions include all scoped required context instead of assuming none.
   const conservative = !options.actions?.length || !actions.length || gaps.some(item => item.kind === "unknown_action" || item.kind === "ambiguous_action");
   const matchesAction = (app: KnowledgeApplicability): boolean => conservative || !app.actions.length || app.actions.some(action => actions.includes(action.id));
-  const explicitlyExcludedAction = (app: KnowledgeApplicability): boolean => {
-    if (conservative) return false;
-    const relevant = app.actions.length ? actions.filter(action => app.actions.some(item => item.id === action)) : actions;
-    return relevant.length > 0 && relevant.every(action => app.excluded_actions.includes(action));
-  };
+  const explicitlyExcludedAction = (app: KnowledgeApplicability): boolean => !conservative && excludesActions(app, actions);
   const allowedEnvironment = (app: KnowledgeApplicability): boolean => !filters.environment || !app.environments.length || app.environments.some(value => normalizedName(value) === normalizedName(filters.environment!));
   // Do not load page bodies into the directory. Evaluate text predicates on
   // the authoritative SQLite rows in the same snapshot as topical search.

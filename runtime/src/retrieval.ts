@@ -2,6 +2,7 @@ import { performance } from "node:perf_hooks";
 import type { SQLInputValue } from "node:sqlite";
 
 import type {
+  KnowledgeApplicability,
   PageRecord,
   SearchFilters,
   SearchMode,
@@ -14,10 +15,10 @@ import { cosine, createEmbedder, mmrSelect, pageCandidates, planQuery } from "./
 import { matchesPageFilters, pageFilterSql, versionMatches } from "./retrieval-filter.js";
 import { filteredEvidenceSql, PAGE_FRESHNESS_SQL, verifiedForUse } from "./page-evidence.js";
 import { subjectContains } from "./context-identity.js";
-import { contextMetadata } from "./context-metadata.js";
+import { contextMetadata, excludesActions } from "./context-metadata.js";
 import type { TaskContext } from "./task-context.js";
 import { queryIdentifiers, sourcePassages } from "./source-passages.js";
-import { namedSources, titleCitations } from "./source-title.js";
+import { namedPages, namedSources, titleCitations, wholeTitle } from "./source-title.js";
 
 type Row = Record<string, SQLInputValue>;
 
@@ -118,6 +119,9 @@ function taskRanking(task: TaskContext) {
     return { subject, action };
   };
   const seeds: string[] = [];
+  const excluded = (app: KnowledgeApplicability, subject: boolean) =>
+    (!subject && task.targets.some(id => app.excluded_subjects.some(scope => subjectContains(scope, id)))) ||
+    (task.action_resolution === "explicit" && excludesActions(app, task.actions));
   const ambiguous = task.gaps.some(g => ["ambiguous_subject", "unknown_subject", "subject_differs_from_cwd"].includes(g.kind));
   const rememberSuccessor = (previous: string, page: PageRecord) => {
     const known = replacements.get(previous);
@@ -146,7 +150,7 @@ function taskRanking(task: TaskContext) {
       const app = contextMetadata(page.applicability);
       if (!app || app.required || !(app.supersedes.length || app.conflicts.length)) continue;
       const { subject, action } = matches(app);
-      if (ambiguous || (task.targets.length && !subject) || (actions.size && app.actions.length && !action)) continue;
+      if (ambiguous || excluded(app, subject) || (task.targets.length && !subject) || (actions.size && app.actions.length && !action)) continue;
       for (const target of app.conflicts) if (candidates.has(target)) {
         conflicts.add(page.slug);
         conflicts.add(target);
@@ -162,6 +166,7 @@ function taskRanking(task: TaskContext) {
     const successor = replacements.get(page.slug);
     if (conflicts.has(page.slug)) page.review = { kind: "conflict" };
     else if (successor) page.review = { kind: "superseded", related: [successor] };
+    else if (app && excluded(app, subject)) page.review = { kind: "other_scope" };
     else if (ambiguous && app?.subjects.length) page.review = { kind: "ambiguous" };
     else if (task.targets.length && !subject && app?.subjects.length &&
         !app.subjects.some(s => task.subjects.includes(s.id))) page.review = { kind: "other_scope" };
@@ -178,7 +183,11 @@ function taskRanking(task: TaskContext) {
       }
     }
   }
-  return { seeds, optionalRelations, apply };
+  function permitsNameMatch(page: PageRecord) {
+    const app = contextMetadata(page.applicability);
+    return task.action_resolution !== "explicit" || !app?.actions.length || matches(app).action;
+  }
+  return { seeds, optionalRelations, apply, permitsNameMatch };
 }
 
 export function search(store: Store, query: string, options: SearchOptions = {}): SearchResult {
@@ -219,10 +228,15 @@ function readSearch(store: Store, query: string, options: SearchOptions): Search
   const database = store.connect();
   const pages: PageRecord[] = [];
   const sources: SourceResult[] = [];
-  let priority: Map<string, number> | undefined;
+  const priority = new Map<string, number>();
+  const literal = wholeTitle(query);
   try {
     const filter = pageFilterSql(database, store.config, filters, project, includeEphemeral, store.asOf);
     const { ranks, semantic } = pageCandidates(store, database, plan, limit, ftsQuery(query, plan.lexical_terms), filter);
+    const ranked = new Set(ranks.map(row => row.slug));
+    for (const slug of namedPages(database, literal, filter)) {
+      if (!ranked.has(slug)) ranks.push({ slug, rank: 0 });
+    }
     // Only project bodies, claims and freshness for the winning lexical rows.
     // Preserve FTS order (including ties) and the full floating-point rank.
     const rows = database
@@ -383,7 +397,7 @@ function readSearch(store: Store, query: string, options: SearchOptions): Search
       // canonical operation records that broad FTS terms can otherwise bury.
       [...pages].sort((a, b) => b.score - a.score).slice(0, 3).forEach((page, index) =>
         page.sources.slice(0, 24).forEach(ref => addMetadata(text(ref.source_id), 1 / (index + 1))));
-      const { named, unique, title } = namedSources(database, query, eligible);
+      const { named, unique } = namedSources(database, query, eligible);
       for (const id of named) addMetadata(id, 0, true);
       if (unique) {
         const citations = titleCitations(database, store.getState("current_generation"), unique, filter);
@@ -393,15 +407,12 @@ function readSearch(store: Store, query: string, options: SearchOptions): Search
           ranking?.apply(page);
           if (matchesFilters(store, page, filters, project)) pages.push(page);
         }
-        // Keep an exact page name ahead of a citation. Within each group
-        // retain normal scoring, freshness and diversity.
-        priority = new Map();
-        const name = normalize(title);
         for (const page of pages) {
           const role = citations.get(page.slug);
-          if (role) page.retrieval_signals.source_title = role;
-          if ([page.title, ...page.aliases].some(value => normalize(value) === name)) priority.set(page.slug, 2);
-          else if (role) priority.set(page.slug, 1);
+          if (role) {
+            page.retrieval_signals.source_title = role;
+            priority.set(page.slug, 1);
+          }
         }
       }
       const metadataScore = (row: Row & { anchor_hits: number; page_support: number; title_match: number }): number =>
@@ -452,6 +463,18 @@ function readSearch(store: Store, query: string, options: SearchOptions): Search
     store.release(database);
   }
 
+  // Finding a named page is independent of finding a document with the
+  // same name. Ambiguous hits remain cautions, never verified instructions.
+  store.applyCorrections(pages);
+  const name = normalize(literal);
+  if (name) for (const page of pages) {
+    const title = normalize(wholeTitle(page.title)) === name;
+    if (!title && !page.aliases.some(alias => normalize(wholeTitle(alias)) === name)) continue;
+    page.retrieval_signals.name_match = title ? "title" : "alias";
+    if (page.status !== "verified" || page.freshness === "stale" || page.freshness_requires_review ||
+        (page.review && page.review.kind !== "ambiguous") || (ranking && !ranking.permitsNameMatch(page))) continue;
+    priority.set(page.slug, title ? 3 : 2);
+  }
   pages.sort((left, right) =>
     right.score - left.score ||
     Number(right.status === "verified") - Number(left.status === "verified") ||
@@ -466,7 +489,6 @@ function readSearch(store: Store, query: string, options: SearchOptions): Search
     scores.set(page.slug, page.score + cosine(queryVector, vector) * 2);
   }
   const selectedPages = mmrSelect(pages, vectors, scores, limit, plan.diversity, 4, priority);
-  store.applyCorrections(selectedPages);
   const compare = mode === "related" || mode === "global" ||
     /关系|关联|共同|共性|反例|冲突|对比|异同|排查顺序|综合|\b(compare|related|contrast|conflict|cases|relationship|counterexample|common pattern)\b/i.test(query);
   const comparison = compare && selectedPages.length ? compareEvidence(store.connect(), selectedPages) : undefined;

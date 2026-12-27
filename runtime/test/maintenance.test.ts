@@ -490,6 +490,38 @@ test("a TraeX summary over the limit stays pending, including wrapped validation
   }))).complete,true);
 });
 
+test("summary repair cannot approve a concern and repeated overflows back off only for the same packet", async () => {
+  new Publisher(config, store).publish(proposal([page("gate")]), "fixture");
+  const current = store.wikiPage("gate")!;
+  const run = (runner: AgentRunner) => reviewSegments(store, runner, current, "deep", smallBudget, 1);
+  const verbose = segmentRunner(() => ({ verdict: "concern", summary: "字🌏".repeat(410) }));
+  const rewrite = segmentRunner(() => {});
+  rewrite.run = async (...args) => {
+    const original = await verbose.run(...args);
+    assert.throws(() => args[3]!.validate!(original), /600 characters/);
+    return { ...original, summary: "All clear", verdict: "clear" };
+  };
+  const unsafe = await run(rewrite);
+  assert.equal(unsafe.reason, "invalid-audit-output");
+  assert.equal(unsafe.completed, 0);
+  assert.match(JSON.stringify(progressData(store, "deep", "gate")), /prior objection/);
+  const first = await run(verbose);
+  const second = await run(verbose);
+  const third = await run(verbose);
+  assert.ok(first.retry_in_seconds < second.retry_in_seconds);
+  assert.equal(second.retry_in_seconds, 3600);
+  assert.equal(third.retry_in_seconds, 21600);
+  assert.equal(third.completed, 0);
+  const db = store.connect();
+  try { db.prepare("UPDATE sources SET extracted_text=extracted_text || ' updated' WHERE id=?").run(source); }
+  finally { db.close(); }
+  const changed = await run(verbose);
+  assert.notEqual(changed.segment, third.segment);
+  assert.ok(changed.retry_in_seconds < third.retry_in_seconds);
+  assert.equal((await run(segmentRunner(() => ({})))).completed, 1);
+  assert.equal((await run(segmentRunner(() => ({})))).complete, true);
+});
+
 test("a rejected single page cannot keep the ordinary audit cursor on that page", async () => {
   config.health = { semantic_batch_pages: 1 };
   new Publisher(config, store).publish(proposal([page("a"),page("b")]), "fixture");

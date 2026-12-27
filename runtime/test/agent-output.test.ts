@@ -215,6 +215,7 @@ test("the bounded segment contract ends long inputs with the explicit per-packet
   const input = agentInputPrompt(config,"long evidence ".repeat(2000),"segment-review.schema.json");
   assert.ok(input.lastIndexOf("Hard limit 600 characters") > input.lastIndexOf("</output_schema>"));
   assert.match(input, /every unit key in checked/);
+  assert.ok(input.lastIndexOf("25 words") > input.lastIndexOf("Use strict JSON"));
   assert.doesNotMatch(agentInputPrompt(config,"evidence","proposal.schema.json"), /every unit key in checked/);
 });
 
@@ -248,6 +249,7 @@ test("TraeX gets the measured segment summary length and must reissue a valid, c
   assert.ok(calls[1]!.startsWith(calls[0]!));
   assert.ok(calls[1]!.includes(JSON.stringify(rejected)));
   assert.ok(calls[1]!.indexOf("rejected summary had") > calls[1]!.indexOf("</validation_feedback>"));
+  assert.match(calls[1]!, /Preserve the verdict/);
   assert.deepEqual(
     receipts()
       .map((r) => r.outcome)
