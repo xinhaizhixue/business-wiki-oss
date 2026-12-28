@@ -82,9 +82,10 @@ test("waiting sources spend one reserved slot, then both due audits see the new 
 });
 
 test("a hook arriving during an audit uses the same run and ingestion limit exactly once", async t => {
-  const { config, root, worker, store, ids, old, order } = await setup(t);
+  const { config, worker, store, ids, old, order } = await setup(t);
   store.finishItems("sources", [old]);
-  const material = { event_type: "UserPromptSubmit", session_id: "fixture", cwd: root, payload: { prompt: "late event" } };
+  // The real hook records the resolved workspace, even under a symlinked TMPDIR.
+  const material = { event_type: "UserPromptSubmit", session_id: "fixture", cwd: config._workspace_root, payload: { prompt: "late event" } };
   const id = "evt-" + sha256(stableJson(material)).slice(0, 24);
   const audit = worker.doctor.semantic.bind(worker.doctor);
   worker.doctor.semantic = async (deep, structural) => {
@@ -93,6 +94,7 @@ test("a hook arriving during an audit uses the same run and ingestion limit exac
     return audit(deep, structural);
   };
   const result = await worker.runOnce({ force: true });
+  assert.deepEqual((result.event_spool as { errors: unknown[] }).errors, []);
   assert.deepEqual(order, ["structure", "semantic", "deep", "events"]);
   assert.deepEqual(ids, [id]);
   assert.equal((result.event_spool as { inserted: number }).inserted, 1);
