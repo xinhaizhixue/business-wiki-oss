@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { reserveAgentCall } from "../src/agent-budget.js";
 import type { AgentRunner } from "../src/agent.js";
 import { addText } from "../src/ingest.js";
 import { Pipeline } from "../src/pipeline.js";
 import { Publisher } from "../src/publisher.js";
+import { sha256, stableJson } from "../src/util.js";
 import { Worker } from "../src/worker.js";
 import { workerReceipt } from "../src/worker-receipt.js";
 import { maintenanceFixture, proposal } from "./maintenance-fixture.js";
@@ -76,6 +79,27 @@ test("waiting sources spend one reserved slot, then both due audits see the new 
   assert.equal((result.agent_budget as { calls: number }).calls, 3);
   assert.deepEqual(store.claimSourceIds([retry]), []);
   assert.equal(store.claimSourceIds([fresh]).length, 1);
+});
+
+test("a hook arriving during an audit uses the same run and ingestion limit exactly once", async t => {
+  const { config, worker, store, ids, old, order } = await setup(t);
+  store.finishItems("sources", [old]);
+  // The real hook records the resolved workspace, even under a symlinked TMPDIR.
+  const material = { event_type: "UserPromptSubmit", session_id: "fixture", cwd: config._workspace_root, payload: { prompt: "late event" } };
+  const id = "evt-" + sha256(stableJson(material)).slice(0, 24);
+  const audit = worker.doctor.semantic.bind(worker.doctor);
+  worker.doctor.semantic = async (deep, structural) => {
+    if (deep) writeFileSync(join(config._brain_home, "state", "event-spool", id + ".json"),
+      stableJson({ ...material, id, priority: 1, created_at: new Date().toISOString() }), { mode: 0o600 });
+    return audit(deep, structural);
+  };
+  const result = await worker.runOnce({ force: true });
+  assert.deepEqual((result.event_spool as { errors: unknown[] }).errors, []);
+  assert.deepEqual(order, ["structure", "semantic", "deep", "events"]);
+  assert.deepEqual(ids, [id]);
+  assert.equal((result.event_spool as { inserted: number }).inserted, 1);
+  assert.equal(schedule(result).rounds, 1);
+  assert.equal(store.readyWorkCount(), 0);
 });
 
 test("an eligible event batch or a smaller reserve keeps normal ordering", async t => {

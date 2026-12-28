@@ -115,13 +115,14 @@ export class Worker {
     const signal = join(this.config._brain_home, "state", "wakeup.signal");
     unlinkIfPresent(signal);
     throwIfUpdateRequested();
+    const spool = importEventSpool(this.config, this.store);
     const results: Record<string, unknown> = {
       runtime: "typescript",
       sources: [],
       events: [],
       health: [],
       timed_out: false,
-      event_spool: importEventSpool(this.config, this.store),
+      event_spool: spool,
     };
     let pointerFailed = false;
     try {
@@ -189,7 +190,7 @@ export class Worker {
       }
     }
     const retrieval = object(this.config.retrieval);
-    const indexBatch = Number(retrieval.applicability_backfill_batch ?? 2);
+    const indexBatch = Number(retrieval.applicability_backfill_batch ?? 3);
     const indexedAt = Date.parse(this.store.getState("context-index.last-run") ?? "");
     const indexDue = !Number.isFinite(indexedAt) || Date.now() - indexedAt >= Number(retrieval.applicability_backfill_interval_hours ?? 1) * 3_600_000;
     const demandAt = Date.parse(contextIndexDemand(this.store).requested_at ?? "");
@@ -202,26 +203,28 @@ export class Worker {
       try {
         await service("applicability", 5, async budget => {
           const runner = this.pipeline.runner;
-          const busy = this.store.readyWorkCount() > 0;
+          const busy = this.store.readyWorkCount() > 0 || pendingSpoolCount(this.config) > 0;
+          const allowance = budget.remaining;
           const first = await indexApplicability(this.store, { limit: indexBatch, busy, runner });
           results.context_index = first;
           published ||= Boolean(first.published);
-          // An isolated page can leave a spare slot. Use it once, with its
-          // own snapshot and review, only after the first page is settled
-          // or cooling down. Never compete with ingestion or resume twice.
+          // A spare page slot is not a spare extraction and review. A
+          // routine scan can top up a cheap continuation, but only fresh
+          // demand or an explicit run warrants two full independent groups.
           const held = first.deferred[0];
           if (busy || indexBatch < 2 || first.attempted !== 1 || !first.remaining ||
+              (!newDemand && !force && allowance - budget.remaining >= 2) ||
               (!first.indexed && !(held?.retry_in_seconds &&
                 ["needs-evidence", "conflict", "review-not-accepted", "review-concern"].includes(held.reason))) ||
               budget.remaining < 2 || Date.now() + 30_000 >= maintenanceDeadline ||
               this.store.readyWorkCount() || pendingSpoolCount(this.config)) return;
           throwIfUpdateRequested();
-          const next = await indexApplicability(this.store, { limit: 1, runner });
+          const next = await indexApplicability(this.store, { limit: Math.min(2, indexBatch - 1), runner });
           if (!next.attempted) return;
           published ||= Boolean(next.published);
           results.context_index = {
-            attempted: 2, indexed: first.indexed + next.indexed, remaining: next.remaining,
-            batch_limit: Math.max(first.batch_limit, 2), published: Boolean(first.published || next.published),
+            attempted: 1 + next.attempted, indexed: first.indexed + next.indexed, remaining: next.remaining,
+            batch_limit: Math.max(first.batch_limit, 1 + next.attempted), published: Boolean(first.published || next.published),
             deferred: [...first.deferred, ...next.deferred], groups: [first, next],
           };
         });
@@ -323,6 +326,12 @@ export class Worker {
           (results.health as JsonObject[]).push(saved.error === report.error ? saved : report);
         }
       }
+    }
+    // A long review may have spanned several new hook events. Give them
+    // one chance at this run's ingestion budget, without retrying bad files.
+    if (!results.timed_out && !spool.errors.length && Date.now() < deadline && pendingSpoolCount(this.config)) {
+      throwIfUpdateRequested();
+      importEventSpool(this.config, this.store, spool);
     }
     // Explicit maintenance opt-in reuses this Worker and lease. Foreground
     // queries, package installation and init never enable or run this step.

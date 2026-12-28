@@ -512,11 +512,17 @@ export async function reviewSegments(
         reviews.clear();
         return pending("snapshot-changed");
       }
-      if (value.verdict === "concern" || (final && value.verdict !== "clear"))
-        return pending(value.verdict === "concern" ? "review-concern" : "needs-evidence", 21600, true, {
+      if (value.verdict === "concern" || (final && value.verdict !== "clear")) {
+        // Prior timeouts and unrelated segments do not count as objections.
+        const previousDelay = value.verdict === "concern" && existing?.reason === "review-concern" &&
+          existing.retryAt && old?.fingerprint === fingerprint && old.segment === input.segment
+          ? Date.parse(existing.retryAt) - Date.parse(existing.updatedAt) : 0;
+        return pending(value.verdict === "concern" ? "review-concern" : "needs-evidence",
+          previousDelay >= 43_200_000 ? 86400 : previousDelay >= 21_600_000 ? 43200 : 21600, true, {
           ...sizeInfo,
           finding: redactText(String(value.summary)).slice(0, 600),
         });
+      }
       reviews.save(i, {
         segment: input.segment,
         checked: value.checked as string[],

@@ -220,10 +220,21 @@ next writable initialization. Each hit must match an actual name and pass the sa
 Ambiguous names can surface leads that still require review. A name match grants
 no authority and never removes a prerequisite.
 
-Only rejected groups reduce the adaptive batch size. After a single-page review,
-an idle Worker may use one spare page slot for a separate extraction and review
-within the original time, page and call budgets. The reviewer sees each original
-once, with the exact proposed applicability fields keyed by slug. Repeated
+The Worker rotates requested work, the least recently attempted eligible
+retry and a sequential scan. Retries stay separate and leave the scan cursor
+alone. At the default limit, up to three fresh pages share one extraction
+and independent review when idle. Busy runs start with one page. Explicit
+limits and prompt budgets still apply. Only rejected groups reduce the
+adaptive batch size. After two calls on one page, routine indexing leaves
+the remaining slots for a later run. New demand or an explicit forced run
+may use the remaining budget for a separate group.
+
+Each review includes the original pages and exact proposed fields keyed by
+slug. After a group rejection, a matching single-page draft may save an
+extraction. The Worker validates it against the current page, citations,
+linked context and contract, then submits the page, evidence and previous
+objection for a fresh independent review. Individual rejections discard
+the draft. Repeated
 single-page conflicts back off for up to a day. Changed citations can make the
 page eligible earlier. Scheduled receipts include `context_index.calls`.
 

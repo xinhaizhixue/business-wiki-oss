@@ -1,4 +1,4 @@
-import { firstIsolation, type Progress } from "./maintenance-progress.js";
+import { firstIsolation, readyForReview, type Progress } from "./maintenance-progress.js";
 import type { Store } from "./store.js";
 
 type Deferred = Omit<Progress, "data">;
@@ -23,9 +23,9 @@ export function ordinaryTurn(sweep: Cursor, hasBacklog: boolean) {
   return { segment_turn: hasBacklog, tail_turns: 0, promoted: hasBacklog && sweep.promoted === true };
 }
 
-// Entries arrive in least-recently-attempted order. Give a newly isolated
-// page its first due retry promptly. After a promotion the oldest eligible
-// entry gets a turn, even across intervening normal batches and restarts.
+// A page still awaiting a valid packet competes with the ordinary scan,
+// not just with other incomplete pages. Reserve every turn after a promotion
+// for the oldest eligible page, including across restarts.
 function nextDeferred(
   queue: Iterable<Deferred>,
   hashes: ReadonlyMap<string, string>,
@@ -33,13 +33,21 @@ function nextDeferred(
   now: number,
 ) {
   let oldest: Deferred | undefined;
+  let firstRetry: Deferred | undefined;
+  let continuation: Deferred | undefined;
+  let active = 0;
   for (const row of queue) {
-    if (row.pageHash === hashes.get(row.slug) && (row.waitingForEvidence || (row.retryAt && !(Date.parse(row.retryAt) <= now)))) continue;
+    if (row.pageHash === hashes.get(row.slug) && !readyForReview(row, now)) continue;
     oldest ??= row;
-    if (promoted) break;
-    if (firstIsolation(row)) return { pending: row, promote: row !== oldest };
+    if (firstIsolation(row) || row.firstSummaryRetry) firstRetry ??= row;
+    if (row.reason === "invalid-audit-output" || row.reason === "in-progress" || row.reason === "segment-planned" ||
+        row.reason === "run-budget" || (row.reason === "needs-evidence" && !row.retryAt)) {
+      continuation ??= row;
+      active++;
+    }
   }
-  return { pending: oldest, promote: false };
+  const pending = promoted ? oldest : firstRetry ?? continuation ?? oldest;
+  return { pending, promote: pending !== oldest, busy: active > 1 };
 }
 
 export function auditTurn(
@@ -51,7 +59,7 @@ export function auditTurn(
 ) {
   const after = typeof sweep.after_slug === "string" ? sweep.after_slug : "";
   const found = after ? pages.findIndex(page => page.slug.localeCompare(after) > 0) : 0;
-  const { pending, promote } = nextDeferred(outstanding.values(), hashes, sweep.promoted === true, now);
+  const { pending, promote, busy } = nextDeferred(outstanding.values(), hashes, sweep.promoted === true, now);
   const count = sweep.tail_turns;
   const tail = typeof count === "number" && Number.isSafeInteger(count) && count > 0 ? count : 0;
   const atEnd = found < 0 && sweep.scan_complete === true && pending !== undefined && tail < maxTailTurns;
@@ -60,14 +68,17 @@ export function auditTurn(
   const eligible = outstanding.size ? remaining.filter(page => !outstanding.has(page.slug)) : remaining;
   const deferred = outstanding.size > 0 &&
     (!eligible.length || (pending !== undefined && sweep.segment_turn === true && found >= 0));
+  // Spend existing turns on several ready continuations before opening
+  // another page. Keep at least one ordinary turn in every four.
+  const burst = busy && tail + 1 < 3;
   return {
     after, offset, eligible, deferred, pending,
     // A normal turn can itself discover a new long page or fail validation.
     // Neither case spends the oldest queued page's reserved turn.
     ordinaryState: ordinaryTurn(sweep, outstanding.size > 0),
     deferredState: {
-      segment_turn: false,
-      tail_turns: !eligible.length && pending ? Math.min(maxTailTurns, tail + 1) : 0,
+      segment_turn: burst,
+      tail_turns: pending && (!eligible.length || burst) ? Math.min(maxTailTurns, tail + 1) : 0,
       promoted: pending ? promote : sweep.promoted === true,
     },
   };

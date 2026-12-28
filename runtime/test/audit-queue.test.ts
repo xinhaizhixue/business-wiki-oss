@@ -3,7 +3,7 @@ import test, { type TestContext } from "node:test";
 import type { AgentRunner } from "../src/agent.js";
 import { AgentBudgetExhausted } from "../src/agent-budget.js";
 import { auditTurn, readAuditCursor } from "../src/audit-queue.js";
-import { Doctor } from "../src/doctor.js";
+import { Doctor, healthDue } from "../src/doctor.js";
 import { backlog, deferPage, progressSummary } from "../src/maintenance-progress.js";
 import { Publisher } from "../src/publisher.js";
 import { Store } from "../src/store.js";
@@ -12,7 +12,7 @@ import { maintenanceFixture, proposal } from "./maintenance-fixture.js";
 type Kind = "semantic" | "deep";
 
 async function fixture(t: TestContext, slugs: string[], kind: Kind = "semantic") {
-  const { store, config, page, segmentRunner, dispose } = await maintenanceFixture();
+  const { store, config, page, source, segmentRunner, dispose } = await maintenanceFixture();
   t.after(dispose);
   config.health = { semantic_batch_pages: 1, deep_batch_pages: 1, segments_per_run: 2 };
   const published = new Publisher(config, store).publish(proposal(slugs.map(page)), "fixture");
@@ -30,7 +30,7 @@ async function fixture(t: TestContext, slugs: string[], kind: Kind = "semantic")
         .run(date, wait ? null : date, kind, slug);
     } finally { db.close(); }
   }
-  return { store, run, enqueue, queue, state, calls: () => calls, generation: published.generation_id, segmentRunner };
+  return { store, config, source, run, enqueue, queue, state, calls: () => calls, generation: published.generation_id, segmentRunner };
 }
 
 const segment = (result: Record<string, unknown>) => result.segment as { slug: string; reason: string } | null;
@@ -86,6 +86,60 @@ test("promotion cannot displace the oldest page twice across restarts or a new o
   assert.deepEqual(coverage(await f.run()).audited_slugs, ["c"]);
   assert.equal(segment(await f.run())!.slug, "older");
   assert.deepEqual([...f.queue().keys()].sort(), ["a", "x"]);
+});
+
+test("an expired first summary retry gets a bounded turn even behind a large queue across restarts", async t => {
+  const old = Array.from({ length: 16 }, (_, i) => "old-" + i);
+  const f = await fixture(t, ["a", "b", "cooling", ...old, "retry"]);
+  for (const slug of old) f.enqueue(slug, "invalid-audit-output");
+  f.enqueue("cooling", "invalid-audit-output", true);
+  f.enqueue("retry", "invalid-audit-output");
+  const db = f.store.connect();
+  try {
+    db.exec(`UPDATE maintenance_progress SET attempts=5,progress_json='{"summaryFailures":1}'
+      WHERE slug IN ('retry','cooling')`);
+  } finally { db.close(); }
+  f.store.setState(f.state, JSON.stringify({ segment_turn: true }));
+  for (const slug of ["retry", old[0], old[1]]) {
+    const report = await f.run();
+    assert.equal(segment(report)?.slug, slug);
+    assert.deepEqual(coverage(report).audited_slugs, [slug]);
+    assert.equal(coverage(report).sweep_complete, false);
+  }
+  assert.deepEqual(coverage(await f.run()).audited_slugs, ["a"]);
+  assert.equal(segment(await f.run())?.slug, old[2]);
+  assert.equal(f.queue().get("cooling")?.attempts, 5);
+  assert.equal(f.calls(), 8);
+});
+
+test("only actionable debt accelerates a partial sweep, including corrected citations and elapsed retries", async t => {
+  const f = await fixture(t, ["a", "held", "timed"], "deep");
+  deferPage(f.store, "deep", f.store.wikiPage("held")!, "needs-evidence", {}, 21600);
+  deferPage(f.store, "deep", f.store.wikiPage("timed")!, "review-concern", {}, 21600);
+  const first = await f.run();
+  const debt = first.backlog as Record<string, number>;
+  assert.deepEqual([debt.ready, debt.cooling, debt.waiting_for_evidence], [0, 1, 1]);
+  const due = () => healthDue(f.config, f.store, "deep");
+  const db = f.store.connect();
+  try {
+    const age = (minutes: number) => db.prepare("UPDATE health_runs SET finished_at=? WHERE kind='deep'")
+      .run(new Date(Date.now() - minutes * 60000).toISOString());
+    age(61);
+    assert.equal(due(), true, "the normal batch interval still applies");
+    age(6);
+    assert.equal(due(), false);
+    db.exec("UPDATE maintenance_progress SET retry_at='2020-01-01T00:00:00.000Z' WHERE slug='timed'");
+    assert.equal(due(), true);
+    db.exec("UPDATE maintenance_progress SET retry_at='2099-01-01T00:00:00.000Z' WHERE slug='timed'");
+    assert.equal(due(), false);
+    db.prepare("UPDATE sources SET extracted_text=extracted_text || ' correction' WHERE id=?").run(f.source);
+    assert.equal(due(), true);
+    assert.equal(progressSummary(f.store, "deep").ready, 2);
+    age(1);
+    assert.equal(due(), false, "do not spin on a recent attempt");
+  } finally { db.close(); }
+  assert.equal(f.calls(), 0);
+  assert.equal(f.queue().size, 2);
 });
 
 test("isolating the final page updates coverage and keeps the original page in cooldown", async t => {

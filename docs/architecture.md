@@ -558,17 +558,29 @@ indivisible over-budget unit remains explicit debt.
 
 The lexical cursor advances past an isolated page. New publications do not
 restart the rotation. Changed pages behind it are revisited on the next
-rotation. Pending work alternates with ordinary pages and carries its own
+rotation. Pending work shares turns with ordinary pages and carries its own
 retry delay. Eligibility means a page can be scheduled. Actual start times
 also depend on the Worker, provider cooldowns and the run budget.
 
 Both semantic and deep sweeps keep their own queue and cursor. Deferred
-pages normally run in least-recently-attempted order. A newly isolated
-single page gets one earlier turn after its delay. The next deferred
-turn goes to the oldest eligible entry, including after a restart or
+pages normally run in least-recently-attempted order. An isolated page
+or a packet with a first overlong summary can move ahead after its delay.
+Interrupted checks and invalid results also take priority over repeated
+findings. After any promotion the next deferred turn goes to the oldest
+eligible entry, including after a restart or
 an intervening failed ordinary batch. A changed page hash still invalidates
 the old wait. A held segment without a retry time means there are other
-segments to examine. It stays in the regular queue.
+segments to examine. It stays in the regular queue. With multiple ready
+continuations, up to three deferred reviews can run between regular batches.
+
+The queue reports ready, cooling and waiting-for-evidence counts separately.
+Only actionable debt uses the short partial-review interval. Otherwise,
+ordinary batches keep their configured interval. An objection to the same
+unchanged segment retries after six, twelve and then twenty-four hours.
+New evidence on the cited record can make it eligible earlier. Waiting
+never grants coverage. The Worker checks the local event spool once more
+before ingestion so events received during maintenance can share the
+current run's limits.
 
 At the end of a scan, allow up to four consecutive deferred turns to finish
 short sequences of segments. If ready work remains, restart ordinary batches

@@ -4,7 +4,7 @@ import { structuralHealth } from "./structural-health.js";
 import { auditIssues, issueCounts, pageAudit } from "./audit-scope.js";
 import { auditTurn, ordinaryTurn, readAuditCursor } from "./audit-queue.js";
 import { AgentBudgetExhausted } from "./agent-budget.js";
-import { backlog, deferPage, progressData, progressSummary, resolvePage } from "./maintenance-progress.js";
+import { backlog, deferPage, progressData, progressSummary, readyForReview, resolvePage } from "./maintenance-progress.js";
 import { citationWindow, passageExcerpt } from "./review-citations.js";
 import { references, reviewSegments } from "./segment-review.js";
 import { AgentRunner, invalidAgentOutput } from "./agent.js";
@@ -401,6 +401,16 @@ export function healthDue(config: BusinessWikiConfig, store: Store, kind: "struc
       if (kind !== "structural" && latest.status === "error" && String(report.error ?? "").includes("one bounded Wiki page exceeds semantic health input budget")) return true;
       const seconds = Number(report.retry_after_seconds);
       if (Number.isFinite(seconds) && seconds > 0) retry = Math.max(60, Math.min(21600, seconds)) * 1000;
+      if (kind !== "structural" && latest.status === "partial" && Number(object(report.backlog).pending) > 0) {
+        // A held finding keeps coverage partial, but is not permission to
+        // launch a fresh batch every five minutes. Recheck current eligibility
+        // so elapsed retries and newly arrived evidence can wake the lane.
+        const now = Date.now();
+        const ordinary = Number(object(config.health).batch_interval_hours ?? 1) * 3_600_000;
+        if (now - finished >= ordinary) return true;
+        if (now - finished < Math.min(retry, 300_000)) return false;
+        return [...backlog(store, kind).values()].some(row => readyForReview(row, now));
+      }
     } catch {}
     return Date.now() - finished >= retry;
   }

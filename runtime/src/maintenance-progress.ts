@@ -11,11 +11,16 @@ export interface Progress<T = Record<string, unknown>> {
   retryAt: string | null;
   attempts: number;
   waitingForEvidence?: boolean;
+  firstSummaryRetry?: boolean;
   data: T;
 }
 
 export function firstIsolation(row: Pick<Progress, "reason" | "attempts">): boolean {
   return row.reason === "isolated-single-page" && row.attempts === 1;
+}
+
+export function readyForReview(row: Pick<Progress, "retryAt" | "waitingForEvidence">, now: number): boolean {
+  return !row.waitingForEvidence && (!row.retryAt || Date.parse(row.retryAt) <= now);
 }
 
 /** Compact metadata for scheduling. Only the selected page needs its receipt bodies. */
@@ -25,7 +30,7 @@ export function backlog(store: Store, kind: Lane): Map<string, Omit<Progress, "d
     if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='maintenance_progress'").get()) return new Map();
     // Do not spend periodic model calls on a completed but inconclusive
     // review. Resume on a changed page or an updated record it actually cites.
-    // A changed citation also wakes an isolated applicability conflict early.
+    // A changed citation also wakes an isolated conflict or concern early.
     // Conflicts keep a timed retry even when all citations are unchanged.
     const indexed = db.prepare("SELECT 1 FROM state WHERE key='page_evidence.generation' AND value=(SELECT value FROM state WHERE key='current_generation')").get();
     const waiting = indexed ? new Map(db.prepare(`
@@ -36,15 +41,19 @@ export function backlog(store: Store, kind: Lane): Map<string, Omit<Progress, "d
           OR EXISTS(SELECT 1 FROM plaintext_authorizations a WHERE a.source_id=e.source_id AND a.authorized_at>m.updated_at)
         )) wait_for_change
       FROM maintenance_progress m JOIN pages p ON p.slug=m.slug AND p.content_hash=m.page_hash
-      WHERE m.kind=? AND (m.reason='needs-evidence' OR
+      WHERE m.kind=? AND (m.reason IN ('needs-evidence','review-concern') OR
         (m.kind='applicability' AND m.reason IN ('conflict','review-not-accepted'))) AND m.retry_at IS NOT NULL
         AND (unixepoch(m.retry_at)-unixepoch(m.updated_at))>=21600
         AND EXISTS(SELECT 1 FROM page_evidence e WHERE e.slug=m.slug)`)
       .all(kind).map(row => [String(row.slug), Boolean(row.wait_for_change)])) : new Map<string, boolean>();
     const rows = db
       .prepare(
-        `SELECT slug,page_hash,reason,first_at,updated_at,retry_at,attempts FROM maintenance_progress
-      WHERE kind=? ORDER BY updated_at,first_at,slug`,
+        `SELECT m.slug,m.page_hash,m.reason,m.first_at,m.updated_at,m.attempts,
+          CASE WHEN p.content_hash=m.page_hash THEN m.retry_at END retry_at,
+          CASE WHEN m.reason='invalid-audit-output' AND json_valid(m.progress_json)
+            THEN json_extract(m.progress_json,'$.summaryFailures') END summary_failures
+         FROM maintenance_progress m LEFT JOIN pages p ON p.slug=m.slug
+         WHERE m.kind=? ORDER BY m.updated_at,m.first_at,m.slug`,
       )
       .all(kind);
     return new Map(
@@ -57,6 +66,7 @@ export function backlog(store: Store, kind: Lane): Map<string, Omit<Progress, "d
           updatedAt: String(r.updated_at),
           retryAt: r.retry_at && waiting.get(String(r.slug)) !== false ? String(r.retry_at) : null,
           ...(r.reason === "needs-evidence" && waiting.get(String(r.slug)) ? { waitingForEvidence: true } : {}),
+          ...(r.summary_failures === 1 ? { firstSummaryRetry: true } : {}),
           attempts: Number(r.attempts),
           reason: String(r.reason),
         },
@@ -127,6 +137,9 @@ export function resolvePage(store: Store, kind: Lane, slug: string): void {
 
 export function progressSummary(store: Store, kind: Lane): Record<string, unknown> {
   const queue = [...backlog(store, kind).values()];
+  const now = Date.now();
+  const ready = queue.filter(item => readyForReview(item, now)).length;
+  const waiting = queue.filter(item => item.waitingForEvidence).length;
   const reasons = new Map<string, number>();
   for (const value of queue) reasons.set(value.reason, (reasons.get(value.reason) ?? 0) + 1);
   const oldest = queue.reduce<string | null>((at, row) => (!at || row.firstAt < at ? row.firstAt : at), null);
@@ -146,7 +159,9 @@ export function progressSummary(store: Store, kind: Lane): Record<string, unknow
     return {
       pending: queue.length,
       oldest_at: oldest,
-      waiting_for_evidence: queue.filter(item => item.waitingForEvidence).length,
+      ready,
+      cooling: queue.length - ready - waiting,
+      waiting_for_evidence: waiting,
       oldest_wait_seconds: oldest ? Math.max(0, Math.floor((Date.now() - Date.parse(oldest)) / 1000)) : null,
       reasons: Object.fromEntries(reasons),
       next: preview.map(({ slug, reason, firstAt, retryAt, attempts, pageHash, waitingForEvidence }) => {
