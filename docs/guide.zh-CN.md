@@ -24,7 +24,7 @@ macOS 上的 Codex 桌面应用还在 `/Applications/Codex.app/Contents/Resource
 
 ## 安装
 
-使用 macOS 或 Linux、Node.js 22.17 及以上版本和 npm。安装[公开 npm 包](https://www.npmjs.com/package/business-wiki-oss)的最新正式版。如需固定到 [v1.0.1](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.1)，把 `@latest` 换成 `@1.0.1`。
+使用 macOS 或 Linux、Node.js 22.17 及以上版本和 npm。安装[公开 npm 包](https://www.npmjs.com/package/business-wiki-oss)的最新正式版。如需固定到 [v1.0.2](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.2)，把 `@latest` 换成 `@1.0.2`。
 
 ```sh
 npm install -g --ignore-scripts business-wiki-oss@latest --registry=https://registry.npmjs.org
@@ -998,18 +998,18 @@ business-wiki-oss instances
 business-wiki-oss update --check
 ```
 
-核对来源、版本和工作区后，执行一次 `business-wiki-oss update`，统一更新本机当前用户在此发行版注册的所有活动实例。要固定版本，可先运行 `business-wiki-oss update --check --package-version 1.0.1`，确认后执行 `business-wiki-oss update --package-version 1.0.1`。手动调度模式和已有的后台工具设置会保留。
+核对来源、版本和工作区后，执行一次 `business-wiki-oss update`，统一更新本机当前用户在此发行版注册的所有活动实例。要固定版本，可先运行 `business-wiki-oss update --check --package-version 1.0.2`，确认后执行 `business-wiki-oss update --package-version 1.0.2`。手动调度模式和已有的后台工具设置会保留。
 
-**从 1.0.0 受管升级至 1.0.1**。请先做一致性备份，核对所有活动实例。如果改过通用 Skill 的受管文件，先在目录外备份改动，并从可信的同版本副本恢复该文件。额外添加的文件会保留。升级后，在目标项目中核对一条熟悉的任务简报，确认仍有全工作区规则和明确引用的依赖。对于之前提取失败的资料，先核对原件和模型授权范围，再安排重试。
+**从 1.0.1 受管升级至 1.0.2**。请先做一致性备份，核对所有活动实例。如果改过通用 Skill 的受管文件，先在目录外备份改动，并从可信的同版本副本恢复该文件。额外添加的文件会保留。升级后，在目标项目中核对一条熟悉的任务简报，确认仍有全工作区规则和明确引用的依赖。对于之前提取失败的资料，先核对原件和模型授权范围，再安排重试。
 
 **从已注册的候选版升级**。例如 `0.9.16-rc.5` 使用 `next` 标签，尚未配置默认仓库。若之前设置过 `BUSINESS_WIKI_OSS_UPDATE_REMOTE`，先在当前终端取消该变量。检查时明确指定 npm 仓库和版本。
 
 ```sh
 business-wiki-oss instances
-business-wiki-oss update --check --registry https://registry.npmjs.org --package-version 1.0.1
+business-wiki-oss update --check --registry https://registry.npmjs.org --package-version 1.0.2
 ```
 
-确认返回的包名、来源和版本，再执行 `business-wiki-oss update --registry https://registry.npmjs.org --package-version 1.0.1`。此流程只适用于同一发行版。
+确认返回的包名、来源和版本，再执行 `business-wiki-oss update --registry https://registry.npmjs.org --package-version 1.0.2`。此流程只适用于同一发行版。
 
 **验证与回滚**。更新后重启单独启动的网页服务，逐个工作区检查 `business-wiki-oss status`。需要恢复上一次受管更新时，请先阅读[中断恢复与回滚](manual-upgrade.md#interrupted-updates-and-rollback)，确认快照有效再执行 `business-wiki-oss update --rollback`。程序回滚不能代替知识库备份，也不会撤销全局 npm 安装。如果全局 npm 包较新，它仍可能运行自己的内置版本。请同时核对两个入口。
 
@@ -1020,23 +1020,23 @@ business-wiki-oss version
 
 ### 通过 Git 安装与更新
 
-使用已包含编译产物的正式版标签。npm 10.9.2 通过 GitHub 地址直接全局安装时可能报 `ENOTEMPTY`。可以先克隆，将 `git rev-parse HEAD` 的结果与[发布记录](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.1)核对，再离线安装。
+使用已包含编译产物的正式版标签。npm 10.9.2 通过 GitHub 地址直接全局安装时可能报 `ENOTEMPTY`。可以先克隆，将 `git rev-parse HEAD` 的结果与[发布记录](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.2)核对，再离线安装。
 
 ```sh
-git clone --branch v1.0.1 --single-branch https://github.com/xinhaizhixue/business-wiki-oss.git
+git clone --branch v1.0.2 --single-branch https://github.com/xinhaizhixue/business-wiki-oss.git
 cd business-wiki-oss
 git rev-parse HEAD
 npm install -g --install-links=true --ignore-scripts --offline .
 business-wiki-oss version
 ```
 
-`--install-links=true` 会复制安装文件，安装后可移动源码目录。npm 11.21.3 也可以直接运行 `npm install -g --install-links=true --ignore-scripts "git+https://github.com/xinhaizhixue/business-wiki-oss.git#v1.0.1"`。
+`--install-links=true` 会复制安装文件，安装后可移动源码目录。npm 11.21.3 也可以直接运行 `npm install -g --install-links=true --ignore-scripts "git+https://github.com/xinhaizhixue/business-wiki-oss.git#v1.0.2"`。
 
 已注册实例若要从 Git 受管更新，请显式指定远端和版本。
 
 ```sh
 REMOTE=https://github.com/xinhaizhixue/business-wiki-oss.git
-REVISION=v1.0.1
+REVISION=v1.0.2
 business-wiki-oss update --check --remote "$REMOTE" --revision "$REVISION"
 ```
 
@@ -1106,13 +1106,21 @@ business-wiki-oss context index --page existing-page
 对象有歧义时，先核对提示和原文，再决定能否采用。
 
 旧页面仍可读取，在适用信息完成编译与独立审查前标记为未索引。空闲工作进程在每次符合条件的运行中
-最多回填 `retrieval.applicability_backfill_batch` 页（默认 2），间隔为
+最多回填 `retrieval.applicability_backfill_batch` 页（默认 3，已有配置保留），间隔为
 `retrieval.applicability_backfill_interval_hours` 小时（默认 1），优先处理近期请求过的未索引上下文。
-将批量值设为 0 可禁用自动回填。近期需求和常规扫描轮流处理。单页有争议时，工作进程可在剩余额度内
-独立审核另一页。相同页面反复出现冲突时会延长重试间隔，最长 24 小时。引用证据更新后可提前复核。
+将批量值设为 0 可禁用自动回填。近期需求、到期重试和常规扫描轮流处理。到期页单独复核，
+不必等扫描游标绕回原处。未尝试的旧页可以合批提取和审核。批次被拒后，若页面、证据、关联范围和
+提取条件仍一致，单页可沿用草稿。复核时仍须核对原文、证据和上次的异议，单页再次被拒则丢弃草稿。
+默认有新资料或事件待处理时，回填只取一页。普通回填在单页用掉两次调用后就结束本轮。
+相同页面反复出现冲突时会延长重试间隔，最长 24 小时。引用证据更新后可提前复核。
 调度回执的 `context_index.calls` 记录当轮回填的实际模型调用次数。该机制沿用现有工作进程及提供方预算。
 `context index` 显式执行有界批次，`--preview` 只审阅不发布。证据、正文和结论均保留，
 失败或未解决的页面仍可见且可重试。前台任务简报不会调用模型重建索引。
+
+运行面板把维护队列分成可处理、等待重试和等待补充依据三类。退避结束后，首次摘要超长的任务
+可以提前复核。每次优先处理后，下一次续审会留给最久未处理的可执行页。多页可续审时，
+常规扫描之间最多连续续审三次，扫到末尾最多四次。只有等待项时，按原有批次间隔巡检。
+等待和退避都不会计为审核通过。长审核期间收到的本地事件可以使用本轮剩余的摄取额度。
 
 覆盖完整性描述已知索引关系的交付情况，不构成执行授权，也不能证明不存在外部或未索引要求。
 详见[任务上下文架构与回归要求](task-context.md)。

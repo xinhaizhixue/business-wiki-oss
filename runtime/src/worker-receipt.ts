@@ -112,7 +112,7 @@ function audit(input: unknown) {
       keys_omitted: Math.max(0, slugs.length - 24) + Math.max(0, attempted.length - 24),
     },
     backlog: {
-      ...counters(backlog, "pending waiting_for_evidence oldest_wait_seconds"),
+      ...counters(backlog, "pending ready cooling waiting_for_evidence oldest_wait_seconds"),
       oldest_at: typeof oldest === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?(?:Z|[+-]\d\d:\d\d)$/.test(oldest) ? oldest : undefined,
     },
     segment: entry.segment ? {

@@ -27,6 +27,7 @@ type IndexRequest = IndexOptions & {
 };
 type Json = Record<string, unknown>;
 const lane = "applicability";
+const maxGroupReviewChars = 2400;
 type IndexResult = Json & {
   indexed: number;
   remaining: number;
@@ -224,14 +225,22 @@ export async function indexApplicability(store: Store, options: IndexRequest = {
         ? (progressData(store, lane, first.slug) as {
             candidate?: KnowledgeApplicability;
             candidateKey?: string;
+            batchReview?: string;
           } | null)
         : null;
     const resume = Boolean(
-      checkpoint?.candidate &&
+      checkpoint?.candidate && !checkpoint.batchReview &&
         ["in-progress", "run-budget", "review-unavailable", "invalid-audit-output", "needs-evidence"].includes(
           pending?.reason ?? "",
         ) && prepared.matches(checkpoint.candidateKey),
     );
+    // A group finding is not a verdict on any individual page. A saved
+    // draft can spare one extraction, never the independent single-page
+    // review. A changed input, rejection or failed check discards the draft.
+    const batchReview = checkpoint?.candidate && typeof checkpoint.batchReview === "string" &&
+      checkpoint.batchReview.length <= maxGroupReviewChars &&
+      ["conflict", "review-not-accepted", "needs-evidence"].includes(pending?.reason ?? "") &&
+      !prepared.segmented && key() === checkpoint.candidateKey ? checkpoint.batchReview : undefined;
     const validateResponse = (
       raw: Record<string, unknown>,
     ): { proposal: WikiProposal; unresolved: Array<{ slug: string; reason: string }> } => {
@@ -270,7 +279,7 @@ export async function indexApplicability(store: Store, options: IndexRequest = {
       validateProposal(runtimeConfig, store, proposal);
       return { proposal, unresolved };
     };
-    const raw = resume
+    const raw = resume || batchReview
       ? {
           pages: [{ slug: first.slug, content_hash: first.content_hash, applicability: checkpoint!.candidate }],
           unresolved: [],
@@ -299,13 +308,16 @@ export async function indexApplicability(store: Store, options: IndexRequest = {
       const reviewInput =
         instructions +
         "\n\nThe immutable originals are in pages_to_index. Only the listed proposal.pages change, and only their applicability. Match by slug. Check scope, exceptions, exclusions, authorization boundaries and prerequisites against the original evidence. Require exact page sources. State the affected slug and specific missing evidence or conflict on rejection.\n" +
-        JSON.stringify({ ...packet, proposal: { ...proposal, pages: changes } });
+        (batchReview ? "Recheck the earlier group objection against this page alone. Accept only if the evidence resolves it or it does not apply here.\n" : "") +
+        JSON.stringify({ ...packet, previous_group_review: batchReview, proposal: { ...proposal, pages: changes } });
       const budget = { maxChars: maximum * 2, maxTokens: Math.ceil(maximum * 0.7) };
       if (
         resume || prepared.segmented ||
         !withinAgentInputBudget(agentInputPrompt(runtimeConfig, reviewInput, "review.schema.json"), budget)
       ) {
-        if (selected.length > 1) {
+        // A segmented check cannot silently drop an earlier objection.
+        // Discard a split draft if it cannot fit alongside its finding.
+        if (selected.length > 1 || batchReview) {
           for (const page of selected.filter((p) => pages.some((change) => change.slug === p.slug)))
             delay(page, "review-needs-split", { maximum }, 60);
           return finish(0, { reason: "review-needs-split", unresolved });
@@ -352,11 +364,27 @@ export async function indexApplicability(store: Store, options: IndexRequest = {
               : review.unsupported_claims.length
                 ? "needs-evidence"
                 : "review-not-accepted";
+          const finding = redactText(stableJson(review));
+          const drafts = new Map<string, Json>();
+          if (!options.preview && selected.length > 1 && review.verdict !== "quarantine" && finding.length <= maxGroupReviewChars) {
+            store.readSnapshot(view => {
+              const group = scopedInput(view, runtimeConfig, selected, maximum, options.cwd);
+              if (group.reason || group.key() !== key()) return;
+              for (const page of selected) {
+                const candidate = changes.find(change => change.slug === page.slug)?.applicability;
+                if (!candidate) continue;
+                const single = scopedInput(view, runtimeConfig, [page], maximum, options.cwd);
+                if (!single.reason && !single.segmented)
+                  drafts.set(page.slug, { candidate, candidateKey: single.key(), batchReview: finding });
+              }
+            });
+          }
           for (const page of selected.filter((p) => pages.some((change) => change.slug === p.slug)))
             delay(
               page,
               reason,
               {
+                ...drafts.get(page.slug),
                 verdict: review.verdict,
                 finding: redactText(review.reason).slice(0, 800),
                 details: redactText(

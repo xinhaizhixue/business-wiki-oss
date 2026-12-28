@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.2](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.2)
+
+- Overdue reviews share turns with ordinary scans. An expired first summary retry can run early, and the oldest eligible page keeps a reserved turn across restarts.
+- The dashboard separates ready work, cooldowns and evidence waits. A queue of held findings alone no longer accelerates ordinary scans. Changed citations can wake a review early.
+- Background indexing rotates requests, retries and unseen pages. Up to three fresh pages can share extraction and review by default. A rejected group can supply a matching draft for independent review of one page, including the group's objection. Explicit batch limits still apply.
+- The Worker checks for new local events again after long reviews, within the existing ingestion budget.
+
 ## [1.0.1](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.1)
 
 - A full page title or alias can find a long page even when many short mentions fill the initial results. Scope, expiry, revision and review checks still apply.

@@ -38690,9 +38690,9 @@ function writeEventRaw(config, event) {
 `, 256);
   return path;
 }
-function importEventSpool(config, store) {
+function importEventSpool(config, store, earlier) {
   const directory = secureDirectory(config);
-  const result2 = { found: 0, inserted: 0, replayed: 0, removed: 0, errors: [], remembered: [] };
+  const result2 = earlier ?? { found: 0, inserted: 0, replayed: 0, removed: 0, errors: [], remembered: [] };
   const capture = config.capture;
   const maximum = Number(capture?.max_event_bytes ?? 524288) * 6 + 16 * 1024;
   const names = readdirSync(directory).sort();
@@ -38858,7 +38858,7 @@ function readerPage(store, slug) {
 }
 
 // runtime/src/version.ts
-var VERSION = "1.0.1";
+var VERSION = "1.0.2";
 
 // runtime/src/lark-native-provider.ts
 import { spawnSync } from "node:child_process";
@@ -46212,18 +46212,20 @@ CREATE TABLE IF NOT EXISTS maintenance_progress (
 CREATE INDEX IF NOT EXISTS idx_maintenance_due ON maintenance_progress(kind,retry_at,updated_at);
 -- A corrected extraction or a repaired local event can change support even
 -- when its immutable record ID and the citing page have stayed the same.
-CREATE TRIGGER IF NOT EXISTS resume_source_review_v2 AFTER UPDATE OF extracted_text ON sources
+CREATE TRIGGER IF NOT EXISTS resume_source_review_v3 AFTER UPDATE OF extracted_text ON sources
 WHEN old.extracted_text IS NOT new.extracted_text BEGIN
   UPDATE maintenance_progress SET retry_at=NULL WHERE
-    (reason='needs-evidence' OR (kind='applicability' AND reason IN ('conflict','review-not-accepted')))
+    (reason IN ('needs-evidence','review-concern') OR (kind='applicability' AND reason IN ('conflict','review-not-accepted')))
     AND slug IN (SELECT slug FROM page_evidence WHERE source_id=new.id);
 END;
-CREATE TRIGGER IF NOT EXISTS resume_event_review_v2 AFTER UPDATE OF payload_json ON events
+CREATE TRIGGER IF NOT EXISTS resume_event_review_v3 AFTER UPDATE OF payload_json ON events
 WHEN old.payload_json IS NOT new.payload_json BEGIN
   UPDATE maintenance_progress SET retry_at=NULL WHERE
-    (reason='needs-evidence' OR (kind='applicability' AND reason IN ('conflict','review-not-accepted')))
+    (reason IN ('needs-evidence','review-concern') OR (kind='applicability' AND reason IN ('conflict','review-not-accepted')))
     AND slug IN (SELECT slug FROM page_evidence WHERE source_id=new.id);
 END;
+DROP TRIGGER IF EXISTS resume_source_review_v2;
+DROP TRIGGER IF EXISTS resume_event_review_v2;
 DROP TRIGGER IF EXISTS resume_source_review;
 DROP TRIGGER IF EXISTS resume_event_review;
 CREATE TABLE IF NOT EXISTS maintenance_daily (
@@ -63639,6 +63641,9 @@ import { join as join34 } from "node:path";
 function firstIsolation(row2) {
   return row2.reason === "isolated-single-page" && row2.attempts === 1;
 }
+function readyForReview(row2, now) {
+  return !row2.waitingForEvidence && (!row2.retryAt || Date.parse(row2.retryAt) <= now);
+}
 function backlog(store, kind) {
   const db = store.connect();
   try {
@@ -63652,13 +63657,17 @@ function backlog(store, kind) {
           OR EXISTS(SELECT 1 FROM plaintext_authorizations a WHERE a.source_id=e.source_id AND a.authorized_at>m.updated_at)
         )) wait_for_change
       FROM maintenance_progress m JOIN pages p ON p.slug=m.slug AND p.content_hash=m.page_hash
-      WHERE m.kind=? AND (m.reason='needs-evidence' OR
+      WHERE m.kind=? AND (m.reason IN ('needs-evidence','review-concern') OR
         (m.kind='applicability' AND m.reason IN ('conflict','review-not-accepted'))) AND m.retry_at IS NOT NULL
         AND (unixepoch(m.retry_at)-unixepoch(m.updated_at))>=21600
         AND EXISTS(SELECT 1 FROM page_evidence e WHERE e.slug=m.slug)`).all(kind).map((row2) => [String(row2.slug), Boolean(row2.wait_for_change)])) : /* @__PURE__ */ new Map();
     const rows = db.prepare(
-      `SELECT slug,page_hash,reason,first_at,updated_at,retry_at,attempts FROM maintenance_progress
-      WHERE kind=? ORDER BY updated_at,first_at,slug`
+      `SELECT m.slug,m.page_hash,m.reason,m.first_at,m.updated_at,m.attempts,
+          CASE WHEN p.content_hash=m.page_hash THEN m.retry_at END retry_at,
+          CASE WHEN m.reason='invalid-audit-output' AND json_valid(m.progress_json)
+            THEN json_extract(m.progress_json,'$.summaryFailures') END summary_failures
+         FROM maintenance_progress m LEFT JOIN pages p ON p.slug=m.slug
+         WHERE m.kind=? ORDER BY m.updated_at,m.first_at,m.slug`
     ).all(kind);
     return new Map(
       rows.map((r) => [
@@ -63670,6 +63679,7 @@ function backlog(store, kind) {
           updatedAt: String(r.updated_at),
           retryAt: r.retry_at && waiting.get(String(r.slug)) !== false ? String(r.retry_at) : null,
           ...r.reason === "needs-evidence" && waiting.get(String(r.slug)) ? { waitingForEvidence: true } : {},
+          ...r.summary_failures === 1 ? { firstSummaryRetry: true } : {},
           attempts: Number(r.attempts),
           reason: String(r.reason)
         }
@@ -63728,6 +63738,9 @@ function resolvePage(store, kind, slug) {
 }
 function progressSummary(store, kind) {
   const queue = [...backlog(store, kind).values()];
+  const now = Date.now();
+  const ready = queue.filter((item) => readyForReview(item, now)).length;
+  const waiting = queue.filter((item) => item.waitingForEvidence).length;
   const reasons = /* @__PURE__ */ new Map();
   for (const value of queue) reasons.set(value.reason, (reasons.get(value.reason) ?? 0) + 1);
   const oldest = queue.reduce((at, row2) => !at || row2.firstAt < at ? row2.firstAt : at, null);
@@ -63742,7 +63755,9 @@ function progressSummary(store, kind) {
     return {
       pending: queue.length,
       oldest_at: oldest,
-      waiting_for_evidence: queue.filter((item) => item.waitingForEvidence).length,
+      ready,
+      cooling: queue.length - ready - waiting,
+      waiting_for_evidence: waiting,
       oldest_wait_seconds: oldest ? Math.max(0, Math.floor((Date.now() - Date.parse(oldest)) / 1e3)) : null,
       reasons: Object.fromEntries(reasons),
       next: preview.map(({ slug, reason, firstAt, retryAt, attempts, pageHash: pageHash2, waitingForEvidence }) => {
@@ -63871,41 +63886,40 @@ function indexSchedule(store, options2) {
   const specific = Boolean(options2.pages?.length);
   const maximum = Math.max(1, Math.min(12, Math.floor(options2.limit ?? 2) || 1));
   const adaptive = Number(store.getState("context-index.batch")) || maximum;
-  const limit = specific ? maximum : Math.max(1, Math.min(maximum, adaptive, options2.busy ? Math.ceil(maximum / 2) : maximum));
+  const limit = specific ? maximum : Math.max(1, Math.min(maximum, adaptive, options2.busy ? Math.floor(maximum / 2) : maximum));
   const candidates3 = missing.filter((row2) => !specific || options2.pages.includes(row2.slug));
+  const now = Date.now();
   const ready = candidates3.filter((page) => {
     const item = unresolved.get(page.slug);
-    return specific || !item?.retryAt || item.pageHash !== page.content_hash || !item.waitingForEvidence && Date.parse(item.retryAt) <= Date.now();
+    return specific || !item || item.pageHash !== page.content_hash || readyForReview(item, now);
   });
   const cursor = specific ? "" : store.getState("context-index.cursor") ?? "";
   const rotating = [...ready.filter((page) => page.slug > cursor), ...ready.filter((page) => page.slug <= cursor)];
-  const priorityTurn = store.getState("context-index.priority-turn") !== "background";
-  const slots = priorityTurn ? Math.ceil(limit / 2) : 0;
-  const demand = contextIndexDemand(store).scores;
+  const turn = store.getState("context-index.priority-turn");
+  const slots = !specific && turn !== "background" ? Math.ceil(limit / 2) : 0;
+  const demand = slots ? contextIndexDemand(store).scores : /* @__PURE__ */ new Map();
   const score = (row2) => (demand.get(row2.slug) ?? 0) + (linked.has(row2.slug) ? 100 : 0) + (["procedure", "decision", "checklist"].includes(row2.page_type) || row2.status === "disputed" ? 50 : 0);
-  const priority = specific || !slots ? [] : rotating.map((row2) => ({ row: row2, score: score(row2) })).filter((entry) => entry.score).sort((a, b) => b.score - a.score).slice(0, slots).map((entry) => entry.row);
-  const resuming = [...unresolved.values()].find(
-    (entry) => (["in-progress", "run-budget"].includes(entry.reason) || !entry.retryAt && ["needs-evidence", "conflict", "review-not-accepted"].includes(entry.reason)) && ready.some((row2) => row2.slug === entry.slug)
-  );
-  if (resuming && priorityTurn && !specific) {
-    const entry = ready.find((row2) => row2.slug === resuming.slug);
-    const n = priority.indexOf(entry);
-    if (n > 0) priority.splice(n, 1);
-    if (n !== 0) priority.unshift(entry);
-  }
-  const urgent = priority.slice(0, slots);
-  const order = [...urgent, ...rotating.filter((row2) => !urgent.includes(row2))].slice(0, limit);
+  const priority = !slots ? [] : rotating.map((row2) => ({ row: row2, score: score(row2) })).filter((entry) => entry.score).sort((a, b) => b.score - a.score).slice(0, slots).map((entry) => entry.row);
+  const bySlug = new Map(ready.map((row2) => [row2.slug, row2]));
+  const oldest = [...unresolved.keys()].find((slug) => bySlug.has(slug));
+  const due = oldest ? bySlug.get(oldest) : void 0;
+  const fresh = specific ? rotating : rotating.filter((row2) => !unresolved.has(row2.slug));
+  const requested = priority[0] && demand.has(priority[0].slug);
+  const retry = !specific && (turn === "retry" || (slots > 0 ? !requested : !fresh.length));
+  const urgent = retry && due ? [due] : priority;
+  const order = [...urgent, ...fresh.filter((row2) => !urgent.includes(row2))].slice(0, limit);
   const isolated = order.findIndex((row2) => unresolved.has(row2.slug));
   const selected = isolated < 0 ? order : order.slice(0, Math.max(1, isolated));
   const finish = (slugs, success, failed) => {
     if (specific || options2.preview || !slugs.length) return;
-    const sequential = rotating.filter((row2) => slugs.includes(row2.slug) && !urgent.includes(row2));
-    const position = sequential.at(-1)?.slug ?? (slugs.includes(rotating[0]?.slug ?? "") ? rotating[0]?.slug : void 0);
+    const sequential = fresh.filter((row2) => slugs.includes(row2.slug) && !urgent.includes(row2));
+    const position = sequential.at(-1)?.slug ?? (slugs.includes(fresh[0]?.slug ?? "") ? fresh[0]?.slug : void 0);
     if (position) store.setState("context-index.cursor", position);
-    store.setState("context-index.priority-turn", priorityTurn ? "background" : "priority");
+    const next = !slots ? "priority" : oldest && !slugs.includes(oldest) ? "retry" : "background";
+    store.setState("context-index.priority-turn", next);
     if (failed && slugs.length > 1)
       store.setState("context-index.batch", String(Math.floor(slugs.length / 2)));
-    else if (!options2.busy && limit < maximum && (success || failed))
+    else if (!options2.busy && limit < maximum && (limit === 1 || slugs.length > 1) && (success || failed))
       store.setState("context-index.batch", String(limit + 1));
   };
   return { selected, limit, finish, before: missing.length, candidates: candidates3.length, unresolved };
@@ -64972,11 +64986,18 @@ async function reviewSegments(store, runner, page, kind, budget, maxCalls, optio
         reviews.clear();
         return pending("snapshot-changed");
       }
-      if (value.verdict === "concern" || final && value.verdict !== "clear")
-        return pending(value.verdict === "concern" ? "review-concern" : "needs-evidence", 21600, true, {
-          ...sizeInfo,
-          finding: redactText(String(value.summary)).slice(0, 600)
-        });
+      if (value.verdict === "concern" || final && value.verdict !== "clear") {
+        const previousDelay = value.verdict === "concern" && existing?.reason === "review-concern" && existing.retryAt && old?.fingerprint === fingerprint && old.segment === input.segment ? Date.parse(existing.retryAt) - Date.parse(existing.updatedAt) : 0;
+        return pending(
+          value.verdict === "concern" ? "review-concern" : "needs-evidence",
+          previousDelay >= 432e5 ? 86400 : previousDelay >= 216e5 ? 43200 : 21600,
+          true,
+          {
+            ...sizeInfo,
+            finding: redactText(String(value.summary)).slice(0, 600)
+          }
+        );
+      }
       reviews.save(i, {
         segment: input.segment,
         checked: value.checked,
@@ -65019,6 +65040,7 @@ async function reviewSegments(store, runner, page, kind, budget, maxCalls, optio
 
 // runtime/src/context-index.ts
 var lane = "applicability";
+var maxGroupReviewChars = 2400;
 function matchesLegacyScope(saved, encoded, packet, sourceHash) {
   if (typeof saved !== "string" || !/^[a-f0-9]{64}$/.test(saved)) return false;
   if (sha256(encoded + sourceHash) === saved) return true;
@@ -65182,10 +65204,11 @@ async function indexApplicability(store, options2 = {}) {
     const pending = schedule.unresolved.get(first2.slug);
     const checkpoint3 = !options2.preview && selected.length === 1 && pending?.pageHash === first2.content_hash ? progressData(store, lane, first2.slug) : null;
     const resume = Boolean(
-      checkpoint3?.candidate && ["in-progress", "run-budget", "review-unavailable", "invalid-audit-output", "needs-evidence"].includes(
+      checkpoint3?.candidate && !checkpoint3.batchReview && ["in-progress", "run-budget", "review-unavailable", "invalid-audit-output", "needs-evidence"].includes(
         pending?.reason ?? ""
       ) && prepared.matches(checkpoint3.candidateKey)
     );
+    const batchReview = checkpoint3?.candidate && typeof checkpoint3.batchReview === "string" && checkpoint3.batchReview.length <= maxGroupReviewChars && ["conflict", "review-not-accepted", "needs-evidence"].includes(pending?.reason ?? "") && !prepared.segmented && key2() === checkpoint3.candidateKey ? checkpoint3.batchReview : void 0;
     const validateResponse = (raw2) => {
       validateWithSchema(runtimeConfig, raw2, "applicability.schema.json");
       const values2 = raw2.pages;
@@ -65222,7 +65245,7 @@ async function indexApplicability(store, options2 = {}) {
       validateProposal(runtimeConfig, store, proposal2);
       return { proposal: proposal2, unresolved: unresolved2 };
     };
-    const raw = resume ? {
+    const raw = resume || batchReview ? {
       pages: [{ slug: first2.slug, content_hash: first2.content_hash, applicability: checkpoint3.candidate }],
       unresolved: []
     } : await runner.run("extractor", input, "applicability.schema.json", {
@@ -65246,10 +65269,10 @@ async function indexApplicability(store, options2 = {}) {
     let segments;
     if (pages.length) {
       const instructions = readFileSync31(join34(runtimeConfig._brain_home, "prompts", "skeptic.md"), "utf8");
-      const reviewInput = instructions + "\n\nThe immutable originals are in pages_to_index. Only the listed proposal.pages change, and only their applicability. Match by slug. Check scope, exceptions, exclusions, authorization boundaries and prerequisites against the original evidence. Require exact page sources. State the affected slug and specific missing evidence or conflict on rejection.\n" + JSON.stringify({ ...packet, proposal: { ...proposal, pages: changes } });
+      const reviewInput = instructions + "\n\nThe immutable originals are in pages_to_index. Only the listed proposal.pages change, and only their applicability. Match by slug. Check scope, exceptions, exclusions, authorization boundaries and prerequisites against the original evidence. Require exact page sources. State the affected slug and specific missing evidence or conflict on rejection.\n" + (batchReview ? "Recheck the earlier group objection against this page alone. Accept only if the evidence resolves it or it does not apply here.\n" : "") + JSON.stringify({ ...packet, previous_group_review: batchReview, proposal: { ...proposal, pages: changes } });
       const budget = { maxChars: maximum * 2, maxTokens: Math.ceil(maximum * 0.7) };
       if (resume || prepared.segmented || !withinAgentInputBudget(agentInputPrompt(runtimeConfig, reviewInput, "review.schema.json"), budget)) {
-        if (selected.length > 1) {
+        if (selected.length > 1 || batchReview) {
           for (const page of selected.filter((p) => pages.some((change) => change.slug === p.slug)))
             delay(page, "review-needs-split", { maximum }, 60);
           return finish(0, { reason: "review-needs-split", unresolved });
@@ -65283,11 +65306,27 @@ async function indexApplicability(store, options2 = {}) {
         validateReview(runtimeConfig, review);
         if (review.verdict !== "accept" || review.conflicts.length || review.unsupported_claims.length || review.required_actions.length) {
           const reason = review.verdict === "dispute" || review.conflicts.length ? "conflict" : review.unsupported_claims.length ? "needs-evidence" : "review-not-accepted";
+          const finding = redactText(stableJson(review));
+          const drafts = /* @__PURE__ */ new Map();
+          if (!options2.preview && selected.length > 1 && review.verdict !== "quarantine" && finding.length <= maxGroupReviewChars) {
+            store.readSnapshot((view) => {
+              const group2 = scopedInput(view, runtimeConfig, selected, maximum, options2.cwd);
+              if (group2.reason || group2.key() !== key2()) return;
+              for (const page of selected) {
+                const candidate = changes.find((change) => change.slug === page.slug)?.applicability;
+                if (!candidate) continue;
+                const single = scopedInput(view, runtimeConfig, [page], maximum, options2.cwd);
+                if (!single.reason && !single.segmented)
+                  drafts.set(page.slug, { candidate, candidateKey: single.key(), batchReview: finding });
+              }
+            });
+          }
           for (const page of selected.filter((p) => pages.some((change) => change.slug === p.slug)))
             delay(
               page,
               reason,
               {
+                ...drafts.get(page.slug),
                 verdict: review.verdict,
                 finding: redactText(review.reason).slice(0, 800),
                 details: redactText(
@@ -66773,18 +66812,25 @@ function ordinaryTurn(sweep, hasBacklog) {
 }
 function nextDeferred(queue, hashes, promoted, now) {
   let oldest;
+  let firstRetry;
+  let continuation;
+  let active2 = 0;
   for (const row2 of queue) {
-    if (row2.pageHash === hashes.get(row2.slug) && (row2.waitingForEvidence || row2.retryAt && !(Date.parse(row2.retryAt) <= now))) continue;
+    if (row2.pageHash === hashes.get(row2.slug) && !readyForReview(row2, now)) continue;
     oldest ??= row2;
-    if (promoted) break;
-    if (firstIsolation(row2)) return { pending: row2, promote: row2 !== oldest };
+    if (firstIsolation(row2) || row2.firstSummaryRetry) firstRetry ??= row2;
+    if (row2.reason === "invalid-audit-output" || row2.reason === "in-progress" || row2.reason === "segment-planned" || row2.reason === "run-budget" || row2.reason === "needs-evidence" && !row2.retryAt) {
+      continuation ??= row2;
+      active2++;
+    }
   }
-  return { pending: oldest, promote: false };
+  const pending = promoted ? oldest : firstRetry ?? continuation ?? oldest;
+  return { pending, promote: pending !== oldest, busy: active2 > 1 };
 }
 function auditTurn(sweep, pages, hashes, outstanding, now = Date.now()) {
   const after2 = typeof sweep.after_slug === "string" ? sweep.after_slug : "";
   const found = after2 ? pages.findIndex((page) => page.slug.localeCompare(after2) > 0) : 0;
-  const { pending, promote } = nextDeferred(outstanding.values(), hashes, sweep.promoted === true, now);
+  const { pending, promote, busy } = nextDeferred(outstanding.values(), hashes, sweep.promoted === true, now);
   const count = sweep.tail_turns;
   const tail = typeof count === "number" && Number.isSafeInteger(count) && count > 0 ? count : 0;
   const atEnd = found < 0 && sweep.scan_complete === true && pending !== void 0 && tail < maxTailTurns;
@@ -66792,6 +66838,7 @@ function auditTurn(sweep, pages, hashes, outstanding, now = Date.now()) {
   const remaining = pages.slice(offset);
   const eligible = outstanding.size ? remaining.filter((page) => !outstanding.has(page.slug)) : remaining;
   const deferred = outstanding.size > 0 && (!eligible.length || pending !== void 0 && sweep.segment_turn === true && found >= 0);
+  const burst = busy && tail + 1 < 3;
   return {
     after: after2,
     offset,
@@ -66802,8 +66849,8 @@ function auditTurn(sweep, pages, hashes, outstanding, now = Date.now()) {
     // Neither case spends the oldest queued page's reserved turn.
     ordinaryState: ordinaryTurn(sweep, outstanding.size > 0),
     deferredState: {
-      segment_turn: false,
-      tail_turns: !eligible.length && pending ? Math.min(maxTailTurns, tail + 1) : 0,
+      segment_turn: burst,
+      tail_turns: pending && (!eligible.length || burst) ? Math.min(maxTailTurns, tail + 1) : 0,
       promoted: pending ? promote : sweep.promoted === true
     }
   };
@@ -67279,6 +67326,13 @@ function healthDue(config, store, kind, force = false) {
       if (kind !== "structural" && latest.status === "error" && String(report.error ?? "").includes("one bounded Wiki page exceeds semantic health input budget")) return true;
       const seconds = Number(report.retry_after_seconds);
       if (Number.isFinite(seconds) && seconds > 0) retry = Math.max(60, Math.min(21600, seconds)) * 1e3;
+      if (kind !== "structural" && latest.status === "partial" && Number(object10(report.backlog).pending) > 0) {
+        const now = Date.now();
+        const ordinary = Number(object10(config.health).batch_interval_hours ?? 1) * 36e5;
+        if (now - finished >= ordinary) return true;
+        if (now - finished < Math.min(retry, 3e5)) return false;
+        return [...backlog(store, kind).values()].some((row2) => readyForReview(row2, now));
+      }
     } catch {
     }
     return Date.now() - finished >= retry;
@@ -70217,13 +70271,14 @@ var Worker = class {
     const signal = join44(this.config._brain_home, "state", "wakeup.signal");
     unlinkIfPresent(signal);
     throwIfUpdateRequested();
+    const spool = importEventSpool(this.config, this.store);
     const results = {
       runtime: "typescript",
       sources: [],
       events: [],
       health: [],
       timed_out: false,
-      event_spool: importEventSpool(this.config, this.store)
+      event_spool: spool
     };
     let pointerFailed = false;
     try {
@@ -70299,7 +70354,7 @@ var Worker = class {
       }
     }
     const retrieval2 = object15(this.config.retrieval);
-    const indexBatch = Number(retrieval2.applicability_backfill_batch ?? 2);
+    const indexBatch = Number(retrieval2.applicability_backfill_batch ?? 3);
     const indexedAt = Date.parse(this.store.getState("context-index.last-run") ?? "");
     const indexDue = !Number.isFinite(indexedAt) || Date.now() - indexedAt >= Number(retrieval2.applicability_backfill_interval_hours ?? 1) * 36e5;
     const demandAt = Date.parse(contextIndexDemand(this.store).requested_at ?? "");
@@ -70309,21 +70364,22 @@ var Worker = class {
       try {
         await service("applicability", 5, async (budget) => {
           const runner = this.pipeline.runner;
-          const busy = this.store.readyWorkCount() > 0;
+          const busy = this.store.readyWorkCount() > 0 || pendingSpoolCount(this.config) > 0;
+          const allowance = budget.remaining;
           const first2 = await indexApplicability(this.store, { limit: indexBatch, busy, runner });
           results.context_index = first2;
           published ||= Boolean(first2.published);
           const held = first2.deferred[0];
-          if (busy || indexBatch < 2 || first2.attempted !== 1 || !first2.remaining || !first2.indexed && !(held?.retry_in_seconds && ["needs-evidence", "conflict", "review-not-accepted", "review-concern"].includes(held.reason)) || budget.remaining < 2 || Date.now() + 3e4 >= maintenanceDeadline || this.store.readyWorkCount() || pendingSpoolCount(this.config)) return;
+          if (busy || indexBatch < 2 || first2.attempted !== 1 || !first2.remaining || !newDemand && !force && allowance - budget.remaining >= 2 || !first2.indexed && !(held?.retry_in_seconds && ["needs-evidence", "conflict", "review-not-accepted", "review-concern"].includes(held.reason)) || budget.remaining < 2 || Date.now() + 3e4 >= maintenanceDeadline || this.store.readyWorkCount() || pendingSpoolCount(this.config)) return;
           throwIfUpdateRequested();
-          const next = await indexApplicability(this.store, { limit: 1, runner });
+          const next = await indexApplicability(this.store, { limit: Math.min(2, indexBatch - 1), runner });
           if (!next.attempted) return;
           published ||= Boolean(next.published);
           results.context_index = {
-            attempted: 2,
+            attempted: 1 + next.attempted,
             indexed: first2.indexed + next.indexed,
             remaining: next.remaining,
-            batch_limit: Math.max(first2.batch_limit, 2),
+            batch_limit: Math.max(first2.batch_limit, 1 + next.attempted),
             published: Boolean(first2.published || next.published),
             deferred: [...first2.deferred, ...next.deferred],
             groups: [first2, next]
@@ -70418,6 +70474,10 @@ var Worker = class {
           results.health.push(saved.error === report.error ? saved : report);
         }
       }
+    }
+    if (!results.timed_out && !spool.errors.length && Date.now() < deadline && pendingSpoolCount(this.config)) {
+      throwIfUpdateRequested();
+      importEventSpool(this.config, this.store, spool);
     }
     if (!results.timed_out && this.store.getState("event-triage.enabled") === "1" && Date.now() + 3e4 < maintenanceDeadline) {
       try {
@@ -70730,7 +70790,7 @@ function audit(input) {
       keys_omitted: Math.max(0, slugs.length - 24) + Math.max(0, attempted.length - 24)
     },
     backlog: {
-      ...counters(backlog2, "pending waiting_for_evidence oldest_wait_seconds"),
+      ...counters(backlog2, "pending ready cooling waiting_for_evidence oldest_wait_seconds"),
       oldest_at: typeof oldest === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?(?:Z|[+-]\d\d:\d\d)$/.test(oldest) ? oldest : void 0
     },
     segment: entry.segment ? {

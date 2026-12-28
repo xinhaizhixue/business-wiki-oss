@@ -470,6 +470,8 @@ try {
     assert.match(await follow.innerText(), /继续核查其余段落 · 通过 2 \/ 5 段 · 1 段待补证/);
     assert.match(await follow.innerText(), /旧段待核实/);
     const queues = page.locator("#operationFacts .queue-details");
+    assert.match(await follow.locator("summary").innerText(), /1 页可处理/);
+    assert.match(await queues.filter({hasText: "旧页复核"}).locator("summary").innerText(), /0 页可处理，1 页等待补充依据/);
     assert.match(await queues.filter({hasText: "语义巡检"}).textContent(), /单页独立复查 · 已到重试时间，正在排队/);
     assert.match(await queues.filter({hasText: "旧页复核"}).textContent(), /等待页面或引用依据更新/);
     assert.doesNotMatch(await follow.innerText(), /正在排队|最早可于/);

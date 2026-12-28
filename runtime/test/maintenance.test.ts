@@ -522,6 +522,25 @@ test("summary repair cannot approve a concern and repeated overflows back off on
   assert.equal((await run(segmentRunner(() => ({})))).complete, true);
 });
 
+test("repeated objections to one packet remain unresolved and changed evidence resets their delay", async () => {
+  new Publisher(config, store).publish(proposal([page("gate")]), "fixture");
+  const current = store.wikiPage("gate")!;
+  const runner = segmentRunner(() => ({ verdict: "concern", summary: "The gate is disputed" }));
+  const run = () => reviewSegments(store, runner, current, "semantic", smallBudget, 1);
+  for (const hours of [6, 12, 24, 24]) {
+    const result = await run();
+    assert.equal(result.reason, "review-concern");
+    assert.equal(result.completed, 0);
+    assert.equal(result.retry_in_seconds, hours * 3600);
+  }
+  const db = store.connect();
+  try { db.prepare("UPDATE sources SET extracted_text=extracted_text || ' correction' WHERE id=?").run(source); }
+  finally { db.close(); }
+  assert.equal(backlog(store, "semantic").get("gate")!.retryAt, null);
+  assert.equal((await run()).retry_in_seconds, 21600);
+  assert.deepEqual(store.wikiPage("gate"), current);
+});
+
 test("a rejected single page cannot keep the ordinary audit cursor on that page", async () => {
   config.health = { semantic_batch_pages: 1 };
   new Publisher(config, store).publish(proposal([page("a"),page("b")]), "fixture");

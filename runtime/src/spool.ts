@@ -188,17 +188,19 @@ export function writeEventRaw(config: BusinessWikiConfig, event: SpooledEvent): 
   return path;
 }
 
-export function importEventSpool(config: BusinessWikiConfig, store: Store): Record<string, unknown> {
+type SpoolReceipt = {
+  found: number;
+  inserted: number;
+  replayed: number;
+  removed: number;
+  errors: Array<{ file: string; error: string }>;
+  remembered: Array<Record<string, unknown>>;
+  remaining?: number;
+};
+
+export function importEventSpool(config: BusinessWikiConfig, store: Store, earlier?: SpoolReceipt): SpoolReceipt {
   const directory = secureDirectory(config);
-  const result: {
-    found: number;
-    inserted: number;
-    replayed: number;
-    removed: number;
-    errors: Array<{ file: string; error: string }>;
-    remembered: Array<Record<string, unknown>>;
-    remaining?: number;
-  } = { found: 0, inserted: 0, replayed: 0, removed: 0, errors: [], remembered: [] };
+  const result: SpoolReceipt = earlier ?? { found: 0, inserted: 0, replayed: 0, removed: 0, errors: [], remembered: [] };
   const capture = config.capture as { max_event_bytes?: unknown } | undefined;
   const maximum = Number(capture?.max_event_bytes ?? 524_288) * 6 + 16 * 1024;
   const names = readdirSync(directory).sort();

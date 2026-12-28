@@ -32,7 +32,7 @@ jobs:
     if: github.ref == 'refs/heads/main' && github.repository == 'xinhaizhixue/business-wiki-oss'
     runs-on: ubuntu-latest
     environment: npm-production
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions:
       actions: read
       contents: read
@@ -97,13 +97,17 @@ jobs:
           set -euo pipefail
           cd "$RUNNER_TEMP/release"
           archive="business-wiki-oss-$VERSION.tgz"
-          for attempt in {1..20}; do
-            if curl -fsSL "${REGISTRY}business-wiki-oss/latest" | jq -e --arg v "$VERSION" '.version == $v' &&
-               curl -fsSL "${REGISTRY}business-wiki-oss/-/$archive" -o public.tgz; then
+          # Registry metadata can stay cached for five minutes. Poll only
+          # the read endpoints. Never repeat publication on a delayed read.
+          until_seconds=$((SECONDS + 720))
+          while (( SECONDS < until_seconds )); do
+            if curl -fsSL --max-time 15 "${REGISTRY}business-wiki-oss/latest?check=$VERSION-$SECONDS" |
+                 jq -e --arg v "$VERSION" '.name == "business-wiki-oss" and .version == $v' &&
+               curl -fsSL --max-time 45 "${REGISTRY}business-wiki-oss/-/$archive" -o public.tgz; then
               cmp "$archive" public.tgz
               exit 0
             fi
-            sleep 10
+            sleep 15
           done
           echo 'Registry confirmation pending. Check the published version before any retry.' >&2
           exit 1

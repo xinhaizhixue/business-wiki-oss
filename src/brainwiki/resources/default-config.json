@@ -76,7 +76,7 @@
     "semantic_model": "business-wiki-oss-local-semantic-v1",
     "semantic_candidate_limit": 800,
     "synonyms": {},
-    "applicability_backfill_batch": 2,
+    "applicability_backfill_batch": 3,
     "applicability_backfill_interval_hours": 1
   },
   "knowledge_value": {
