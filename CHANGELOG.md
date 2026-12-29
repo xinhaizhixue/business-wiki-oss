@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.3](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.3)
+
+- Reviews with an expired packet retry or one remaining final check can run earlier. The oldest eligible page keeps its turn. A batch that finishes multiple pages can continue the unfinished scan halfway through the usual interval.
+- Segment checks identify the exact expected keys and report missing, unexpected and duplicate entries. Repeated failures on the same packet back off. Correcting a response cannot clear an objection.
+- An independent reviewer can check a scope draft against the complete original and all citations in one pass when they fit. Larger reviews retain each required slice and the final check. A split citation can include exact passages from the same source on its first visit.
+- Background indexing gives resumable drafts a turn alongside requested, overdue and unseen pages. A search for an already indexed page or a page waiting for evidence no longer starts an unrelated scan early.
+
 ## [1.0.2](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.2)
 
 - Overdue reviews share turns with ordinary scans. An expired first summary retry can run early, and the oldest eligible page keeps a reserved turn across restarts.

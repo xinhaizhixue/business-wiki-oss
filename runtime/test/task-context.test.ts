@@ -10,7 +10,7 @@ import test, { beforeEach, afterEach } from "node:test";
 import { AgentRunner } from "../src/agent.js";
 import { reserveAgentCall } from "../src/agent-budget.js";
 import { learningFocus } from "../src/learning.js";
-import { indexSchedule } from "../src/applicability-schedule.js";
+import { hasIndexDemand, indexSchedule } from "../src/applicability-schedule.js";
 import { agentInputPrompt } from "../src/agent-output.js";
 import { initializeWorkspace } from "../src/bootstrap.js";
 import { loadConfig } from "../src/config.js";
@@ -981,6 +981,36 @@ test("idle backfill isolates an old retry behind the cursor and shares both chec
   assert.equal(backlog(store, "applicability").get("a-cooling")?.attempts, 1);
 });
 
+test("irrelevant demand cannot wake a scan, and a continuation cannot evict the oldest retry or fresh pages", () => {
+  const rows = ["fresh", "old", "resume", "cooling", "held"].map(slug => page(slug));
+  for (const row of rows) delete row.applicability;
+  publish([...rows, page("indexed", { applicability: applicability() })]);
+  const defer = (slug: string, reason: string, seconds = 0) =>
+    deferPage(store, "applicability", store.wikiPage(slug)!, reason, {}, seconds, true);
+  defer("cooling", "conflict", 3600);
+  defer("held", "needs-evidence", 21600);
+  defer("old", "review-unavailable");
+  defer("resume", "in-progress");
+  const request = (candidates: string[]) => store.recordQuery({ query: "gate", resultSlugs: [], sourceIds: [], durationMs: 1,
+    mode: "auto", filters: {}, taskContext: { legacy_candidates: candidates } });
+  request(["indexed", "missing", "cooling", "held"]);
+  assert.equal(hasIndexDemand(store, 0), false);
+  for (const slug of ["resume", "old", "fresh"]) {
+    const schedule = indexSchedule(new Store(config, { readOnly: false }), { limit: 1 });
+    assert.deepEqual(schedule.selected.map(row => row.slug), [slug]);
+    schedule.finish([slug], false, false);
+  }
+  request(["fresh"]);
+  assert.equal(hasIndexDemand(store, 0), true);
+  assert.equal(hasIndexDemand(store, Date.now() + 1000), false);
+  for (const slug of ["fresh", "resume", "old", "fresh"]) {
+    request(["fresh"]);
+    const schedule = indexSchedule(new Store(config, { readOnly: false }), { limit: 1 });
+    assert.deepEqual(schedule.selected.map(row => row.slug), [slug]);
+    schedule.finish([slug], false, false);
+  }
+});
+
 test("continuous demand shares turns with overdue retries and untouched pages across previews and restarts", () => {
   const rows = ["a", "b", "c", "d", "y-due", "z-demand"].map(slug => page(slug));
   for (const row of rows) delete row.applicability;
@@ -1124,6 +1154,44 @@ test("compact gap pages are lossless and a corrupt directory falls back to exact
   try { db.exec("UPDATE context_directory SET payload='{}'"); } finally { db.close(); }
   assert.equal(store.contextDirectory(),null);
   assert.deepEqual(taskContext(store,"发布",{cwd:repo}),expected);
+});
+
+test("an excerpt draft can use one complete independent review only with the entire original and cited text", async () => {
+  const body = "Keep the original scope. ".repeat(760) + "Final exclusion.";
+  const legacy = page("full-review", { body });
+  delete legacy.applicability;
+  publish([legacy]);
+  const original = store.wikiPage(legacy.slug)!;
+  const calls: string[] = [];
+  class Inspect extends IndexRunner {
+    override async run(...args: Parameters<AgentRunner["run"]>) {
+      const [role, prompt, schema, options] = args;
+      calls.push(role);
+      if (role === "extractor") {
+        assert.ok(prompt.includes('"scope_only":true'));
+        assert.ok(!prompt.includes("Final exclusion."));
+      } else {
+        assert.equal(schema, "review.schema.json");
+        const packet = JSON.parse(prompt.trim().split("\n").at(-1)!);
+        assert.deepEqual(packet.pages_to_index, [original]);
+        assert.deepEqual(packet.evidence.map((r: { ref: unknown }) => r.ref), original.sources);
+        assert.ok(packet.evidence.every((r: { text: string }) => r.text.length));
+        assert.equal(packet.scope_only, undefined);
+        assert.ok(agentInputPrompt(config, prompt, schema).length <= options!.inputBudget!.maxChars);
+      }
+      return super.run(...args);
+    }
+  }
+  const run = (reject: boolean) => {
+    const runner = new Inspect(config);
+    runner.rejectReview = reject;
+    return indexApplicability(store, { runner, pages: [legacy.slug], maxPromptChars: 17000, cwd: repo });
+  };
+  assert.equal((await run(true)).indexed, 0);
+  assert.deepEqual(store.wikiPage(legacy.slug), original);
+  assert.equal((await run(false)).indexed, 1);
+  assert.deepEqual(calls, ["extractor", "skeptic", "extractor", "skeptic"]);
+  assert.equal(store.wikiPage(legacy.slug)!.body, body);
 });
 
 test("oversize legacy scope uses a resumable independent check, rejects contradiction and only publishes exact additive metadata", async () => {

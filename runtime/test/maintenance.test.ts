@@ -241,6 +241,20 @@ test("adjudication correction is bounded and never retries a provider error with
 });
 
 
+test("a dense audit fits more complete pages without relaxing either input ceiling", async () => {
+  config.health = { semantic_batch_pages: 8 };
+  const entries = Array.from({ length: 8 }, (_, i) => ({ ...page("dense-" + i), body: "x".repeat(9500) }));
+  new Publisher(config, store).publish(proposal(entries), "dense");
+  const doctor = new Doctor(config, store, segmentRunner(() => {}));
+  const first = await doctor.semantic();
+  const budget = first.input_budget as Record<string, number>;
+  assert.ok(budget.prompt_chars! <= budget.max_chars! && budget.estimated_prompt_tokens! <= budget.max_tokens!);
+  assert.ok(budget.prompt_chars! > budget.max_chars! * 0.75 || budget.estimated_prompt_tokens! > budget.max_tokens! * 0.75);
+  const second = await doctor.semantic();
+  const slugs = [first, second].flatMap(result => (result.coverage as { audited_slugs: string[] }).audited_slugs);
+  assert.deepEqual(slugs, entries.map(item => item.slug));
+});
+
 test("a review budget failure immediately halves the complete audit batch without advancing failed coverage", async () => {
   config.health = { semantic_batch_pages: 4 };
   new Publisher(config, store).publish(proposal([page("a"), page("b"), page("c"), page("d")]), "fixture");
@@ -490,6 +504,51 @@ test("a TraeX summary over the limit stays pending, including wrapped validation
   }))).complete,true);
 });
 
+test("segment retries name the exact required keys, reject invented keys and back off per packet", async () => {
+  new Publisher(config, store).publish(proposal([page("keys")]), "fixture");
+  const current = store.wikiPage("keys")!;
+  const run = (runner: AgentRunner) => reviewSegments(store, runner, current, "semantic", smallBudget, 1);
+  let encoded = "";
+  const wrong = segmentRunner(packet => ({
+    checked: [...packet.units.slice(1).map(unit => unit.key), "bogus-key"],
+    verdict: "needs_evidence",
+  }));
+  const invoke = wrong.run.bind(wrong);
+  wrong.run = async (...args) => {
+    const answer = await invoke(...args);
+    encoded = agentInputPrompt(config, args[1], args[2]);
+    return answer;
+  };
+  const first = await run(wrong);
+  assert.equal(first.reason, "invalid-audit-output");
+  assert.equal(first.completed, 0);
+  assert.equal(first.input_chars, encoded.length);
+  assert.ok(encoded.length <= smallBudget.maxChars);
+  assert.ok(encoded.includes(`segment "${first.segment}" and exactly checked=["U1","U2","U3"]`));
+  const saved = progressData(store, "semantic", current.slug) as { error: string };
+  assert.match(saved.error, /checked=\["U1","U2","U3"\].*Missing 1, unexpected 1/);
+  assert.doesNotMatch(saved.error, /bogus-key/);
+  assert.equal((await run(wrong)).retry_in_seconds, 3600);
+  assert.equal((await run(wrong)).retry_in_seconds, 21600);
+  const db = store.connect();
+  try { db.prepare("UPDATE sources SET extracted_text=extracted_text || ' new' WHERE id=?").run(source); }
+  finally { db.close(); }
+  const duplicate = await run(segmentRunner(() => ({ checked: ["U1", "U2", "U3", "U3"] })));
+  assert.notEqual(first.segment, duplicate.segment);
+  assert.ok(duplicate.retry_in_seconds < 21600);
+  assert.equal(duplicate.reason, "invalid-audit-output");
+  const repair = segmentRunner(() => {});
+  const pass = repair.run.bind(repair);
+  repair.run = async (...args) => {
+    assert.throws(() => args[3]!.validate!({ segment: duplicate.segment, checked: [], verdict: "needs_evidence", summary: "Missing source" }), /Missing 3/);
+    return pass(...args);
+  };
+  assert.equal((await run(repair)).completed, 0);
+  assert.match(JSON.stringify(progressData(store, "semantic", current.slug)), /prior objection/);
+  assert.equal((await run(segmentRunner(() => {}))).completed, 1);
+  assert.equal((await run(segmentRunner(() => {}))).complete, true);
+});
+
 test("summary repair cannot approve a concern and repeated overflows back off only for the same packet", async () => {
   new Publisher(config, store).publish(proposal([page("gate")]), "fixture");
   const current = store.wikiPage("gate")!;
@@ -612,6 +671,58 @@ test("a complete long event and each binding stay together when one packet has e
   const bindings=(units[0] as unknown as {bindings:{ref:{locator:string};claim_indices:number[]}[]}).bindings;
   assert.deepEqual(bindings.map(b=>[b.ref.locator,b.claim_indices]),[["turn",[]],["last_assistant_message",[0]],["response result",[0]]]);
   assert.equal(seen.at(-1)!.phase,"coherence");
+  assert.equal((seen.at(-1) as ReviewPacket & { page_body: string }).page_body, p.body);
+});
+
+test("scope review reads split citations with their original offsets on the first visit and blocks unsupported scope", async () => {
+  const { raw, p } = legacyEvent(3200);
+  const calls: string[] = [];
+  let evidence = "";
+  const result = await reviewSegments(store, segmentRunner((packet, role) => {
+    assert.equal(role, "skeptic");
+    assert.equal(packet.phase, "segment");
+    calls.push(packet.segment);
+    for (const unit of packet.units) {
+      if (!unit.evidence) continue;
+      evidence += unit.evidence.text;
+      const link = packet.linked_excerpts?.find(row => row.keys.includes(unit.key));
+      assert.ok(link);
+      for (const excerpt of link.excerpts) assert.equal(excerpt.text, raw.slice(excerpt.start, excerpt.end));
+    }
+    return { verdict: "needs_evidence", summary: "Unresolved scope" };
+  }), p, "applicability", smallBudget, 40);
+  assert.equal(result.reason, "needs-evidence");
+  assert.equal(result.retry_in_seconds, 21600);
+  assert.equal(result.completed, 0);
+  assert.equal(result.awaiting_evidence, result.total - 1);
+  assert.equal(calls.length, result.awaiting_evidence);
+  assert.equal(new Set(calls).size, calls.length);
+  assert.equal(evidence, raw);
+  assert.deepEqual(store.wikiPage(p.slug), p);
+});
+
+test("an idle scope turn can finish coherence without opening another slice or borrowing another request", async () => {
+  new Publisher(config, store).publish(proposal([page("last")]), "fixture");
+  const current = store.wikiPage("last")!;
+  const run = (limit: number) => withAgentBudget(Date.now() + 60000, limit, async budget => {
+    const result = await reviewSegments(store, segmentRunner(() => {
+      reserveAgentCall(30);
+    }), current, "applicability", smallBudget, 1, { finishIfReady: true });
+    assert.equal(budget.calls, limit);
+    return result;
+  });
+  const limited = await run(1);
+  assert.equal(limited.reason, "run-budget");
+  assert.equal(limited.completed, 1);
+  const next = await run(1);
+  assert.equal(next.complete, true);
+  assert.match(next.segment!, /^F/);
+  const db = store.connect();
+  try { db.prepare("UPDATE sources SET extracted_text=extracted_text || ' updated' WHERE id=?").run(source); }
+  finally { db.close(); }
+  const both = await run(2);
+  assert.equal(both.complete, true);
+  assert.equal(both.attempts, 2);
 });
 
 test("field-based citations larger than a packet preserve every character on restart and cannot certify a rejected tail",async()=>{

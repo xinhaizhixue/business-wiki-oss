@@ -15,7 +15,9 @@ async function fixture(t: TestContext, slugs: string[], kind: Kind = "semantic")
   const { store, config, page, source, segmentRunner, dispose } = await maintenanceFixture();
   t.after(dispose);
   config.health = { semantic_batch_pages: 1, deep_batch_pages: 1, segments_per_run: 2 };
-  const published = new Publisher(config, store).publish(proposal(slugs.map(page)), "fixture");
+  const publisher = new Publisher(config, store);
+  for (let i = 0; i < slugs.length; i += 20)
+    publisher.publish(proposal(slugs.slice(i, i + 20).map(page)), "fixture");
   const state = "health_sweep_" + kind;
   let calls = 0;
   const pass = segmentRunner(() => { calls++; });
@@ -30,7 +32,7 @@ async function fixture(t: TestContext, slugs: string[], kind: Kind = "semantic")
         .run(date, wait ? null : date, kind, slug);
     } finally { db.close(); }
   }
-  return { store, config, source, run, enqueue, queue, state, calls: () => calls, generation: published.generation_id, segmentRunner };
+  return { store, config, source, run, enqueue, queue, state, calls: () => calls, generation: store.getState("current_generation"), segmentRunner };
 }
 
 const segment = (result: Record<string, unknown>) => result.segment as { slug: string; reason: string } | null;
@@ -110,6 +112,53 @@ test("an expired first summary retry gets a bounded turn even behind a large que
   assert.equal(segment(await f.run())?.slug, old[2]);
   assert.equal(f.queue().get("cooling")?.attempts, 5);
   assert.equal(f.calls(), 8);
+});
+
+test("overdue packet retries and final checks share turns with old gaps and the ordinary scan", async t => {
+  const gaps = Array.from({ length: 48 }, (_, i) => "gap-" + i);
+  const f = await fixture(t, ["a", "b", ...gaps, "cooling", "keys", "final"], "deep");
+  for (const slug of gaps) f.enqueue(slug);
+  f.enqueue("cooling", "invalid-audit-output", true);
+  f.enqueue("keys", "invalid-audit-output");
+  f.enqueue("final", "in-progress");
+  const db = f.store.connect();
+  try {
+    db.exec(`UPDATE maintenance_progress SET attempts=0, retry_at=NULL WHERE reason='needs-evidence';
+      UPDATE maintenance_progress SET attempts=8,progress_json='{"segment":"S2-123","keyFailures":3}'
+        WHERE reason='invalid-audit-output';
+      UPDATE maintenance_progress SET progress_json='{"passed":[{},{}],"total":3,"held":[]}' WHERE slug='final'`);
+  } finally { db.close(); }
+  f.store.setState(f.state, JSON.stringify({ segment_turn: true }));
+  // The artificial final receipt is not valid. Priority is not proof.
+  assert.equal(segment(await f.run())?.slug, "keys");
+  assert.equal(segment(await f.run())?.slug, gaps[0]);
+  assert.deepEqual(coverage(await f.run()).audited_slugs, ["a"]);
+  assert.equal(segment(await f.run())?.slug, "final");
+  assert.equal(f.calls(), 6);
+  assert.deepEqual(coverage(await f.run()).audited_slugs, ["b"]);
+  assert.equal(segment(await f.run())?.slug, gaps[1]);
+  assert.equal(f.queue().get("cooling")?.attempts, 8);
+});
+
+test("a productive partial scan can continue sooner but a held tail cannot spin", async t => {
+  const f = await fixture(t, ["a", "b", "c", "held"]);
+  f.config.health = { semantic_batch_pages: 2 };
+  deferPage(f.store, "semantic", f.store.wikiPage("held")!, "needs-evidence", {}, 21600);
+  const dueAfter = (minutes: number) => {
+    const db = f.store.connect();
+    try {
+      db.prepare("UPDATE health_runs SET finished_at=? WHERE kind='semantic'")
+        .run(new Date(Date.now() - minutes * 60000).toISOString());
+    } finally { db.close(); }
+    return healthDue(f.config, f.store, "semantic");
+  };
+  assert.deepEqual(coverage(await f.run()).audited_slugs, ["a", "b"]);
+  assert.equal(dueAfter(29), false);
+  assert.equal(dueAfter(31), true);
+  assert.deepEqual(coverage(await f.run()).audited_slugs, ["c"]);
+  assert.equal(dueAfter(31), false);
+  assert.equal(dueAfter(61), true);
+  assert.equal(f.calls(), 0);
 });
 
 test("only actionable debt accelerates a partial sweep, including corrected citations and elapsed retries", async t => {
