@@ -207,7 +207,7 @@ unknown or ambiguous evidence is rejected. Ordinary compilation emits the same
 metadata. Query receipts record coverage and prioritize requested legacy candidates
 for bounded background backfill. No query triggers an Agent or a new scheduler.
 The Worker reserves one due indexing batch before ingestion, so a continuously
-nonempty queue cannot starve it. New recorded legacy demand can make the next
+nonempty queue cannot starve it. New demand for a still eligible legacy page can make the next
 background run eligible before the regular interval (with a one-minute minimum
 between attempts). Batch size and a zero/disabled batch remain respected. Demand
 behind the scan cursor remains eligible, and background scan slots prevent an
@@ -220,22 +220,29 @@ next writable initialization. Each hit must match an actual name and pass the sa
 Ambiguous names can surface leads that still require review. A name match grants
 no authority and never removes a prerequisite.
 
-The Worker rotates requested work, the least recently attempted eligible
-retry and a sequential scan. Retries stay separate and leave the scan cursor
+The Worker rotates requested work, a resumable draft, the least recently
+attempted eligible retry and a sequential scan. Retries stay separate and leave the scan cursor
 alone. At the default limit, up to three fresh pages share one extraction
 and independent review when idle. Busy runs start with one page. Explicit
 limits and prompt budgets still apply. Only rejected groups reduce the
 adaptive batch size. After two calls on one page, routine indexing leaves
-the remaining slots for a later run. New demand or an explicit forced run
+other pages for a later run. New demand or an explicit forced run
 may use the remaining budget for a separate group.
+
+An extractor can work from excerpts. Before accepting that draft, the
+independent reviewer must see the full original page and all cited passages.
+If they cannot fit together, the reviewer checks every slice and then
+checks the findings together. A split record can carry exact excerpts
+from the same citation on its first visit. An idle Worker can use a spare
+request to finish the final check within its existing budget. A recorded
+objection or missing passage keeps the page unresolved.
 
 Each review includes the original pages and exact proposed fields keyed by
 slug. After a group rejection, a matching single-page draft may save an
 extraction. The Worker validates it against the current page, citations,
 linked context and contract, then submits the page, evidence and previous
 objection for a fresh independent review. Individual rejections discard
-the draft. Repeated
-single-page conflicts back off for up to a day. Changed citations can make the
+the draft. Repeated single-page conflicts back off for up to a day. Changed citations can make the
 page eligible earlier. Scheduled receipts include `context_index.calls`.
 
 The provider-only strict schema omits unsupported `uniqueItems`; the canonical AJV

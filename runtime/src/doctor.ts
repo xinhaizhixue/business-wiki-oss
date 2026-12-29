@@ -275,8 +275,12 @@ export class Doctor {
       inputBudget = { prompt_chars: encoded.length, estimated_prompt_tokens: tokens, max_chars: limits.chars, max_tokens: limits.tokens };
       this.attempt = { phase:"preflight", coverage, input_budget:inputBudget };
       const incomplete = tooLarge || missingPassage || pageViews.some(view=>view.body_truncated) || evidence.length !== allIds.length;
-      if (!incomplete && encoded.length <= limits.chars && tokens <= limits.tokens &&
-          (selected.length <= 1 || (encoded.length <= limits.chars * 0.75 && estimatedTokenCount(encoded) <= limits.tokens * 0.75))) {
+      // Reserve room for a possible repair without leaving a quarter of
+      // large prompts unused. Review and adjudication still charge their
+      // actual encoded inputs and can split a batch before invoking a model.
+      const charsHeld = selected.length > 1 ? Math.min(limits.chars / 4, 12000) : 0;
+      const tokensHeld = selected.length > 1 ? Math.min(limits.tokens / 4, 3000) : 0;
+      if (!incomplete && encoded.length + charsHeld <= limits.chars && tokens + tokensHeld <= limits.tokens) {
         break;
       }
       if (selected.length === 1) {
@@ -361,7 +365,9 @@ export class Doctor {
     }
     const debt = progressSummary(this.store,kind);
     coverage.pending_pages = debt.pending;
-    const grow = acceptable && !this.budgetAdjustments.length && adaptive<configuredPages && Number(inputBudget.prompt_chars) < limits.chars * 0.55 && Number(inputBudget.estimated_prompt_tokens) < limits.tokens * 0.55;
+    const grow = acceptable && !this.budgetAdjustments.length && adaptive < configuredPages &&
+      selected.length === pageLimit && Number(inputBudget.prompt_chars) < limits.chars * 0.75 &&
+      Number(inputBudget.estimated_prompt_tokens) < limits.tokens * 0.75;
     if (grow) this.store.setState(`health_batch_limit_${kind}`,String(Math.min(configuredPages,adaptive+1)));
     const report = {
       kind,
@@ -408,6 +414,12 @@ export function healthDue(config: BusinessWikiConfig, store: Store, kind: "struc
         const now = Date.now();
         const ordinary = Number(object(config.health).batch_interval_hours ?? 1) * 3_600_000;
         if (now - finished >= ordinary) return true;
+        // A batch that cleared several whole pages can use the midpoint
+        // of the interval for unseen work. A lone page or held tail cannot
+        // accelerate another scan on its own.
+        const coverage = object(report.coverage);
+        if (Number(coverage.audited_pages) >= 2 && Number(coverage.remaining_pages) > 0 &&
+            now - finished >= Math.max(15 * 60_000, ordinary / 2)) return true;
         if (now - finished < Math.min(retry, 300_000)) return false;
         return [...backlog(store, kind).values()].some(row => readyForReview(row, now));
       }

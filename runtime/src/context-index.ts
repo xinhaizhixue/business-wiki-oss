@@ -17,7 +17,7 @@ import { isUpdatePreempted } from "./update-intent.js";
 import { redactText, sha256, stableJson } from "./util.js";
 import { ValidationError, validateProposal, validateReview, validateWithSchema } from "./validation.js";
 
-export { contextIndexStatus, contextIndexDemand } from "./applicability-schedule.js";
+export { contextIndexStatus, contextIndexDemand, hasIndexDemand } from "./applicability-schedule.js";
 
 type IndexRequest = IndexOptions & {
   cwd?: string;
@@ -81,14 +81,7 @@ function scopedInput(store: Store, config: BusinessWikiConfig, pages: WikiPage[]
   const instructions = readFileSync(join(config._brain_home, "prompts", "applicability.md"), "utf8");
   const budget = { maxChars, maxTokens: Math.ceil(maxChars * 0.35) };
   const sourceHash = evidenceStamp(records);
-  // Trim the batch before considering a scope-only extraction. This draft can
-  // never be accepted until checked against the full page and all citations.
-  const sizes = pages.length > 1 ? [0] : [0, 1800, 720, 240];
-  for (const size of sizes) {
-    if (
-      passages.reduce((n, p) => n + (size ? Math.min(size, p.window.text.length) : p.window.text.length), 0) > maxChars
-    )
-      continue;
+  const packetFor = (size: number) => {
     const windows = passages.map(({ source, window: w, refs }) => {
       const text = size ? passageExcerpt(w.text, size) : w.text;
       return {
@@ -103,7 +96,7 @@ function scopedInput(store: Store, config: BusinessWikiConfig, pages: WikiPage[]
         observations: w.observation ? [w.observation] : size ? [] : (source.observations ?? []),
       };
     });
-    const packet = {
+    return {
       pages_to_index: !size
         ? pages
         : pages.map((page) => ({
@@ -138,6 +131,15 @@ function scopedInput(store: Store, config: BusinessWikiConfig, pages: WikiPage[]
           }
         : {}),
     };
+  };
+  // Extraction and independent review have different budgets. Keep the
+  // original snapshot so even an excerpt-based draft can get a full review.
+  const sizes = pages.length > 1 ? [0] : [0, 1800, 720, 240];
+  const textSize = (size: number) => passages.reduce((n, p) =>
+    n + (size ? Math.min(size, p.window.text.length) : p.window.text.length), 0);
+  for (const size of sizes) {
+    if (textSize(size) > maxChars) continue;
+    const packet = packetFor(size);
     const input = instructions + "\n\n<workspace_packet>\n" + JSON.stringify(packet) + "\n</workspace_packet>";
     const encoded = agentInputPrompt(config, input, "applicability.schema.json");
     if (!withinAgentInputBudget(encoded, budget)) continue;
@@ -155,7 +157,12 @@ function scopedInput(store: Store, config: BusinessWikiConfig, pages: WikiPage[]
       contract: encoded.replace(input, () => instructions),
     }));
     return {
-      input, budget, sourceHash, packet, segmented: Boolean(size), key,
+      input, budget, sourceHash, segmented: Boolean(size), key,
+      fullReview: (limit: number) => {
+        if (!size) return packet;
+        if (textSize(0) + pages[0]!.body.length > limit) return null;
+        return packetFor(0);
+      },
       matches: (saved: unknown) => key() === saved || matchesLegacyScope(saved, encoded, packet, sourceHash),
     };
   }
@@ -218,7 +225,7 @@ export async function indexApplicability(store: Store, options: IndexRequest = {
       delay(first, prepared.reason, { maximum }, 21600);
       return finish(0, { reason: prepared.reason });
     }
-    const { input, packet, sourceHash, key } = prepared;
+    const { input, sourceHash, key } = prepared;
     const pending = schedule.unresolved.get(first.slug);
     const checkpoint =
       !options.preview && selected.length === 1 && pending?.pageHash === first.content_hash
@@ -226,6 +233,7 @@ export async function indexApplicability(store: Store, options: IndexRequest = {
             candidate?: KnowledgeApplicability;
             candidateKey?: string;
             batchReview?: string;
+            total?: number;
           } | null)
         : null;
     const resume = Boolean(
@@ -305,14 +313,16 @@ export async function indexApplicability(store: Store, options: IndexRequest = {
     let segments;
     if (pages.length) {
       const instructions = readFileSync(join(runtimeConfig._brain_home, "prompts", "skeptic.md"), "utf8");
-      const reviewInput =
+      const budget = { maxChars: maximum * 2, maxTokens: Math.ceil(maximum * 0.7) };
+      // A started segment review must retain its findings and final pass.
+      const packet = resume || checkpoint?.total ? null : prepared.fullReview(budget.maxChars);
+      const reviewInput = packet &&
         instructions +
         "\n\nThe immutable originals are in pages_to_index. Only the listed proposal.pages change, and only their applicability. Match by slug. Check scope, exceptions, exclusions, authorization boundaries and prerequisites against the original evidence. Require exact page sources. State the affected slug and specific missing evidence or conflict on rejection.\n" +
         (batchReview ? "Recheck the earlier group objection against this page alone. Accept only if the evidence resolves it or it does not apply here.\n" : "") +
         JSON.stringify({ ...packet, previous_group_review: batchReview, proposal: { ...proposal, pages: changes } });
-      const budget = { maxChars: maximum * 2, maxTokens: Math.ceil(maximum * 0.7) };
       if (
-        resume || prepared.segmented ||
+        !reviewInput ||
         !withinAgentInputBudget(agentInputPrompt(runtimeConfig, reviewInput, "review.schema.json"), budget)
       ) {
         // A segmented check cannot silently drop an earlier objection.
@@ -327,6 +337,7 @@ export async function indexApplicability(store: Store, options: IndexRequest = {
           candidateKey: key(),
           preview: Boolean(options.preview),
           resourceConfig: runtimeConfig,
+          finishIfReady: options.busy === false,
         });
         if (!segments.complete) {
           deferred.push({

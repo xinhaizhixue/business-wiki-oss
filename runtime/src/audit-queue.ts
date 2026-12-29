@@ -33,20 +33,22 @@ function nextDeferred(
   now: number,
 ) {
   let oldest: Deferred | undefined;
-  let firstRetry: Deferred | undefined;
+  let priority: Deferred | undefined;
   let continuation: Deferred | undefined;
   let active = 0;
   for (const row of queue) {
     if (row.pageHash === hashes.get(row.slug) && !readyForReview(row, now)) continue;
     oldest ??= row;
-    if (firstIsolation(row) || row.firstSummaryRetry) firstRetry ??= row;
+    // A second malformed packet or a page awaiting its final check should
+    // not sit behind every first pass that still lacks evidence.
+    if (firstIsolation(row) || row.priorityReview) priority ??= row;
     if (row.reason === "invalid-audit-output" || row.reason === "in-progress" || row.reason === "segment-planned" ||
-        row.reason === "run-budget" || (row.reason === "needs-evidence" && !row.retryAt)) {
+        row.reason === "run-budget") {
       continuation ??= row;
       active++;
     }
   }
-  const pending = promoted ? oldest : firstRetry ?? continuation ?? oldest;
+  const pending = promoted ? oldest : priority ?? continuation ?? oldest;
   return { pending, promote: pending !== oldest, busy: active > 1 };
 }
 

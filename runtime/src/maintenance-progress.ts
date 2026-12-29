@@ -11,7 +11,7 @@ export interface Progress<T = Record<string, unknown>> {
   retryAt: string | null;
   attempts: number;
   waitingForEvidence?: boolean;
-  firstSummaryRetry?: boolean;
+  priorityReview?: boolean;
   data: T;
 }
 
@@ -50,8 +50,14 @@ export function backlog(store: Store, kind: Lane): Map<string, Omit<Progress, "d
       .prepare(
         `SELECT m.slug,m.page_hash,m.reason,m.first_at,m.updated_at,m.attempts,
           CASE WHEN p.content_hash=m.page_hash THEN m.retry_at END retry_at,
-          CASE WHEN m.reason='invalid-audit-output' AND json_valid(m.progress_json)
-            THEN json_extract(m.progress_json,'$.summaryFailures') END summary_failures
+          CASE WHEN m.reason IN ('invalid-audit-output','in-progress','run-budget','review-unavailable')
+            AND json_valid(m.progress_json) THEN
+            (m.reason='invalid-audit-output' AND (json_type(m.progress_json,'$.segment')='text'
+              OR json_extract(m.progress_json,'$.summaryFailures')>0))
+            OR (json_array_length(m.progress_json,'$.passed')>0 AND
+              json_array_length(m.progress_json,'$.passed')+1=json_extract(m.progress_json,'$.total')
+              AND coalesce(json_array_length(m.progress_json,'$.held'),0)=0)
+          END priority_review
          FROM maintenance_progress m LEFT JOIN pages p ON p.slug=m.slug
          WHERE m.kind=? ORDER BY m.updated_at,m.first_at,m.slug`,
       )
@@ -66,7 +72,7 @@ export function backlog(store: Store, kind: Lane): Map<string, Omit<Progress, "d
           updatedAt: String(r.updated_at),
           retryAt: r.retry_at && waiting.get(String(r.slug)) !== false ? String(r.retry_at) : null,
           ...(r.reason === "needs-evidence" && waiting.get(String(r.slug)) ? { waitingForEvidence: true } : {}),
-          ...(r.summary_failures === 1 ? { firstSummaryRetry: true } : {}),
+          ...(r.priority_review === 1 ? { priorityReview: true } : {}),
           attempts: Number(r.attempts),
           reason: String(r.reason),
         },

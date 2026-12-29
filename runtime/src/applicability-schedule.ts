@@ -17,8 +17,9 @@ export interface IndexOptions {
   busy?: boolean;
 }
 
-export function contextIndexDemand(store: Store) {
+export function contextIndexDemand(store: Store, since?: number) {
   const scores = new Map<string, number>();
+  const recent = new Set<string>();
   let requestedAt: string | null = null;
   const db = store.connect();
   try {
@@ -48,6 +49,7 @@ export function contextIndexDemand(store: Store) {
           for (const slug of new Set(trace.legacy_candidates)) {
             if (typeof slug !== "string") continue;
             requestedAt ??= String(row.created_at);
+            if (since !== undefined && Date.parse(String(row.created_at)) > since) recent.add(slug);
             scores.set(slug, (scores.get(slug) ?? 0) + 200 - rank);
           }
           rank++;
@@ -59,7 +61,24 @@ export function contextIndexDemand(store: Store) {
   } finally {
     store.release(db);
   }
-  return { pages: [...scores.keys()], scores, requested_at: requestedAt };
+  return { pages: [...scores.keys()], scores, requested_at: requestedAt, recent };
+}
+
+// A trace is historical. The page may have been indexed while the search
+// was running, or may be waiting for evidence. Neither warrants waking an
+// unrelated scan ahead of its configured interval.
+export function hasIndexDemand(store: Store, since: number): boolean {
+  const { recent } = contextIndexDemand(store, since);
+  if (!recent.size) return false;
+  const pending = backlog(store, "applicability");
+  const now = Date.now();
+  for (const slug of recent) {
+    const page = store.wikiPage(slug);
+    if (!page || contextMetadata(page.applicability)) continue;
+    const row = pending.get(slug);
+    if (!row || row.pageHash !== page.content_hash || readyForReview(row, now)) return true;
+  }
+  return false;
 }
 
 function catalog(store: Store) {
@@ -147,11 +166,17 @@ export function indexSchedule(store: Store, options: IndexOptions) {
   // A retry has its own ordering. Looking for it at the scan cursor can
   // leave a failed page behind thousands of unseen ones for a full sweep.
   const bySlug = new Map(ready.map(row => [row.slug, row]));
-  const oldest = [...unresolved.keys()].find(slug => bySlug.has(slug));
-  const due = oldest ? bySlug.get(oldest) : undefined;
+  const dueRows = [...unresolved.values()].filter(item => bySlug.has(item.slug));
+  const oldest = dueRows[0]?.slug;
+  // A resumed draft should not wait for an entire retry rotation between
+  // slices. A promotion still owes the next turn to the oldest ready page.
+  const continuation = turn === "retry" ? undefined : dueRows.find(item => item.priorityReview) ??
+    dueRows.find(item => item.reason === "in-progress" || item.reason === "run-budget" ||
+      (item.reason === "needs-evidence" && !item.retryAt && !item.attempts));
+  const due = oldest ? bySlug.get(continuation?.slug ?? oldest) : undefined;
   const fresh = specific ? rotating : rotating.filter(row => !unresolved.has(row.slug));
   const requested = priority[0] && demand.has(priority[0].slug);
-  const retry = !specific && (turn === "retry" || (slots > 0 ? !requested : !fresh.length));
+  const retry = !specific && (turn === "retry" || turn === "continue" || (slots > 0 ? !requested : !fresh.length));
   const urgent = retry && due ? [due] : priority;
   const order = [...urgent, ...fresh.filter((row) => !urgent.includes(row))].slice(0, limit);
   const isolated = order.findIndex((row) => unresolved.has(row.slug));
@@ -161,9 +186,10 @@ export function indexSchedule(store: Store, options: IndexOptions) {
     const sequential = fresh.filter((row) => slugs.includes(row.slug) && !urgent.includes(row));
     const position = sequential.at(-1)?.slug ?? (slugs.includes(fresh[0]?.slug ?? "") ? fresh[0]?.slug : undefined);
     if (position) store.setState("context-index.cursor", position);
-    // One requested batch may go first. Reserve the retry and scan turns
-    // even under continuous demand, including across Worker restarts.
-    const next = !slots ? "priority" : oldest && !slugs.includes(oldest) ? "retry" : "background";
+    // Under sustained demand, allow one continuation before the reserved
+    // oldest retry. Each turn survives Worker restarts and previews.
+    const resume = !retry && continuation && continuation.slug !== oldest && !slugs.includes(continuation.slug);
+    const next = !slots ? "priority" : resume ? "continue" : oldest && !slugs.includes(oldest) ? "retry" : "background";
     store.setState("context-index.priority-turn", next);
     // A single unresolved page says nothing about the size of the next
     // group. Only shrink after a group failure, never for an isolated retry.

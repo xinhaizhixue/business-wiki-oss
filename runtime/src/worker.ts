@@ -9,7 +9,7 @@ import { ExclusiveLease } from "./lease.js";
 import { eventBatchReady, Pipeline } from "./pipeline.js";
 import { Publisher } from "./publisher.js";
 import { importEventSpool, pendingSpoolCount, writeEventRaw } from "./spool.js";
-import { contextIndexDemand, indexApplicability } from "./context-index.js";
+import { hasIndexDemand, indexApplicability } from "./context-index.js";
 import { buildSearchContext } from "./intelligence.js";
 import { replayLearning } from "./learning.js";
 import { assessKnowledgeUse } from "./knowledge-outcomes.js";
@@ -193,9 +193,8 @@ export class Worker {
     const indexBatch = Number(retrieval.applicability_backfill_batch ?? 3);
     const indexedAt = Date.parse(this.store.getState("context-index.last-run") ?? "");
     const indexDue = !Number.isFinite(indexedAt) || Date.now() - indexedAt >= Number(retrieval.applicability_backfill_interval_hours ?? 1) * 3_600_000;
-    const demandAt = Date.parse(contextIndexDemand(this.store).requested_at ?? "");
-    const newDemand = Number.isFinite(demandAt) && (!Number.isFinite(indexedAt) || demandAt > indexedAt) &&
-      (!Number.isFinite(indexedAt) || Date.now() - indexedAt >= 60_000);
+    const newDemand = runHealth && indexBatch > 0 && (!Number.isFinite(indexedAt) || Date.now() - indexedAt >= 60_000) &&
+      hasIndexDemand(this.store, Number.isFinite(indexedAt) ? indexedAt : 0);
     // Reserve one bounded background batch before ingestion consumes the run.
     // Queries only record demand; no foreground lookup invokes a model.
     if (runHealth && indexBatch > 0 && (indexDue || newDemand) && Date.now() + 30_000 < maintenanceDeadline) {
