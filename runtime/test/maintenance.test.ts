@@ -199,14 +199,22 @@ test("Worker respects per-run source limits and drains all configured event batc
   assert.equal(store.queueCounts()["events.queued"], 3);
 });
 
-test("opted-in Worker independently reviews a bounded event batch without discarding retained user content", async () => {
+test("opted-in Worker reserves independent review after one corrected classification within the run limit", async () => {
   config.worker = { ...(config.worker as Record<string, unknown>), max_events_per_run: 1, max_triage_events_per_run: 1, max_run_seconds: 60 };
   config.retrieval = { ...config.retrieval, applicability_backfill_batch: 0 };
   for (const id of ["a", "b", "c"]) store.importSpooledEvent({ id: `evt-auto-${id}`, event_type: "UserPromptSubmit", session_id: "fixture", cwd: root,
     payload: { prompt: `independently retained user content ${id}` }, priority: 1, created_at: "2020-01-01T00:00:00Z" });
   const roles: string[] = [];
-  const runner = { async run(role: string, _input: string, schema: string, options: { validate?: (v: Record<string, unknown>) => void }) {
+  const runner = { async run(role: string, _input: string, schema: string, options: { validate?: (v: Record<string, unknown>) => void; beforeAttempt?: () => void }) {
+    options.beforeAttempt?.();
+    reserveAgentCall(10);
     roles.push(role);
+    if (role === "extractor") {
+      assert.throws(() => options.validate?.({ decisions: [{ group_id: "G1", decision: "no_durable_change", reason: "x".repeat(701) }] }), /700 characters/);
+      options.beforeAttempt?.();
+      reserveAgentCall(10);
+      roles.push(role);
+    }
     const value = schema === "event-triage.schema.json" ? { decisions: [{ group_id: "G1", decision: "no_durable_change", reason: "fixture content assessed independently" }] } :
       { verdict: "accept", reason: "independent fixture review", unsupported_claims: [], conflicts: [], required_actions: [] };
     options.validate?.(value); return value;
@@ -218,7 +226,8 @@ test("opted-in Worker independently reviews a bounded event batch without discar
   store.setState("event-triage.enabled", "1");
   const original = store.evidenceRecords(["evt-auto-a", "evt-auto-b", "evt-auto-c"]).map(r => r.text);
   const result = await new Worker(config, store, pipeline).runOnce({ force: true, runHealth: false });
-  assert.deepEqual(roles, ["extractor", "skeptic"]);
+  assert.deepEqual(roles, ["extractor", "extractor", "skeptic"]);
+  assert.equal((result.agent_budget as { calls: number }).calls, 3);
   assert.equal((result.event_triage as { reviewed: number }).reviewed, 1);
   assert.equal(store.queueCounts()["events.done"], 2); assert.equal(store.queueCounts()["events.queued"], 1);
   assert.deepEqual(store.evidenceRecords(["evt-auto-a", "evt-auto-b", "evt-auto-c"]).map(r => r.text), original);

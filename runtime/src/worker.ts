@@ -341,7 +341,10 @@ export class Worker {
       try {
         const configured = Number(worker.max_triage_events_per_run ?? 256);
         const limit = Number.isFinite(configured) ? Math.max(1, Math.min(1000, Math.trunc(configured))) : 256;
-        results.event_triage = await service("triage",2,()=>triageQueuedEvents(this.store, { run: true, apply: true, limit, runner: this.pipeline.runner }));
+        // One classification, one independent review and at most one repair
+        // between them. The run limit and reserved ingestion calls still apply.
+        results.event_triage = await service("triage", 3, () =>
+          triageQueuedEvents(this.store, { run: true, apply: true, limit, runner: this.pipeline.runner }));
       } catch (error) {
         if (isUpdatePreempted(error)) throw error;
         results.event_triage = error instanceof AgentBudgetExhausted ? { deferred: true, reason: error.reason } : { error: redactText(error instanceof Error ? error.message : String(error)).slice(0, 1000) };

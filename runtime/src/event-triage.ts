@@ -2,13 +2,14 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { AgentRunner } from "./agent.js";
+import { requireAgentCalls } from "./agent-budget.js";
 import { agentInputPrompt } from "./agent-output.js";
 import { normalizeReview } from "./normalization.js";
 import { Store } from "./store.js";
 import { estimatedTokenCount, redactText, sha256, stableJson, utcNow } from "./util.js";
 import { Pipeline } from "./pipeline.js";
 import { eventCompileBatchLimit } from "./event-coverage.js";
-import { validateReview, validateWithSchema, ValidationError } from "./validation.js";
+import { reviewObjection, validateReview, validateWithSchema, ValidationError } from "./validation.js";
 
 type ObjectValue = Record<string, unknown>;
 export interface TriageRow { id: string; event_type: string; session_id: string | null; cwd: string; payload_json: string; created_at: string; priority: number }
@@ -136,20 +137,32 @@ export async function triageQueuedEvents(store: Store, options: { limit?: number
   if (!options.run) return { plan: planned, applied: false };
   const runner = options.runner ?? new AgentRunner(store.config);
   const message = `${instructions}\n\n<event_packet>\n${stableJson(packet)}\n</event_packet>`;
+  const retain = new Set<string>();
   const validate = (value: ObjectValue): void => {
+    // A formatting correction cannot turn a compilation candidate into an omission.
+    if (Array.isArray(value.decisions)) {
+      for (const item of value.decisions) {
+        if (item?.decision === "compile" && groupIds.has(item.group_id)) retain.add(item.group_id);
+      }
+    }
     validateWithSchema(store.config, value, "event-triage.schema.json");
     const decisions = value.decisions as Decision[];
     if (decisions.length !== groups.length || new Set(decisions.map(item => item.group_id)).size !== groups.length || decisions.some(item => !groupIds.has(item.group_id))) throw new ValidationError(["triage decisions must cover every supplied group exactly once"]);
     if (decisions.some(item => captureIncomplete.has(item.group_id) && item.decision !== "compile")) throw new ValidationError(["an incomplete original capture must remain a compilation candidate; a recorded prefix cannot justify noop"]);
+    if (decisions.some(item => retain.has(item.group_id) && item.decision !== "compile"))
+      throw new ValidationError(["a corrected classification must retain earlier compilation candidates"]);
   };
-  const result = await runner.run("extractor", message, "event-triage.schema.json", { validate, sensitive: true, inputBudget: { maxChars } }); validate(result);
+  const result = await runner.run("extractor", message, "event-triage.schema.json", {
+    validate, sensitive: true, inputBudget: { maxChars }, beforeAttempt: () => requireAgentCalls(2),
+  });
+  validate(result);
   const reviewMessage = `${reviewInstructions}\n\n<event_packet>\n${stableJson(packet)}\n</event_packet>\n<proposed_classification>\n${stableJson(result)}\n</proposed_classification>`;
   if (agentInputPrompt(store.config, reviewMessage, "review.schema.json").length > maxChars) throw new Error("complete triage review exceeds its deterministic budget; no events changed");
   const checkReview = (value: ObjectValue): void => { validateWithSchema(store.config, value, "review.schema.json"); validateReview(store.config, normalizeReview(value)); };
   const rawReview = await runner.run("skeptic", reviewMessage, "review.schema.json", { sensitive: true, validate: checkReview, inputBudget: { maxChars } }); checkReview(rawReview);
   const review = normalizeReview(rawReview); validateReview(store.config, review);
   const decisions = result.decisions as Decision[];
-  const noopGroups = new Set(review.verdict === "accept" ? decisions.filter(item => item.decision === "no_durable_change").map(item => item.group_id) : []);
+  const noopGroups = new Set(reviewObjection(review) ? [] : decisions.filter(item => item.decision === "no_durable_change").map(item => item.group_id));
   const noops = new Set(groups.filter(group => noopGroups.has(group.group_id)).flatMap(group =>
     (decodeTriageValue(group.occurrences, dictionary) as Array<{ id: string }>).map(row => row.id)));
   const id = `triage-${randomUUID()}`; const now = utcNow();

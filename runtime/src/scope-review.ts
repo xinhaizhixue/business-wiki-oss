@@ -1,15 +1,8 @@
 import type { BusinessWikiConfig, ProposalReview } from "./contracts.js";
 import { normalizeReview } from "./normalization.js";
-import { validateReview, validateWithSchema, ValidationError } from "./validation.js";
+import { reviewObjection, validateReview, validateWithSchema, ValidationError } from "./validation.js";
 
 type Json = Record<string, unknown>;
-
-export function scopeObjection(review: ProposalReview) {
-  if (review.verdict === "dispute" || review.conflicts.length) return "conflict";
-  if (review.unsupported_claims.length) return "needs-evidence";
-  if (review.verdict !== "accept" || review.required_actions.length) return "review-not-accepted";
-  return null;
-}
 
 /** All candidate pages share one independent review request. No partial,
  * duplicate or unrelated answer can certify even one page. */
@@ -37,7 +30,7 @@ export function scopeReviewer(config: BusinessWikiConfig, slugs: string[]) {
       if (shared) validateWithSchema(config, value, "review.schema.json");
       const review = normalizeReview(value);
       validateReview(config, review);
-      if (shared && !scopeObjection(review)) throw new ValidationError(["expected a review for every proposed slug"]);
+      if (shared && !reviewObjection(review)) throw new ValidationError(["expected a review for every proposed slug"]);
       for (const slug of slugs) decisions.set(slug, review);
     } else {
       validateWithSchema(config, value, "scope-review.schema.json");
@@ -50,7 +43,7 @@ export function scopeReviewer(config: BusinessWikiConfig, slugs: string[]) {
       }
       if (decisions.size !== slugs.length) throw new ValidationError(["scope review omitted a proposed slug"]);
       for (const [slug, review] of decisions) {
-        if (rejected.has(slug) && !scopeObjection(review))
+        if (rejected.has(slug) && !reviewObjection(review))
           throw new ValidationError(["correcting a scope review cannot clear a previous objection"]);
       }
     }

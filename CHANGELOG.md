@@ -7,6 +7,7 @@
 - An independent scope review now returns a decision for every proposed page. Only fully supported pages can be indexed. A malformed or incomplete set of decisions cannot approve any page. Larger pages use the independent review allowance while retaining valid checkpoints.
 - Interrupted indexing can resume between regular scans. Repeated failures back off, and an interruption before a review response can reuse a validated draft only while the original inputs still match.
 - Repository lookups share one Git probe per checkout within an evidence packet. A timeout gets one longer retry and appears separately from model timeouts.
+- Automatic event triage keeps a call for independent review when correcting an overlong reason. Corrections cannot drop a compilation candidate. Outstanding objections prevent automatic approval even when the verdict says `accept`.
 
 ## [1.0.3](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.3)
 

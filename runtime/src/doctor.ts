@@ -17,7 +17,7 @@ import { Pipeline } from "./pipeline.js";
 import { Publisher } from "./publisher.js";
 import { Store } from "./store.js";
 import { estimatedTokenCount, redactText, sha256, stableJson, utcNow } from "./util.js";
-import { validateProposal, validateReview, ValidationError } from "./validation.js";
+import { reviewObjection, validateProposal, validateReview, ValidationError } from "./validation.js";
 import { isUpdatePreempted } from "./update-intent.js";
 
 type JsonObject = Record<string, unknown>;
@@ -362,7 +362,7 @@ export class Doctor {
         });
         review = normalizeReview(reviewRaw);
         validateReview(this.config, review);
-        if (review.verdict !== "accept") {
+        if (reviewObjection(review)) {
           this.attempt.phase = "adjudication";
           proposal = await new Pipeline(this.config, this.store, this.runner).adjudicate(proposal, review, reviewPacket, [], {
             ...budget, fresh: this.fresh, recordTransport: (info) => { inputBudget.adjudication = info; },

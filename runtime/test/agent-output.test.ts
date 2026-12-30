@@ -219,6 +219,25 @@ test("the bounded segment contract ends long inputs with the explicit per-packet
   assert.doesNotMatch(agentInputPrompt(config,"evidence","proposal.schema.json"), /every unit key in checked/);
 });
 
+test("an overlong triage reason gets a bounded correction without shortening the event packet", async () => {
+  const schema = "event-triage.schema.json";
+  const reply = (reason: string) => ({ decisions: [{ group_id: "G1", decision: "compile", reason }] });
+  const first = reply("字🌏".repeat(351));
+  const fixed = reply("The corrected release condition needs compilation.");
+  useTraex(binary("triage-retry", `const corrected=input.includes("rejected reason had 702 characters");
+    writeFileSync(output, JSON.stringify(corrected?${JSON.stringify(fixed)}:${JSON.stringify(first)}));`));
+  const response = await new AgentRunner(config).run("extractor", "Full event contains a durable correction.", schema, {
+    sensitive: true, fresh: true, inputBudget: { maxChars: 12000 },
+    validate: value => validateWithSchema(config, value, schema),
+  });
+  assert.deepEqual(response, fixed);
+  const calls = readFileSync(join(root, "requests.jsonl"), "utf8").trim().split("\n").map(s => String(JSON.parse(s).input));
+  assert.equal(calls.length, 2);
+  assert.match(calls[0]!, /one short reason per group/i);
+  assert.ok(calls[1]!.startsWith(calls[0]!) && calls[1]!.length <= 12000);
+  assert.ok(calls[1]!.includes(JSON.stringify(first)));
+});
+
 test("TraeX gets the measured segment summary length and must reissue a valid, complete finding", async () => {
   const schema = "segment-review.schema.json";
   const rejected = {

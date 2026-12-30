@@ -11,12 +11,12 @@ import { deferPage, progressData, recordDaily, resolvePage } from "./maintenance
 import { bindApplicabilityEvidence } from "./normalization.js";
 import { Publisher } from "./publisher.js";
 import { citedPassages, passageExcerpt } from "./review-citations.js";
-import { scopeObjection, scopeReviewer } from "./scope-review.js";
+import { scopeReviewer } from "./scope-review.js";
 import { evidenceSnapshot, evidenceStamp, references, reviewSegments } from "./segment-review.js";
 import { Store } from "./store.js";
 import { isUpdatePreempted } from "./update-intent.js";
 import { redactText, sha256, stableJson } from "./util.js";
-import { ValidationError, validateProposal, validateWithSchema } from "./validation.js";
+import { reviewObjection, ValidationError, validateProposal, validateWithSchema } from "./validation.js";
 
 export { contextIndexStatus, contextIndexDemand, hasIndexDemand } from "./applicability-schedule.js";
 
@@ -397,7 +397,7 @@ export async function indexApplicability(store: Store, options: IndexRequest = {
         }
         const accepted = pages.filter(({ slug }) => {
           const review = decisions.get(slug)!;
-          const reason = scopeObjection(review);
+          const reason = reviewObjection(review);
           if (!reason) return true;
           delay(selected.find(page => page.slug === slug)!, reason, {
             ...drafts.get(slug),

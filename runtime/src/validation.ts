@@ -54,6 +54,14 @@ export function validateReview(config: BusinessWikiConfig, review: ProposalRevie
   validateWithSchema(config, review, "review.schema.json");
 }
 
+/** An approval with an outstanding finding still requires resolution. */
+export function reviewObjection(review: ProposalReview) {
+  if (review.verdict === "dispute" || review.conflicts.length) return "conflict";
+  if (review.unsupported_claims.length) return "needs-evidence";
+  if (review.verdict !== "accept" || review.required_actions.length) return "review-not-accepted";
+  return null;
+}
+
 /** Encode this single locator field. Existing unreserved IDs stay byte-identical.
  * Compare to the encoded capture, so a second spelling can never claim the same ID. */
 export function repositoryField(id: string): string {

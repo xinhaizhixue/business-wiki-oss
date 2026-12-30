@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { beforeEach, afterEach } from "node:test";
 import type { AgentRunner } from "../src/agent.js";
+import { AgentBudgetExhausted, reserveAgentCall, withAgentBudget } from "../src/agent-budget.js";
 import { initializeWorkspace } from "../src/bootstrap.js";
 import { loadConfig } from "../src/config.js";
 import { decodeTriageValue, encodeEventTriage, triageQueuedEvents, type TriageRow } from "../src/event-triage.js";
@@ -55,6 +56,40 @@ test("missing group decisions or a skeptical review cannot silently drain the qu
   assert.equal(store.queueCounts()["events.queued"], 1);
   const rejected = await triageQueuedEvents(store, { run: true, apply: true, runner: fake(false) });
   assert.equal(rejected.noop_applied, 0); assert.equal(store.queueCounts()["events.queued"], 1);
+  const inconsistent = fake(true);
+  const run = inconsistent.run.bind(inconsistent);
+  inconsistent.run = async (...args) => {
+    const result = await run(...args);
+    return args[0] === "skeptic" ? { ...result, required_actions: ["Preserve the correction"] } : result;
+  };
+  const kept = await triageQueuedEvents(store, { run: true, reconsider: true, apply: true, runner: inconsistent });
+  assert.equal(kept.noop_applied, 0);
+  assert.equal(store.queueCounts()["events.queued"], 1);
+});
+
+test("triage never spends the last review call on a classification or drops a compile decision during repair", async () => {
+  event("evt-keep", { prompt: "Retain this condition." });
+  const runner = fake(true);
+  const run = runner.run.bind(runner);
+  runner.run = async (...args) => {
+    assert.equal(args[0], "extractor");
+    const options = args[3]!;
+    options.beforeAttempt?.();
+    reserveAgentCall(10);
+    assert.throws(() => options.validate!({ decisions: [{ group_id: "G1", decision: "compile", reason: "x".repeat(701) }] }));
+    options.beforeAttempt?.();
+    reserveAgentCall(10);
+    return run(...args);
+  };
+  for (const limit of [1, 2, 3]) {
+    await withAgentBudget(Date.now() + 60000, limit, async budget => {
+      const attempt = triageQueuedEvents(store, { run: true, apply: true, runner });
+      if (limit < 3) await assert.rejects(attempt, AgentBudgetExhausted);
+      else await assert.rejects(attempt, /retain earlier compilation candidates/);
+      assert.equal(budget.calls, limit - 1);
+      assert.equal(store.queueCounts()["events.queued"], 1);
+    });
+  }
 });
 
 test("reconsider explicitly re-reviews retained candidates; ordinary runs reuse their hash-bound decisions", async () => {
