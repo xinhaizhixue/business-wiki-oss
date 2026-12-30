@@ -150,5 +150,17 @@ export function validationFeedbackPrompt(
       if (withinAgentInputBudget(input, budget)) return input;
     }
   }
+  // A nearly full packet may have room for the length diagnostic alone.
+  // Repeat the original evidence verbatim and quote only a known verdict.
+  if (schemaName === "segment-review.schema.json" && errors.length === 1 && summaryTooLong(errors) &&
+      typeof summary === "string" && typeof previous === "object") {
+    const verdict = previous?.verdict;
+    if (verdict === "clear" || verdict === "concern" || verdict === "needs_evidence") {
+      const instruction = verdict === "clear" ? "Recheck verdict" : "Keep " + verdict;
+      const retry = original + "\nSummary too long (" + characters(summary) + " chars). " + instruction +
+        ", scope and objections. Use one short sentence. Return full JSON with exact segment and checked keys.";
+      if (withinAgentInputBudget(retry, budget)) return retry;
+    }
+  }
   return null;
 }

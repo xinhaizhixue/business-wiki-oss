@@ -343,6 +343,23 @@ test("the segment length hint cannot displace a valid retry or be triggered by u
   assert.doesNotMatch(unrelated!, /rejected summary had/);
 });
 
+test("a full segment still has room for a bounded length correction without replaying untrusted prose", () => {
+  const error = new ValidationError(["$.summary: must NOT have more than 600 characters"]);
+  const previous = { summary: "字".repeat(700), verdict: "needs_evidence" };
+  const original = "x".repeat(49_840);
+  const budget = { maxChars: 50_000, maxTokens: 12_500 };
+  const feedback = (value = previous, contract = "segment-review.schema.json", limits = budget) =>
+    validationFeedbackPrompt(original, error, value, limits, contract);
+  const retry = feedback();
+  assert.ok(retry?.startsWith(original));
+  assert.ok(retry!.length <= budget.maxChars);
+  assert.match(retry!, /700.*needs_evidence/);
+  assert.ok(!retry!.includes(previous.summary));
+  assert.equal(feedback(previous, "proposal.schema.json"), null);
+  assert.equal(feedback({ ...previous, verdict: "invented" }), null);
+  assert.equal(feedback(previous, undefined, { ...budget, maxTokens: 12_460 }), null);
+});
+
 test("single-quoted objects stay invalid and receive a precise correction request after the rejected text",async()=>{
   const previous="{'title': 'team', 'ok': True}";
   const error=new AgentOutputSyntaxError(previous,"Expected property name");

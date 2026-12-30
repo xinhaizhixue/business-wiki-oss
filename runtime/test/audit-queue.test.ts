@@ -153,6 +153,31 @@ test("overdue packet retries and final checks share turns with old gaps and the 
   assert.equal(f.queue().get("cooling")?.attempts, 8);
 });
 
+test("slices still unseen after a missing-evidence finding share the bounded continuation turns", async t => {
+  const f = await fixture(t, ["a", "b", "gap", "x", "y", "z"]);
+  for (const slug of ["gap", "x", "y", "z"]) f.enqueue(slug);
+  const db = f.store.connect();
+  try {
+    db.exec(`UPDATE maintenance_progress SET attempts=0,retry_at=NULL,
+      progress_json='{"held":[{}],"passed":[],"total":3}' WHERE slug!='gap'`);
+  } finally { db.close(); }
+  const state = { segment_turn: true };
+  const queue = f.queue();
+  const hashes = new Map([...queue].map(([slug, row]) => [slug, row.pageHash]));
+  const productive = auditTurn({ ...state, after_slug: "a" }, [{ slug: "a" }, { slug: "b" }], hashes, queue);
+  assert.equal(productive.deferred, true);
+  assert.equal(productive.deferredState.segment_turn, false, "productive scans keep alternating turns");
+  f.store.setState(f.state, JSON.stringify(state));
+  // A scheduling hint never proves review. Both the actual slice and the
+  // independent final check must still be read for every selected page.
+  assert.equal(segment(await f.run())?.slug, "x");
+  assert.equal(segment(await f.run())?.slug, "gap");
+  assert.equal(segment(await f.run())?.slug, "y");
+  assert.deepEqual(coverage(await f.run()).audited_slugs, ["a"]);
+  assert.equal(f.calls(), 6);
+  assert.deepEqual([...f.queue().keys()], ["z"]);
+});
+
 test("a productive partial scan can continue sooner but a held tail cannot spin", async t => {
   const f = await fixture(t, ["a", "b", "c", "held"]);
   f.config.health = { semantic_batch_pages: 2 };

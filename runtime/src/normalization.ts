@@ -362,7 +362,14 @@ export function preserveVerifiedClaims(store: Store, proposal: WikiProposal): Wi
     const previousSources = new Map(previous.sources.map((source) => [referenceKey(source), source]));
     const sources = new Map(page.sources.map((source) => [referenceKey(source), source]));
     for (const claim of protectedClaims) {
-      for (const evidence of claim.evidence) sources.set(referenceKey(evidence), cloneJson(previousSources.get(referenceKey(evidence)) ?? evidence));
+      for (const evidence of claim.evidence) {
+        const key = referenceKey(evidence);
+        // Claims retain their own exact passages. Scope needs its locator on
+        // the page source too, even when both cite the same observation.
+        const listed = sources.get(key);
+        if (listed && page.applicability?.evidence.some(ref => referenceKey(ref) === key && ref.locator === listed.locator)) continue;
+        sources.set(key, cloneJson(previousSources.get(key) ?? evidence));
+      }
     }
     page.sources = [...sources.values()];
     page.links = [...new Set([...page.links, ...previous.links])];

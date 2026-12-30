@@ -105,6 +105,7 @@ export interface SearchOptions {
   contextChars?: number;
   /** Already resolved in the same read transaction as keyword search. */
   task?: TaskContext;
+  explicitSubject?: boolean;
 }
 
 /** Keep scope and operation separate from textual similarity. Keywords can
@@ -186,7 +187,9 @@ function taskRanking(task: TaskContext) {
   }
   function permitsNameMatch(page: PageRecord) {
     const app = contextMetadata(page.applicability);
-    return task.action_resolution !== "explicit" || !app?.actions.length || matches(app).action;
+    if (!app) return true;
+    const { subject, action } = matches(app);
+    return !excluded(app, subject) && (task.action_resolution !== "explicit" || !app.actions.length || action);
   }
   return { seeds, optionalRelations, apply, permitsNameMatch };
 }
@@ -412,7 +415,7 @@ function readSearch(store: Store, query: string, options: SearchOptions): Search
           const role = citations.get(page.slug);
           if (role) {
             page.retrieval_signals.source_title = role;
-            priority.set(page.slug, 1);
+            priority.set(page.slug, 2);
           }
         }
       }
@@ -468,13 +471,20 @@ function readSearch(store: Store, query: string, options: SearchOptions): Search
   // same name. Ambiguous hits remain cautions, never verified instructions.
   store.applyCorrections(pages);
   const name = normalize(literal);
+  let titles = 0;
+  let reference: string | undefined;
   if (name) for (const page of pages) {
     const title = normalize(wholeTitle(page.title)) === name;
     if (!title && !page.aliases.some(alias => normalize(wholeTitle(alias)) === name)) continue;
     page.retrieval_signals.name_match = title ? "title" : "alias";
-    if (page.status !== "verified" || page.freshness === "stale" || page.freshness_requires_review ||
-        (page.review && page.review.kind !== "ambiguous") || (ranking && !ranking.permitsNameMatch(page))) continue;
-    priority.set(page.slug, title ? 3 : 2);
+    if (title) titles++;
+    const review = page.review?.kind;
+    if ((page.status !== "verified" && page.status !== "provisional") ||
+        page.freshness === "stale" || page.freshness_requires_review ||
+        (review && review !== "ambiguous" && review !== "other_scope") ||
+        (ranking && !ranking.permitsNameMatch(page))) continue;
+    if (page.status === "verified" && review !== "other_scope") priority.set(page.slug, title ? 4 : 3);
+    else if (title && !options.explicitSubject && !filters.project) reference = page.slug;
   }
   pages.sort((left, right) =>
     right.score - left.score ||
@@ -489,7 +499,9 @@ function readSearch(store: Store, query: string, options: SearchOptions): Search
     vectors.set(page.slug, vector);
     scores.set(page.slug, page.score + cosine(queryVector, vector) * 2);
   }
-  const selectedPages = mmrSelect(pages, vectors, scores, limit, plan.diversity, 4, priority);
+  // A title can itself contain another subject's alias. Keep a unique
+  // reference reachable after the leading answer, with its review intact.
+  const selectedPages = mmrSelect(pages, vectors, scores, limit, plan.diversity, 4, priority, titles === 1 ? reference : undefined);
   const compare = mode === "related" || mode === "global" ||
     /关系|关联|共同|共性|反例|冲突|对比|异同|排查顺序|综合|\b(compare|related|contrast|conflict|cases|relationship|counterexample|common pattern)\b/i.test(query);
   const comparison = compare && selectedPages.length ? compareEvidence(store.connect(), selectedPages) : undefined;

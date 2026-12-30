@@ -9,7 +9,7 @@ import { initializeWorkspace } from "../src/bootstrap.js";
 import { loadConfig } from "../src/config.js";
 import type { BusinessWikiConfig, WikiPage } from "../src/contracts.js";
 import { addText } from "../src/ingest.js";
-import { buildBrief } from "../src/intelligence.js";
+import { buildBrief, buildSearchContext } from "../src/intelligence.js";
 import { evidenceIndexReady } from "../src/page-evidence.js";
 import { Publisher } from "../src/publisher.js";
 import { search } from "../src/retrieval.js";
@@ -68,6 +68,64 @@ test("a whole page name survives a crowded lexical window without needing a name
     assert.deepEqual(search(store, query, { filters: { project: "Elsewhere" } }).pages, []);
   }
   assert.equal(search(store, "notes on 《" + name + "》").pages.some(p => p.retrieval_signals.name_match), false);
+});
+
+test("a unique title stays reachable as a caution without displacing the applicable answer", () => {
+  const named = "Copper kiln inspection";
+  const scope = (id: string, alias: string) => ({
+    version: 1 as const, subjects: [{ id, aliases: [alias] }], actions: [], excluded_subjects: [], excluded_actions: [],
+    environments: [], conditions: [], required: false, requires: [], supersedes: [], conflicts: [], evidence: [ref(other)],
+  });
+  const copper = { ...scope("topic:copper", "Copper"), actions: [{ id: "polish", aliases: [] }] };
+  const clay = { ...scope("topic:clay", "Clay"), actions: [{ id: "fire", aliases: [] }] };
+  publish(
+    page("notebook", other, { title: named, applicability: clay }),
+    ...Array.from({ length: 6 }, (_, n) => page("procedure-" + n, other, {
+      title: named + " " + n, summary: named, applicability: copper,
+    })),
+  );
+  const options = { cwd: root, limit: 2, record: false };
+  const result = buildSearchContext(store, named, options);
+  assert.match(result.pages[0]!.slug, /^procedure-/);
+  assert.equal(buildSearchContext(store, named, { ...options, limit: 1 }).pages[0]?.slug, result.pages[0]!.slug);
+  assert.equal(result.pages[1]?.slug, "notebook");
+  assert.equal(result.pages[1]?.review?.kind, "other_scope");
+  const brief = buildBrief(store, named, options);
+  assert.ok(!brief.facts.some(p => p.slug === "notebook"));
+  assert.deepEqual(brief.cautions.map(p => p.slug), ["notebook"]);
+  assert.ok(buildSearchContext(store, named, { ...options, subjects: ["topic:copper"] }).pages.every(p => p.slug !== "notebook"));
+  assert.ok(buildSearchContext(store, named, { ...options, actions: ["polish"] }).pages.every(p => p.slug !== "notebook"));
+  assert.equal(buildBrief(store, named, { ...options, subjects: ["topic:clay"] }).facts[0]?.slug, "notebook");
+  publish(page("notebook", other, {
+    title: named, applicability: { ...clay, excluded_subjects: ["topic:copper"] },
+  }));
+  assert.ok(buildSearchContext(store, named, options).pages.every(p => p.slug !== "notebook"));
+});
+
+test("an unverified page can be opened by its full title without certifying it", () => {
+  const named = "Indigo dye schedule";
+  const sample = (slug: string) => page(slug, other, {
+    title: named, status: "provisional", claims: [
+      { text: "Check the drying time", status: "provisional", confidence: 0.5, evidence: [ref(other)] },
+    ],
+  });
+  publish(
+    sample("sample"),
+    ...Array.from({ length: 6 }, (_, n) => page("edition-" + n, other, {
+      title: named + " " + n, summary: named, body: named.repeat(4),
+    })),
+  );
+  const options = { cwd: root, limit: 2, record: false, mode: "exact" as const };
+  const result = buildSearchContext(store, named, options);
+  assert.equal(result.pages[1]?.slug, "sample");
+  assert.equal(result.pages[1]?.retrieval_signals.name_match, "title");
+  const brief = buildBrief(store, named, options);
+  assert.deepEqual(brief.cautions.map(p => p.slug), ["sample"]);
+  assert.ok(brief.facts.every(p => p.slug !== "sample"));
+  const filtered = buildSearchContext(store, named, { ...options, filters: { status: "verified" } });
+  assert.ok(filtered.pages.every(p => p.slug !== "sample"));
+  publish({ ...sample("second"), title: "《" + named + "》" });
+  assert.ok(buildSearchContext(store, named, options).pages.every(p => p.slug.startsWith("edition-")));
 });
 
 test("exact names migrate on writable open and follow changes without trusting stale rows", () => {

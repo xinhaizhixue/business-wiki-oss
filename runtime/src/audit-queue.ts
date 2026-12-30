@@ -30,6 +30,7 @@ function nextDeferred(
   queue: Iterable<Deferred>,
   hashes: ReadonlyMap<string, string>,
   promoted: boolean,
+  unfinishedScan: boolean,
   now: number,
 ) {
   let oldest: Deferred | undefined;
@@ -43,7 +44,10 @@ function nextDeferred(
     // Give that page the same bounded turn as a failed packet or final check.
     if (firstIsolation(row) || row.priorityReview || (row.retryAt && row.reason === "review-unavailable"))
       priority ??= row;
-    if (row.reason === "invalid-audit-output" || row.reason === "in-progress" || row.reason === "segment-planned" ||
+    // A held slice can have unread neighbors. Let those pages use extra
+    // turns only while the ordinary scan is itself leaving work unfinished.
+    if ((unfinishedScan && row.unseenSegments) || row.reason === "invalid-audit-output" ||
+        row.reason === "in-progress" || row.reason === "segment-planned" ||
         row.reason === "run-budget") {
       continuation ??= row;
       active++;
@@ -62,7 +66,9 @@ export function auditTurn(
 ) {
   const after = typeof sweep.after_slug === "string" ? sweep.after_slug : "";
   const found = after ? pages.findIndex(page => page.slug.localeCompare(after) > 0) : 0;
-  const { pending, promote, busy } = nextDeferred(outstanding.values(), hashes, sweep.promoted === true, now);
+  const { pending, promote, busy } = nextDeferred(
+    outstanding.values(), hashes, sweep.promoted === true, !after || outstanding.has(after), now,
+  );
   const count = sweep.tail_turns;
   const tail = typeof count === "number" && Number.isSafeInteger(count) && count > 0 ? count : 0;
   const atEnd = found < 0 && sweep.scan_complete === true && pending !== undefined && tail < maxTailTurns;

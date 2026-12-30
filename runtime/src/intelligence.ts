@@ -430,6 +430,7 @@ function readPacket(store: Store, query: string, options: TaskBriefOptions, star
     filters,
     mode: options.mode ?? "brief",
     task: context,
+    explicitSubject: Boolean(options.subjects?.length),
     ...searchOptions,
   });
   options.onRead?.(store,result);

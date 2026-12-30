@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.6](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.6)
+
+- Full-title lookup keeps a unique provisional or differently scoped page visible after the leading answer. The brief retains its cautions and respects explicit filters.
+- Restoring a verified claim keeps its exact citation and the separate passage used to support a scope rule on the same source. Both still pass through validation and review.
+- A page with an unresolved finding can still use the existing review turns for unread segments. The oldest eligible task and ordinary scans keep their reserved turns.
+- A short diagnostic lets an Agent correct an overlong segment summary when the full feedback would exceed the input budget. The request keeps all evidence and still requires the complete validated response.
+
 ## [1.0.5](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.5)
 
 - Scope extraction assigns each page to one outcome. When a reply needs a format correction, the Agent must keep unresolved pages pending and combine all blockers for each page in a single reason.
