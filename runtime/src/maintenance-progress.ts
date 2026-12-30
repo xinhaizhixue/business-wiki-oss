@@ -32,7 +32,8 @@ export function backlog(store: Store, kind: Lane): Map<string, Omit<Progress, "d
     // Do not spend periodic model calls on a completed but inconclusive
     // review. Resume on a changed page or an updated record it actually cites.
     // A changed citation also wakes an isolated conflict or concern early.
-    // Conflicts keep a timed retry even when all citations are unchanged.
+    // A repeated segment objection can wait for evidence only after the
+    // reviewer has seen it again. Other disputes keep their timed retry.
     const indexed = db.prepare("SELECT 1 FROM state WHERE key='page_evidence.generation' AND value=(SELECT value FROM state WHERE key='current_generation')").get();
     const waiting = indexed ? new Map(db.prepare(`
       SELECT m.slug, NOT EXISTS(SELECT 1 FROM page_evidence e WHERE e.slug=m.slug AND (
@@ -80,6 +81,8 @@ export function backlog(store: Store, kind: Lane): Map<string, Omit<Progress, "d
       .prepare(
         `SELECT m.slug,m.page_hash,m.reason,m.first_at,m.updated_at,m.attempts,
           CASE WHEN p.content_hash=m.page_hash THEN m.retry_at END retry_at,
+          CASE WHEN m.reason='review-concern' AND json_valid(m.progress_json)
+            THEN json_extract(m.progress_json,'$.confirmedConcern') END confirmed_concern,
           CASE WHEN m.reason IN ('invalid-audit-output','in-progress','run-budget','review-unavailable')
             AND json_valid(m.progress_json) THEN
             (m.reason='invalid-audit-output' AND (json_type(m.progress_json,'$.segment')='text'
@@ -101,7 +104,7 @@ export function backlog(store: Store, kind: Lane): Map<string, Omit<Progress, "d
           firstAt: String(r.first_at),
           updatedAt: String(r.updated_at),
           retryAt: r.retry_at && waiting.get(String(r.slug)) !== false ? String(r.retry_at) : null,
-          ...((r.reason === "needs-evidence" || r.reason === "missing-cited-evidence") && waiting.get(String(r.slug))
+          ...((r.reason === "needs-evidence" || r.reason === "missing-cited-evidence" || r.confirmed_concern === 1) && waiting.get(String(r.slug))
             ? r.slug === revisit ? { checkOtherCitations: true } : { waitingForEvidence: true } : {}),
           ...(r.priority_review === 1 ? { priorityReview: true } : {}),
           attempts: Number(r.attempts),

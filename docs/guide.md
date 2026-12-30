@@ -108,4 +108,6 @@ A knowledge export is a portable transfer. For full disaster recovery also keep 
 | Did an event fail? | `queue triage --plan` and `queue replay --event "$EVENT" --plan` before applying any action. Compare the exact input digest. |
 | Can storage be reclaimed? | `storage --status`, `storage` and `storage --compact-history` preview the current footprint and retention plan. |
 
+When a reviewer disputes a segment, the next check sees the objection alongside the original material. The final reviewer also sees it. If repeated checks confirm an objection on unchanged material, the queue can show that page as waiting for evidence. Inspect the finding and update the cited source or correct the page. The worker can then reconsider it. A provider outage or an invalid response still follows the retry schedule.
+
 Review every destructive or model-backed operation before using `--apply`, `--run`, `--repair` or `--repair-knowledge`. Use `storage --rehydrate-source "$SOURCE_ID"` or `storage --rehydrate-generation "$GENERATION"` to restore archived content. Verify references and search results again. For application rollback see [upgrades](manual-upgrade.md).

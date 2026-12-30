@@ -659,22 +659,74 @@ test("summary repair cannot approve a concern and repeated overflows back off on
   assert.equal((await run(segmentRunner(() => ({})))).complete, true);
 });
 
+test("a segment objection reaches the retried slice and the independent final check across interruptions", async () => {
+  new Publisher(config, store).publish(proposal([page("gate")]), "fixture");
+  const current = store.wikiPage("gate")!;
+  const run = (runner: AgentRunner, limit = 1) =>
+    reviewSegments(new Store(config, { readOnly: false }), runner, current, "semantic", smallBudget, limit);
+  const veto = "Objection from the first slice";
+  const final = "Objection from the final check";
+  assert.equal((await run(segmentRunner(() => ({ verdict: "concern", summary: veto })))).reason, "review-concern");
+  assert.equal((await run(segmentRunner(() => { throw new AgentBudgetExhausted("requests"); }))).reason, "run-budget");
+  const seen: ReviewPacket[] = [];
+  const visit = segmentRunner(packet => {
+    seen.push(packet);
+    if (packet.phase === "coherence") return { verdict: "concern", summary: final };
+  });
+  assert.equal((await run(visit)).reason, "in-progress");
+  assert.equal((await run(visit)).reason, "review-concern");
+  const retried = await run(segmentRunner(packet => { seen.push(packet); }));
+  assert.deepEqual(seen.map(p => p.phase), ["segment", "coherence", "coherence"]);
+  assert.ok(seen.every(packet => JSON.stringify(packet).includes(veto)));
+  assert.match(JSON.stringify(seen.at(-1)), new RegExp(final));
+  assert.equal(retried.complete, true);
+  assert.equal(backlog(store, "semantic").size, 0);
+  assert.deepEqual(store.wikiPage("gate"), current);
+});
+
+test("a legacy veto near the input limit can split its slice without losing evidence or the final objection", async () => {
+  new Publisher(config, store).publish(proposal([{ ...page("frost"), body: "A".repeat(14900) }]), "fixture");
+  const current = store.wikiPage("frost")!;
+  const veto = "Check the expiry " + "资".repeat(575);
+  const run = (runner: AgentRunner) => reviewSegments(store, runner, current, "deep", smallBudget, 12);
+  const first = await run(segmentRunner(() => ({ verdict: "concern", summary: veto })));
+  assert.equal(first.reason, "review-concern");
+  const db = store.connect();
+  try {
+    db.prepare("UPDATE maintenance_progress SET progress_json=json_remove(progress_json, '$.objections') WHERE slug=?").run(current.slug);
+  } finally { store.release(db); }
+  const seen: ReviewPacket[] = [];
+  const result = await run(segmentRunner(packet => { seen.push(packet); }));
+  assert.equal(result.complete, true);
+  assert.equal(seen.at(-1)?.phase, "coherence");
+  assert.ok(seen.every(p => JSON.stringify(p).includes(veto)));
+  assert.equal(seen.flatMap(p => p.units.map(u => u.body?.text ?? "")).join(""), current.body);
+});
+
 test("repeated objections to one packet remain unresolved and changed evidence resets their delay", async () => {
   new Publisher(config, store).publish(proposal([page("gate")]), "fixture");
   const current = store.wikiPage("gate")!;
-  const runner = segmentRunner(() => ({ verdict: "concern", summary: "The gate is disputed" }));
+  const reminders: boolean[] = [];
+  const runner = segmentRunner(packet => {
+    reminders.push(JSON.stringify(packet).includes("The gate is disputed"));
+    return { verdict: "concern", summary: "The gate is disputed" };
+  });
   const run = () => reviewSegments(store, runner, current, "semantic", smallBudget, 1);
   for (const hours of [6, 12, 24, 24]) {
     const result = await run();
     assert.equal(result.reason, "review-concern");
     assert.equal(result.completed, 0);
     assert.equal(result.retry_in_seconds, hours * 3600);
+    assert.equal(progressSummary(store, "semantic").waiting_for_evidence, Number(hours === 24));
   }
+  assert.equal(backlog(store, "semantic").get("gate")!.reason, "review-concern");
   const db = store.connect();
   try { db.prepare("UPDATE sources SET extracted_text=extracted_text || ' correction' WHERE id=?").run(source); }
   finally { db.close(); }
   assert.equal(backlog(store, "semantic").get("gate")!.retryAt, null);
   assert.equal((await run()).retry_in_seconds, 21600);
+  assert.deepEqual(reminders, [false, true, true, true, false]);
+  assert.equal(progressSummary(store, "semantic").waiting_for_evidence, 0);
   assert.deepEqual(store.wikiPage("gate"), current);
 });
 

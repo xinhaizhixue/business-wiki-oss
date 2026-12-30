@@ -1135,6 +1135,7 @@ test("a scope objection follows a larger replacement into segmented review and i
   assert.equal(result.reason, "review-concern");
   assert.ok(seen.every(([, marked]) => marked));
   assert.deepEqual(seen.at(-1), ["coherence", true]);
+  assert.equal(backlog(store, "applicability").get(item.slug)?.waitingForEvidence, true);
   assert.deepEqual(store.wikiPage(item.slug), saved);
 });
 
@@ -1435,9 +1436,11 @@ test("oversize legacy scope uses a resumable independent check, rejects contradi
   let reject=true;
   let extracted=0;
   const checked:string[]=[];
+  const retried:string[]=[];
   class SegmentIndexRunner extends IndexRunner {
     override async run(...args:Parameters<AgentRunner["run"]>) {
       const [role,prompt,schema,options]=args;
+      if (!reject) retried.push(prompt);
       if (schema==="applicability.schema.json") {
         assert.equal(role,"extractor");
         extracted++;
@@ -1469,6 +1472,7 @@ test("oversize legacy scope uses a resumable independent check, rejects contradi
   for(let i=0; i<20 && result.reason==="in-progress"; i++) result=await run();
   assert.equal(result.indexed,1);
   assert.equal(extracted,2);
+  assert.ok(retried.length > 2 && retried.every(text => text.includes("conflicting exclusions")));
   assert.equal(backlog(store,"applicability").size,0);
   const after=store.wikiPage(legacy.slug)!;
   assert.ok(after.applicability);
