@@ -1,8 +1,8 @@
 # Upgrades and recovery
 
-## Before upgrading to 1.0.4
+## Before upgrading to 1.0.5
 
-Use the [upgrade steps](#upgrade-from-103-to-104) to update a registered installation. After an update, check the active workspace with `business-wiki-oss agent`. TraeX can match a default alias to a unique ID in the same provider’s local catalog. If the alias is missing or ambiguous, check the native model list before retrying.
+Use the [upgrade steps](#upgrade-from-104-to-105) to update a registered installation. After an update, check the active workspace with `business-wiki-oss agent`. TraeX can match a default alias to a unique ID in the same provider’s local catalog. If the alias is missing or ambiguous, check the native model list before retrying.
 
 **Upgrading from 0.9.16 or earlier.** Back up each library and pause scheduled maintenance. Starting in 0.9.17, history and event batches measure the bytes of the serialized payload. Libraries with non-ASCII text may reach a byte limit sooner. In the upgraded workspace, run `business-wiki-oss storage --compact-history` without `--apply`. Review the retained and pruned counts before restarting maintenance. Adjust both `storage.generation_history_limit` and `storage.generation_history_max_bytes` if the preview would shorten a required rollback window. Each retained generation counts its logical page payload, including shared objects. The on-disk database can be smaller.
 
@@ -40,19 +40,21 @@ When ready, run `business-wiki-oss update` **once for the machine account**. Thi
 
 For a trusted mirror, pass `--registry "$TRUSTED_REGISTRY_URL"` to both commands that query or install the release, or set `BUSINESS_WIKI_OSS_NPM_REGISTRY`. Use HTTPS, or HTTP on loopback for a local registry. Keep credentials in the native npm configuration. Credentials, query parameters and fragments are rejected in registry URLs.
 
-### Upgrade from 1.0.3 to 1.0.4
+### Upgrade from 1.0.4 to 1.0.5
+
+Keep existing review checkpoints. After the cooldown, the worker can resume a final review with more cited text when all receipts still match. If every segment lacked evidence, the worker can recheck all the original units and prior findings together when repeated event passages let them fit. Pages that still lack support stay pending until their evidence changes.
 
 Keep a consistent backup and review every active registration before updating. If you have a portable Skill in a shared or frontend directory, save any changes to managed files separately. The updater preserves extra files but refuses to replace edited managed files.
 
 ```sh
 business-wiki-oss instances
-business-wiki-oss update --check --package-version 1.0.4
+business-wiki-oss update --check --package-version 1.0.5
 ```
 
 After reviewing the source and version, run the update once, then check each registered workspace.
 
 ```sh
-business-wiki-oss update --package-version 1.0.4
+business-wiki-oss update --package-version 1.0.5
 "$HOME/.config/business-wiki-oss/bin/business-wiki-oss" version
 "$HOME/.config/business-wiki-oss/bin/business-wiki-oss" --registered-cwd "$PWD" status
 ```
@@ -65,13 +67,13 @@ Earlier standalone builds such as `0.9.16-rc.5` used the `next` tag and had no d
 
 ```sh
 business-wiki-oss instances
-business-wiki-oss update --check --registry https://registry.npmjs.org --package-version 1.0.4
+business-wiki-oss update --check --registry https://registry.npmjs.org --package-version 1.0.5
 ```
 
 Confirm the returned package, version and registry before running the transaction.
 
 ```sh
-business-wiki-oss update --registry https://registry.npmjs.org --package-version 1.0.4
+business-wiki-oss update --registry https://registry.npmjs.org --package-version 1.0.5
 "$HOME/.config/business-wiki-oss/bin/business-wiki-oss" version
 ```
 
@@ -88,7 +90,7 @@ change invalidates results from the previous registry.
 # Disable background notices. Explicit checks still work.
 export BUSINESS_WIKI_OSS_UPDATE_NOTIFY=0
 business-wiki-oss update --check
-VERSION=1.0.4
+VERSION=1.0.5
 business-wiki-oss update --check --package-version "$VERSION"
 unset BUSINESS_WIKI_OSS_UPDATE_NOTIFY
 ```
@@ -106,10 +108,10 @@ if the registry or the upstream source itself is untrusted.**
 
 ### Git installation and updates
 
-The [official release tree](https://github.com/xinhaizhixue/business-wiki-oss/tree/v1.0.4) includes the generated runtime and UI. With npm 10.9.2, a global install from a GitHub URL can fail during Git dependency preparation with `ENOTEMPTY`, even in an empty prefix. Clone the release, compare the commit with the [release record](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.4) and install the checked-out files locally.
+The [official release tree](https://github.com/xinhaizhixue/business-wiki-oss/tree/v1.0.5) includes the generated runtime and UI. With npm 10.9.2, a global install from a GitHub URL can fail during Git dependency preparation with `ENOTEMPTY`, even in an empty prefix. Clone the release, compare the commit with the [release record](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.5) and install the checked-out files locally.
 
 ```sh
-git clone --branch v1.0.4 --single-branch https://github.com/xinhaizhixue/business-wiki-oss.git
+git clone --branch v1.0.5 --single-branch https://github.com/xinhaizhixue/business-wiki-oss.git
 cd business-wiki-oss
 git rev-parse HEAD
 npm install -g --install-links=true --ignore-scripts --offline .
@@ -119,14 +121,14 @@ business-wiki-oss version
 `--install-links=true` copies the package into the npm prefix so the installed command can run after the checkout moves. The install step can run offline. With npm 11.21.3, you can also install directly from GitHub.
 
 ```sh
-npm install -g --install-links=true --ignore-scripts "git+https://github.com/xinhaizhixue/business-wiki-oss.git#v1.0.4"
+npm install -g --install-links=true --ignore-scripts "git+https://github.com/xinhaizhixue/business-wiki-oss.git#v1.0.5"
 ```
 
 For **managed Git updates**, use the following check. For a stronger pin, replace the tag with a reviewed full commit ID.
 
 ```sh
 REMOTE=https://github.com/xinhaizhixue/business-wiki-oss.git
-REVISION=v1.0.4
+REVISION=v1.0.5
 business-wiki-oss update --check --remote "$REMOTE" --revision "$REVISION"
 ```
 

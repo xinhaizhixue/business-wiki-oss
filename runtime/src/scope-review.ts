@@ -1,5 +1,5 @@
 import type { BusinessWikiConfig, ProposalReview } from "./contracts.js";
-import { normalizeReview } from "./normalization.js";
+import { hasReviewFinding, normalizeReview, reviewReader } from "./normalization.js";
 import { reviewObjection, validateReview, validateWithSchema, ValidationError } from "./validation.js";
 
 type Json = Record<string, unknown>;
@@ -8,6 +8,7 @@ type Json = Record<string, unknown>;
  * duplicate or unrelated answer can certify even one page. */
 export function scopeReviewer(config: BusinessWikiConfig, slugs: string[]) {
   const group = slugs.length > 1;
+  const single = reviewReader(config, group);
   const rejected = new Set<string>();
   const read = (value: Json) => {
     const decisions = new Map<string, ProposalReview>();
@@ -17,9 +18,7 @@ export function scopeReviewer(config: BusinessWikiConfig, slugs: string[]) {
     if (group) {
       for (const item of [value, ...(Array.isArray(value.reviews) ? value.reviews : [])]) {
         if (!item || typeof item !== "object") continue;
-        const veto = ["revise", "dispute", "quarantine"].includes(item.verdict) ||
-          [item.unsupported_claims, item.conflicts, item.required_actions].some(list => Array.isArray(list) && list.length);
-        if (!veto) continue;
+        if (!hasReviewFinding(item)) continue;
         if (slugs.includes(item.slug)) rejected.add(item.slug);
         else for (const slug of slugs) rejected.add(slug);
       }
@@ -27,9 +26,7 @@ export function scopeReviewer(config: BusinessWikiConfig, slugs: string[]) {
     if (!group || shared) {
       // A legacy whole-group objection vetoes every draft. An unscoped
       // approval cannot replace individual findings.
-      if (shared) validateWithSchema(config, value, "review.schema.json");
-      const review = normalizeReview(value);
-      validateReview(config, review);
+      const review = single(value);
       if (shared && !reviewObjection(review)) throw new ValidationError(["expected a review for every proposed slug"]);
       for (const slug of slugs) decisions.set(slug, review);
     } else {

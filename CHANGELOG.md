@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.0.5](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.5)
+
+- Scope extraction assigns each page to one outcome. When a reply needs a format correction, the Agent must keep unresolved pages pending and combine all blockers for each page in a single reason.
+- A new scope review can check the previous objection against the same page, sources and permissions. Changing the inputs invalidates that context. Correcting a malformed review cannot turn an objection into approval.
+- Repeated passages from captured events travel once per request. Each occurrence retains its exact text, offsets and source. An audit or a scope review can examine the whole page in one request when the complete input fits.
+- Final reviewers can compare the cited ranges with the segment findings. Older semantic and deep reviews can use the existing hourly recheck when additional text fits or previously separated events can be read together. A local check that adds no evidence uses no model call or hourly slot. A separate final review is still required.
+- Background reports include failed scope attempts and preserve the result of a completed group if a later group fails.
+
 ## [1.0.4](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.4)
 
 - Health audits use the complete body and cited passages when they fit the configured input limits. Output exhaustion reduces the next batch. A single failed page can no longer hold the ordinary scan in place.

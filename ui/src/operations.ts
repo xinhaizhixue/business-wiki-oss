@@ -198,7 +198,8 @@ function reviewState(row: NonNullable<Debt["next"]>[number], delayed = Boolean(r
   if (row.total) parts.push("通过 " + count(row.completed) + " / " + count(row.total) + " 段");
   if (held) parts.push(count(held) + " 段待补证");
   if (row.resume_on === "evidence-change") parts.push("等待页面或引用依据更新");
-  if (row.resume_on === "additional-citations") parts.push("待核对同一结论的其他引用");
+  if (row.resume_on === "additional-citations")
+    parts.push(!held ? "待核对终审所需原文" : held > 1 && !row.completed ? "待合并核对各段原文" : "待核对同一结论的其他引用");
   return parts.join(" · ") + retryWindow(row.retry_at);
 }
 function retryWindow(retryAt?: string | null) {

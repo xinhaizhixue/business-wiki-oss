@@ -19,6 +19,7 @@ import { contextMetadata, excludesActions } from "./context-metadata.js";
 import type { TaskContext } from "./task-context.js";
 import { queryIdentifiers, sourcePassages } from "./source-passages.js";
 import { namedPages, namedSources, titleCitations, wholeTitle } from "./source-title.js";
+import { sha256, stableJson } from "./util.js";
 
 type Row = Record<string, SQLInputValue>;
 
@@ -508,7 +509,10 @@ function readSearch(store: Store, query: string, options: SearchOptions): Search
 }
 
 export interface SearchDelivery { pages: string[]; sources: string[]; references: string[] }
-export function formatContext(result: SearchResult, maxChars = 30_000, summariesOnly = false, delivery?: SearchDelivery): string {
+export function formatContext(
+  result: SearchResult, maxChars = 30_000, summariesOnly = false, delivery?: SearchDelivery,
+  scope: "generation" | "selection" = "generation",
+): string {
   if (!Number.isFinite(maxChars) || maxChars < 0) throw new Error("max-chars must be a non-negative finite number");
   const budget = Math.trunc(maxChars);
   if (result.project_choices) {
@@ -531,8 +535,14 @@ export function formatContext(result: SearchResult, maxChars = 30_000, summaries
     for (const observation of comparison.observations) for (const item of observation.cases) delivery?.pages.push(item.slug);
     for (const relation of comparison.relations) delivery?.references.push(relation.from, relation.to);
   }
-  const header = ["# Business Wiki retrieval", `Query: ${result.query}`,
-    `Generation: ${result.current_generation ?? "none"}`, `Trace: ${result.trace_id ?? "not-recorded"}`,
+  // Compilation already supplies the original query text in the evidence.
+  // Bind even reference-only pages without spending the budget on a second
+  // copy of that text or invalidating work on an unrelated publication.
+  const origin = scope === "selection"
+    ? ["Selection: " + sha256(stableJson(result.pages.map(p =>
+        [p.slug, p.content_hash, p.freshness, p.freshness_requires_review, p.storage_tier, p.review])))]
+    : [`Query: ${result.query}`, `Generation: ${result.current_generation ?? "none"}`, `Trace: ${result.trace_id ?? "not-recorded"}`];
+  const header = ["# Business Wiki retrieval", ...origin,
     `Mode: ${result.mode}`, `Filters: ${JSON.stringify(result.filters)}`,
     `Ranked selection: ${result.pages.length} page(s); not an exhaustive search of the corpus.`,
     "Reference-only pages need context page <slug>; source excerpts need context source <source-id>.",

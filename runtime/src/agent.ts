@@ -304,7 +304,16 @@ export class AgentRunner {
     role: string,
     prompt: string,
     schemaName: string,
-    options: { images?: string[]; validate?: AgentValidator; sensitive?: boolean; beforeAttempt?: () => void; inputBudget?: AgentInputBudget; fresh?: boolean; trace?: AgentRunTrace } = {},
+    options: {
+      images?: string[];
+      validate?: AgentValidator;
+      sensitive?: boolean;
+      beforeAttempt?: () => void;
+      inputBudget?: AgentInputBudget;
+      fresh?: boolean;
+      trace?: AgentRunTrace;
+      cacheScope?: (value: JsonObject) => string;
+    } = {},
   ): Promise<JsonObject> {
     throwIfUpdateRequested();
     const schemaPath = join(this.config._brain_home, "schema", schemaName);
@@ -353,8 +362,8 @@ export class AgentRunner {
       const cachePath = join(cacheDirectory, `${cacheKey}.json`);
       if (!(route instanceof Error) && !options.fresh && !environmentPolicy.dynamic && !options.sensitive && options.validate && existsSync(cachePath)) {
         try {
-          const cached = JSON.parse(readFileSync(cachePath, "utf8")) as { response?: JsonObject };
-          if (cached.response) {
+          const cached = JSON.parse(readFileSync(cachePath, "utf8")) as { response?: JsonObject; scope?: string };
+          if (cached.response && cached.scope === options.cacheScope?.(cached.response)) {
             options.validate(cached.response);
             return cached.response;
           }
@@ -406,7 +415,8 @@ export class AgentRunner {
                 !options.fresh && !environmentPolicy.dynamic && !options.sensitive && options.validate) {
               writeFileSync(
                 cachePath,
-                `${JSON.stringify({ format: 1, provider: selected, role, model, model_source: modelSelection.source, created_at: new Date().toISOString(), response }, null, 2)}\n`,
+                `${JSON.stringify({ format: 1, provider: selected, role, model, model_source: modelSelection.source,
+                  created_at: new Date().toISOString(), scope: options.cacheScope?.(response), response }, null, 2)}\n`,
                 { mode: 0o600 },
               );
               this.trimCache(cacheDirectory);
@@ -580,7 +590,11 @@ export class AgentRunner {
           detached: true,
           stdio: ["pipe", "pipe", "pipe"],
         });
-        child.once("spawn", () => { receipt.started = true; });
+        child.once("spawn", () => {
+          receipt.started = true;
+          // Timeouts and interruptions skip the normal process receipt.
+          receipt.identity = { ...receipt.identity, input_chars: input.length };
+        });
         const stdout: Buffer[] = [];
         const stderr: Buffer[] = [];
         let size = 0;

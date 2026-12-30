@@ -71,6 +71,9 @@ export function agentInputPrompt(config: BusinessWikiConfig, prompt: string, sch
       "Keep scope, dates, exceptions and unresolved dependencies. Identify unsupported or conflicting key ranges and why.";
   } else if (schemaName === "scope-review.schema.json") {
     cue = "\nReturn one reviews array with a separate verdict and findings for each proposed slug exactly once. Preserve every objection when correcting format.";
+  } else if (schemaName === "review.schema.json") {
+    cue = "\nGive the decisive reason once. Put each finding in its required list. Keep every objection, " +
+      "exact citation and exception. Omit recaps of unchanged pages and long quotations.";
   } else if (schemaName === "event-triage.schema.json") {
     cue = "\nGive one short reason per group. Aim for 20 words or 60 Chinese characters. State the decisive fact once, " +
       "without quoting the event or listing occurrences. Keep every group and retain uncertain cases for compilation.";
@@ -118,6 +121,13 @@ export function validationFeedbackPrompt(
       "(aim for 15 words or 50 Chinese characters). Use unit keys instead of copying identifiers or restating each check. " +
       "Preserve the verdict, dates, scope, exceptions, conflicts and missing support. Never turn an objection into approval. " +
       "Return the full object with the exact segment and every checked key.";
+  } else if (schemaName === "applicability.schema.json" && typeof previous === "object" &&
+      Array.isArray(previous?.unresolved) && previous.unresolved.length) {
+    const longest = previous.unresolved.reduce((n, row) =>
+      typeof row?.reason === "string" ? Math.max(n, characters(row.reason)) : n, 0);
+    lengthHint = "\nThe longest unresolved reason had " + longest + " characters. Keep each flagged input slug in unresolved " +
+      "exactly once and remove its draft from pages. Combine every blocker into one short reason (aim for 100 characters). " +
+      "Do not erase uncertainty to satisfy the length limit. Return a complete result for every other selected slug.";
   } else if (schemaName === "event-triage.schema.json" && typeof previous === "object" && Array.isArray(previous?.decisions)) {
     for (const issue of errors) {
       const path = /^\$\.decisions\.(\d+)\.reason: must NOT have more than \d+ characters$/i.exec(issue);

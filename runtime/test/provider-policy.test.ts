@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import test from "node:test";
@@ -81,6 +81,14 @@ test("pinning a missing adapter changes only background policy, survives refresh
       return true;
     });
   }
+  const logs = join(brain, "logs");
+  const attempts = readdirSync(logs).filter(name => name.includes("-vision-") && name.endsWith(".json"))
+    .map(name => JSON.parse(readFileSync(join(logs, name), "utf8")));
+  const timeout = attempts.find(row => row.validation_error_category === "agent-timeout");
+  assert.equal(timeout.process_status, "failed");
+  assert.ok(timeout.input_chars > 0);
+  assert.equal(timeout.input_chars, attempts.find(row => row.validation_error_category === "agent-auth").input_chars);
+  assert.ok(attempts.every(row => row.process_status !== "not-started" || !row.input_chars));
   const store = new Store(config, { readOnly: false });
   store.initialize();
   for (let i = 0; i < 3; i++)

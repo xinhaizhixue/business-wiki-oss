@@ -207,27 +207,30 @@ export class Worker {
           const runner = this.pipeline.runner;
           const busy = this.store.readyWorkCount() > 0 || pendingSpoolCount(this.config) > 0;
           const allowance = budget.remaining;
-          const first = await indexApplicability(this.store, { limit: indexBatch, busy, runner, ...(recovery ? { pages: [recovery] } : {}) });
+          const first = await indexApplicability(this.store, {
+            limit: indexBatch, busy, runner, reportFailure: true, ...(recovery ? { pages: [recovery] } : {}),
+          });
           results.context_index = first;
           published ||= Boolean(first.published);
           // A spare page slot is not a spare extraction and review. A
           // routine scan can top up a cheap continuation, but only fresh
           // demand or an explicit run warrants two full independent groups.
           const held = first.deferred[0];
-          if (recovery || busy || indexBatch < 2 || first.attempted !== 1 || !first.remaining ||
+          if (first.error || recovery || busy || indexBatch < 2 || first.attempted !== 1 || !first.remaining ||
               (!newDemand && !force && allowance - budget.remaining >= 2) ||
               (!first.indexed && !(held?.retry_in_seconds &&
                 ["needs-evidence", "conflict", "review-not-accepted", "review-concern"].includes(held.reason))) ||
               budget.remaining < 2 || Date.now() + 30_000 >= maintenanceDeadline ||
               this.store.readyWorkCount() || pendingSpoolCount(this.config)) return;
           throwIfUpdateRequested();
-          const next = await indexApplicability(this.store, { limit: Math.min(2, indexBatch - 1), runner });
+          const next = await indexApplicability(this.store, { limit: Math.min(2, indexBatch - 1), runner, reportFailure: true });
           if (!next.attempted) return;
           published ||= Boolean(next.published);
           results.context_index = {
             attempted: 1 + next.attempted, indexed: first.indexed + next.indexed, remaining: next.remaining,
             batch_limit: Math.max(first.batch_limit, 1 + next.attempted), published: Boolean(first.published || next.published),
             deferred: [...first.deferred, ...next.deferred], groups: [first, next],
+            ...(next.error ? { error: next.error, reason: next.reason } : {}),
           };
         });
       } catch (error) {

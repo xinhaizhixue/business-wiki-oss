@@ -3,7 +3,7 @@
   "source_language": "typescript",
   "runtime_dependencies": 0,
   "inputs": {
-    "package.json": "d4bfa758e9dab0c0335ed723100405d8d656f867697f51fa30c5ebe717402161",
+    "package.json": "f4de43b63edd843023215bde5eee07cf5b02ff34f9f026156364a0ecefc3dac7",
     "vite.config.ts": "5760d8750caf32cbbc6c8bce2cfe74a3a801d128257f62370ee88b5dd492af6d",
     "index.html": "1d528e6fa5a08dec079cfe5b4bb1f64319862f859ede699d443adbe8ae4ee26c",
     "docs.html": "158917951190a78039ca411f0a0c1cf10234f2314a72598ea70f339251d97dcc",
@@ -15,7 +15,7 @@
     "src/knowledge-value.ts": "4556c15d7cabdc09c2455b881fdb18be36ea075f644d7c7f952d50368a8ba7a2",
     "src/lark-progress.ts": "741c9b41891f06114c88259df178bac40317920fe58c89adea9865e42a09abe8",
     "src/lark-sharing.ts": "f92aa98b6628f35a15da34917d65cf933aeb0f90ae0f5573b558e7c29741b03d",
-    "src/operations.ts": "dbfce8a15bf0c5bfd066abe7da3160e7410cba9530e6f43142469be93b5c8f24",
+    "src/operations.ts": "9f94f35ab5b3b2957d8cf82c585f5405adee5144332c6c50f6a595bec485072f",
     "src/revisions.ts": "75152a7d50a7ea31b6cf45d637d527a21a22c6451675259af8957f3ff1b77200",
     "src/search-results.ts": "6ab3b59bccf58629d21fbaa30864f011eba8bf0391f4b496bbf6933df68a4175",
     "src/source-pages.ts": "46b85e056ef215a98658ce971c04d2926d0fe554b4b2ddc9c6c41414bf3bce3f",

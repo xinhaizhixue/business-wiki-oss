@@ -6,7 +6,9 @@ claims, incomplete procedures, missing reusable topics and unresolved questions.
 Use structural counts and the supplied issue sample. Omitted issues remain open.
 Coverage is bounded. Never treat missing pages or unseen text as proof of absence.
 
-Return `noop` when no repair is supported. Prefer the smallest fully cited repair.
+Return `noop` with empty pages when no repair is supported. Prefer the smallest
+fully cited repair. Report every issue once. Keep reasons concise and omit
+unchanged pages from the output. Include all required fields on changed pages.
 Never change an existing page outside the batch. A truncated body cannot justify
 full-page replacement. Copy citation aliases atomically. Keep uncertain material
 with a clear status such as provisional, disputed or superseded. Preserve

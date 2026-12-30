@@ -17,7 +17,7 @@ import {
   bindRepositoryEvidence,
   normalizeAnalysis,
   normalizeProposal,
-  normalizeReview,
+  reviewReader,
   preserveVerifiedClaims,
   protectedExistingClaims,
 } from "./normalization.js";
@@ -36,7 +36,6 @@ import {
   ValidationError,
   reviewObjection,
   validateProposal,
-  validateReview,
   validateWithSchema,
 } from "./validation.js";
 
@@ -158,7 +157,27 @@ function relevantContext(store: Store, records: EvidenceRecord[]): string {
   if (!query.trim()) query = "workspace personal learning experience reference knowledge";
   const requested = Number(workerConfig(store.config).compile_context_chars ?? 20_000);
   const budget = Number.isFinite(requested) ? Math.max(8_000, Math.min(50_000, requested)) : 20_000;
-  return formatContext(search(store, query, { limit: 8, includeSources: false, record: false }), budget);
+  return formatContext(search(store, query, { limit: 8, includeSources: false, record: false }), budget, false, undefined, "selection");
+}
+
+// An answer can name a page outside the input selection, including a slug
+// which did not yet exist. Bind cached answers to those targets as well.
+function targets(proposal: WikiProposal): string[] {
+  return [
+    ...proposal.pages.flatMap(p => [p.slug, ...p.links, ...(p.applicability?.requires ?? []),
+      ...(p.applicability?.conflicts ?? []), ...(p.applicability?.supersedes ?? [])]),
+    ...proposal.issues.flatMap(issue => issue.related_slugs),
+  ];
+}
+
+function targetScope(store: Store, slugs: string[]): string {
+  if (!slugs.length) return "none";
+  const db = store.connect();
+  try {
+    const rows = db.prepare("SELECT slug,content_hash FROM pages WHERE slug IN (SELECT value FROM json_each(?)) ORDER BY slug")
+      .all(JSON.stringify(slugs));
+    return sha256(stableJson([slugs, rows]));
+  } finally { store.release(db); }
 }
 
 function repositorySnapshots(config: BusinessWikiConfig): Array<Record<string, unknown>> {
@@ -380,6 +399,7 @@ export class Pipeline {
       "analysis.schema.json",
       {
         images,
+        cacheScope: value => targetScope(this.store, normalizeAnalysis(value).existing_pages_to_update),
         validate: (value) => validateWithSchema(this.config, normalizeAnalysis(value), "analysis.schema.json"),
       },
     );
@@ -396,6 +416,7 @@ export class Pipeline {
       "proposal.schema.json",
       {
         images,
+        cacheScope: value => targetScope(this.store, [...analysis.existing_pages_to_update, ...targets(normalizeProposal(value))]),
         validate: (value) => {
           const proposal = bindRepositoryEvidence(this.store, normalizeProposal(value));
           validateProposal(this.config, this.store, proposal, { preserveVerified: false });
@@ -414,17 +435,18 @@ export class Pipeline {
         proposal,
         protected_existing_verified_claims: protectedExistingClaims(this.store, proposal),
       };
+      const readReview = reviewReader(this.config);
       const reviewRaw = await this.runAgent(
         "skeptic",
         prompt(this.config, "skeptic", reviewPacket),
         "review.schema.json",
         {
           images,
-          validate: (value) => validateReview(this.config, normalizeReview(value)),
+          cacheScope: () => targetScope(this.store, [...analysis.existing_pages_to_update, ...targets(proposal)]),
+          validate: readReview,
         },
       );
-      review = normalizeReview(reviewRaw);
-      validateReview(this.config, review);
+      review = readReview(reviewRaw);
       if (reviewObjection(review)) proposal = await this.adjudicate(proposal, review, extractorPacket, images);
     }
     let published: Record<string, unknown>;
@@ -493,11 +515,16 @@ export class Pipeline {
           (value) => prompt(this.config, "adjudicator", value, true), limits.recordTransport)
       : prompt(this.config, "adjudicator", packet);
     let rejected: { proposal: WikiProposal; error: ValidationError } | null = null;
+    const analysis = context.investigator_analysis as InvestigatorAnalysis | undefined;
     let raw: JsonObject;
     try {
       raw = await this.runAgent("adjudicator", adjudicatorPrompt, "proposal.schema.json", {
         images, fresh: Boolean(limits.fresh),
-        ...(budget ? { inputBudget: budget } : {}),
+        ...(budget ? { inputBudget: budget } : {
+          cacheScope: (value: JsonObject) => targetScope(this.store, [
+            ...(analysis?.existing_pages_to_update ?? []), ...targets(proposal), ...targets(normalizeProposal(value)),
+          ]),
+        }),
         validate: (value) => {
           const protectedProposal = preserveVerifiedClaims(
             this.store,
