@@ -201,7 +201,9 @@ export function indexSchedule(store: Store, options: IndexOptions) {
   // slices. A promotion still owes the next turn to the oldest ready page.
   const continuation = turn === "retry" ? undefined : interrupted(dueRows, now) ??
     dueRows.find(item => item.priorityReview)?.slug ??
-    dueRows.find(item => item.reason === "in-progress" || item.reason === "run-budget" ||
+    // Attempts are cumulative for the page. A later valid slice can
+    // leave unread neighbors even after a previous failure.
+    dueRows.find(item => item.reason === "in-progress" || item.reason === "run-budget" || item.unseenSegments ||
       (item.reason === "needs-evidence" && !item.retryAt && !item.attempts))?.slug;
   const due = oldest ? bySlug.get(continuation ?? oldest) : undefined;
   const fresh = specific ? rotating : rotating.filter(row => !unresolved.has(row.slug));

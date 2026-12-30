@@ -38858,7 +38858,7 @@ function readerPage(store, slug) {
 }
 
 // runtime/src/version.ts
-var VERSION = "1.0.6";
+var VERSION = "1.0.7";
 
 // runtime/src/lark-native-provider.ts
 import { spawnSync } from "node:child_process";
@@ -63773,7 +63773,7 @@ function backlog(store, kind) {
               json_array_length(m.progress_json,'$.passed')+1=json_extract(m.progress_json,'$.total')
               AND coalesce(json_array_length(m.progress_json,'$.held'),0)=0)
           END priority_review,
-          CASE WHEN m.kind!='applicability' AND m.reason='needs-evidence' AND m.retry_at IS NULL
+          CASE WHEN m.reason='needs-evidence' AND m.retry_at IS NULL
             AND p.content_hash=m.page_hash AND json_valid(m.progress_json) THEN
               json_array_length(m.progress_json,'$.held')>0 AND
               json_array_length(m.progress_json,'$.held')+json_array_length(m.progress_json,'$.passed')+1
@@ -64055,7 +64055,9 @@ function indexSchedule(store, options2) {
   const bySlug = new Map(ready.map((row2) => [row2.slug, row2]));
   const dueRows = [...unresolved.values()].filter((item) => bySlug.has(item.slug));
   const oldest = dueRows[0]?.slug;
-  const continuation = turn === "retry" ? void 0 : interrupted(dueRows, now) ?? dueRows.find((item) => item.priorityReview)?.slug ?? dueRows.find((item) => item.reason === "in-progress" || item.reason === "run-budget" || item.reason === "needs-evidence" && !item.retryAt && !item.attempts)?.slug;
+  const continuation = turn === "retry" ? void 0 : interrupted(dueRows, now) ?? dueRows.find((item) => item.priorityReview)?.slug ?? // Attempts are cumulative for the page. A later valid slice can
+  // leave unread neighbors even after a previous failure.
+  dueRows.find((item) => item.reason === "in-progress" || item.reason === "run-budget" || item.unseenSegments || item.reason === "needs-evidence" && !item.retryAt && !item.attempts)?.slug;
   const due = oldest ? bySlug.get(continuation ?? oldest) : void 0;
   const fresh = specific ? rotating : rotating.filter((row2) => !unresolved.has(row2.slug));
   const requested = priority[0] && demand.has(priority[0].slug);

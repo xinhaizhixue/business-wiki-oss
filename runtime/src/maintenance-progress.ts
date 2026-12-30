@@ -92,7 +92,7 @@ export function backlog(store: Store, kind: Lane): Map<string, Omit<Progress, "d
               json_array_length(m.progress_json,'$.passed')+1=json_extract(m.progress_json,'$.total')
               AND coalesce(json_array_length(m.progress_json,'$.held'),0)=0)
           END priority_review,
-          CASE WHEN m.kind!='applicability' AND m.reason='needs-evidence' AND m.retry_at IS NULL
+          CASE WHEN m.reason='needs-evidence' AND m.retry_at IS NULL
             AND p.content_hash=m.page_hash AND json_valid(m.progress_json) THEN
               json_array_length(m.progress_json,'$.held')>0 AND
               json_array_length(m.progress_json,'$.held')+json_array_length(m.progress_json,'$.passed')+1

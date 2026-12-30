@@ -523,10 +523,13 @@ Each response must identify the exact group and all its units. A separate
 skeptical pass checks coherence across groups, with the actual claim list
 and applicability fields. If these no longer fit, the page stays pending.
 An inconclusive slice remains in `held`. Review continues with unseen
-slices, even across Worker calls. A concrete contradiction blocks approval
-immediately. If a reference spans packets, a recheck can include bounded
-verbatim excerpts from other positions inside that same citation and
-observation. The extra excerpts use absolute UTF-16 positions. They can
+slices, even across Worker calls. Once a scope draft has a valid partial
+review, the scheduler checks its unread slices independently of past failures
+on the same page. A retry delay still takes precedence. A concrete
+contradiction blocks approval immediately. If a reference spans packets,
+a recheck can include bounded verbatim excerpts from other positions
+inside that same citation and observation. The extra excerpts use
+absolute UTF-16 positions. They can
 neither substitute for the original slice nor count as separate sources.
 The packet identity includes the additional text. A recheck must validate
 the same set of unit keys again. Repeated missing evidence waits for the
