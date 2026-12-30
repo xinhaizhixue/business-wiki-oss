@@ -193,22 +193,25 @@ export class Worker {
     const retrieval = object(this.config.retrieval);
     const indexBatch = Number(retrieval.applicability_backfill_batch ?? 3);
     const indexedAt = Date.parse(this.store.getState("context-index.last-run") ?? "");
-    const indexDue = !Number.isFinite(indexedAt) || Date.now() - indexedAt >= Number(retrieval.applicability_backfill_interval_hours ?? 1) * 3_600_000;
+    const interval = Number(retrieval.applicability_backfill_interval_hours ?? 1) * 3_600_000;
+    const indexDue = !Number.isFinite(indexedAt) || Date.now() - indexedAt >= interval;
     const newDemand = runHealth && indexBatch > 0 && (!Number.isFinite(indexedAt) || Date.now() - indexedAt >= 60_000) &&
       hasIndexDemand(this.store, Number.isFinite(indexedAt) ? indexedAt : 0);
     const recovery = runHealth && indexBatch > 0 && available >= 2 && !indexDue && !newDemand
-      ? indexRecovery(this.store, indexedAt) : undefined;
+      ? indexRecovery(this.store, indexedAt, interval) : undefined;
     // Reserve one bounded background batch before ingestion consumes the run.
     // Queries only record demand; no foreground lookup invokes a model.
-    if (runHealth && indexBatch > 0 && (indexDue || newDemand || recovery) && Date.now() + 30_000 < maintenanceDeadline) {
+    const canIndex = runHealth && indexBatch > 0 && (indexDue || newDemand || recovery !== undefined) &&
+      Date.now() + 30_000 < maintenanceDeadline;
+    const busy = canIndex && (this.store.readyWorkCount() > 0 || pendingSpoolCount(this.config) > 0);
+    if (canIndex && !(recovery?.split && busy)) {
       this.store.setState(recovery ? "context-index.last-recovery" : "context-index.last-run", utcNow());
       try {
-        await service("applicability", 5, async budget => {
+        await service("applicability", recovery?.split ? 2 : 5, async budget => {
           const runner = this.pipeline.runner;
-          const busy = this.store.readyWorkCount() > 0 || pendingSpoolCount(this.config) > 0;
           const allowance = budget.remaining;
           const first = await indexApplicability(this.store, {
-            limit: indexBatch, busy, runner, reportFailure: true, ...(recovery ? { pages: [recovery] } : {}),
+            limit: indexBatch, busy, runner, reportFailure: true, ...(recovery ? { pages: [recovery.slug] } : {}),
           });
           results.context_index = first;
           published ||= Boolean(first.published);

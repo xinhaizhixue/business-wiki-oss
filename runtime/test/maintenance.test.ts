@@ -681,6 +681,41 @@ test("summary repair cannot approve a concern and repeated overflows back off on
   assert.equal((await run(segmentRunner(() => ({})))).complete, true);
 });
 
+test("a repeated summary overflow splits only the failed packet and preserves complete checks across restarts", async () => {
+  const body = "The menu gate requires the documented release target. ".repeat(800).trim();
+  new Publisher(config, store).publish(proposal([{ ...page("gate"), body }]), "fixture");
+  const current = store.wikiPage("gate")!;
+  const run = (runner: AgentRunner, limit = 1) =>
+    reviewSegments(new Store(config, { readOnly: false }), runner, current, "applicability", smallBudget, limit);
+  const read: ReviewPacket[] = [];
+  const reviewer = segmentRunner(packet => { read.push(packet); });
+  const first = await run(reviewer);
+  assert.equal(first.completed, 1);
+  const rejected: ReviewPacket[] = [];
+  for (const size of [1200, 660]) {
+    const result = await run(segmentRunner(packet => {
+      rejected.push(packet);
+      return { summary: "字".repeat(size) };
+    }));
+    assert.equal(result.reason, "invalid-audit-output");
+    assert.equal(result.completed, 1);
+  }
+  assert.equal(rejected[0]!.segment, rejected[1]!.segment);
+  assert.ok(rejected[0]!.units.length > 1);
+  const resumed = await run(reviewer);
+  assert.equal(resumed.total, first.total + 1);
+  assert.equal(resumed.completed, 2);
+  assert.equal((await run(reviewer)).completed, 3);
+  assert.deepEqual(read.slice(1).flatMap(p => p.units), rejected[0]!.units);
+  assert.ok(read.slice(1).every(p => p.segment !== rejected[0]!.segment));
+  const result = await run(reviewer, 30);
+  assert.equal(result.complete, true);
+  assert.equal(read.at(-1)!.phase, "coherence");
+  assert.equal(read.length, resumed.total);
+  assert.equal(read.flatMap(p => p.units).map(unit => unit.body?.text ?? "").join(""), body);
+  assert.equal(store.wikiPage("gate")!.applicability, undefined);
+});
+
 test("a segment objection reaches the retried slice and the independent final check across interruptions", async () => {
   new Publisher(config, store).publish(proposal([page("gate")]), "fixture");
   const current = store.wikiPage("gate")!;

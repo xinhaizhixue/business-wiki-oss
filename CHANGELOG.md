@@ -3,6 +3,8 @@
 ## [1.0.7](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.7)
 
 - After a failed review recovers, the indexer can resume a scope draft with unread segments on its next continuation turn. Retry delays, reserved turns for older work and independent final review are unchanged.
+- When a group rejection leaves pages without individual decisions, an idle worker can revisit one overdue page between regular scans. It reuses a matching draft, preserves the objection and limits this recovery to two requests per scan interval.
+- If a large page repeatedly exceeds the summary limit, its next eligible review can split the failed packet at a unit boundary. Previously checked packets, complete evidence and the final coherence review stay intact.
 
 ## [1.0.6](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.6)
 

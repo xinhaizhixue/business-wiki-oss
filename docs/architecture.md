@@ -511,6 +511,14 @@ those hints alone therefore leave the draft eligible for continued review.
 Resumption always uses the segmented path, even if a shorter hint list now
 leaves enough room for a single call.
 
+A shared objection leaves each page without an individual decision. The
+worker recognizes the short group retry delay in existing checkpoints.
+Once a page has waited another full scan interval, an idle worker can
+use one recovery turn to review it alone. A matching draft saves extraction.
+Each scan interval permits at most one such turn with up to two requests.
+Due technical failures take priority. This work leaves the normal scan
+cursor, demand rotation and ingestion reserve intact.
+
 An older key must match the SHA-256 of the original encoded input and
 evidence stamp. For incomplete catalogs, recovery can also reconstruct the
 previous 32 smaller totals while keeping every other field identical and
@@ -522,6 +530,11 @@ its own matching review fingerprint and exact acknowledgment.
 Each response must identify the exact group and all its units. A separate
 skeptical pass checks coherence across groups, with the actual claim list
 and applicability fields. If these no longer fit, the page stays pending.
+When a multi-packet review repeatedly exceeds the summary limit, the next
+eligible retry can divide its failed packet between complete units. The
+checkpoint records the boundary for the same evidence and contract. Prior
+checks stay in place, both parts require new receipts and the coherence
+check still covers the full page.
 An inconclusive slice remains in `held`. Review continues with unseen
 slices, even across Worker calls. Once a scope draft has a valid partial
 review, the scheduler checks its unread slices independently of past failures

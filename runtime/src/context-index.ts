@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { AgentInvocationFailure, AgentProvidersCoolingDown, AgentRunner, invalidAgentOutput } from "./agent.js";
 import { AgentBudgetExhausted } from "./agent-budget.js";
 import { agentInputPrompt, withinAgentInputBudget } from "./agent-output.js";
-import { indexSchedule, type IndexOptions } from "./applicability-schedule.js";
+import { groupRetrySeconds, indexSchedule, type IndexOptions } from "./applicability-schedule.js";
 import { contextActionHints, evidenceContextSubjects } from "./context-identity.js";
 import type { BusinessWikiConfig, KnowledgeApplicability, WikiPage, WikiProposal } from "./contracts.js";
 import { deferPage, progressData, recordDaily, resolvePage } from "./maintenance-progress.js";
@@ -477,7 +477,7 @@ export async function indexApplicability(store: Store, options: IndexRequest = {
             verdict: review.verdict,
             finding: redactText(review.reason).slice(0, 800),
             details: redactText(stableJson([review.unsupported_claims, review.conflicts, review.required_actions])).slice(0, 1500),
-          }, shared ? 120 : 21600);
+          }, shared ? groupRetrySeconds : 21600);
           return false;
         });
         if (!accepted.length) {

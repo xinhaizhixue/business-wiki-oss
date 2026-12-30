@@ -1264,6 +1264,39 @@ test("expired index failures resume between scans without advancing the cursor o
   assert.equal(backlog(store, "applicability").get("cooling")?.attempts, 1);
 });
 
+test("an idle worker isolates one overdue group finding between scans without repeating extraction", async () => {
+  const rows = ["a", "b", "untouched"].map(slug => page(slug));
+  for (const item of rows) delete item.applicability;
+  publish(rows);
+  const runner = new IndexRunner(config);
+  runner.rejectReview = true;
+  const group = await indexApplicability(store, { runner, limit: 2 });
+  assert.equal(group.indexed, 0);
+  assert.deepEqual(group.deferred.map(entry => entry.retry_in_seconds), [120, 120]);
+  runner.rejectReview = false;
+  runner.calls.length = 0;
+  const last = new Date(Date.now() - 1200_000).toISOString();
+  store.setState("context-index.last-run", last);
+  const cursor = store.getState("context-index.cursor");
+  for (const kind of ["semantic", "deep"])
+    store.recordHealth(kind, "healthy", {}, store.getState("current_generation"), new Date().toISOString());
+  const work = () => new Worker(config, store, new Pipeline(config, store, runner)).runOnce();
+  assert.equal((await work()).context_index, undefined);
+  const db = store.connect();
+  try {
+    db.exec("UPDATE maintenance_progress SET updated_at='2020-01-01T00:00:00Z', retry_at='2020-01-01T00:02:00Z' WHERE kind='applicability'");
+  } finally { db.close(); }
+  const result = (await work()).context_index as { attempted: number; indexed: number };
+  assert.deepEqual([result?.attempted, result?.indexed], [1, 1]);
+  assert.deepEqual(runner.calls, ["skeptic"]);
+  assert.ok(store.wikiPage("a")?.applicability);
+  assert.equal(store.getState("context-index.last-run"), last);
+  assert.equal(store.getState("context-index.cursor"), cursor);
+  store.setState("context-index.last-recovery", new Date(Date.now() - 660_000).toISOString());
+  assert.equal((await work()).context_index, undefined);
+  for (const slug of ["b", "untouched"]) assert.equal(store.wikiPage(slug)?.applicability, undefined);
+});
+
 test("continuous demand shares turns with overdue retries and untouched pages across previews and restarts", () => {
   const rows = ["a", "b", "c", "d", "y-due", "z-demand"].map(slug => page(slug));
   for (const row of rows) delete row.applicability;

@@ -38,6 +38,7 @@ interface Checkpoint extends CheckpointParts, AuditCheckpoint {
   finding?: string;
   segment?: string;
   summaryFailures?: number;
+  summaryBreaks?: string[];
   keyFailures?: number;
   reviewPage?: string;
   reviewNotes?: string;
@@ -489,6 +490,19 @@ export async function reviewSegments(
     group.push(unit);
   }
   if (group.length) groups.push(group);
+  // Restore cuts inside the original groups. Repacking the tail would
+  // change unrelated checks and could rejoin a previously split packet.
+  if (matched && Array.isArray(old.summaryBreaks)) {
+    const cuts = new Set(old.summaryBreaks);
+    for (let i = 0; i < groups.length; i++) {
+      const items = groups[i]!;
+      const at = items.findIndex((unit, j) => j > 0 && cuts.has(unit.key));
+      if (at > 0) {
+        (progress.summaryBreaks ??= []).push(items[at]!.key);
+        groups.splice(i + 1, 0, items.splice(at));
+      }
+    }
+  }
   if (matched && groups.length > 1) {
     const held = old.held;
     // A still active review can read the remaining units together with
@@ -508,7 +522,7 @@ export async function reviewSegments(
     }
   }
   progress.total = groups.length + 1;
-  const plan = groups.map((items, i) => {
+  const planFor = (items: Unit[], i: number) => {
     const original = encode(items, "segment", i, { restore: true });
     if (progress.jointFindings) return { original, priorLinked: undefined, linked: undefined };
     const linked = items.some((u) => citationsByUnit.get(u.key)?.split)
@@ -520,7 +534,8 @@ export async function reviewSegments(
     // Never make extra groups or displace a required passage to fit hints.
     const priorLinked = linked?.fits ? linked : undefined;
     return { original, priorLinked, linked: combined?.fits ? combined : priorLinked };
-  });
+  };
+  let plan = groups.map(planFor);
   if (matched) {
     const ids = new Map<string, number>();
     for (const [i, p] of plan.entries()) {
@@ -540,6 +555,20 @@ export async function reviewSegments(
         return;
       }
     });
+    // A repeated length failure is not a receipt. Split only the next
+    // unread group at a unit boundary, after all retained decisions.
+    // The independent coherence check and joint evidence stay indivisible.
+    const failed = old.segment ? ids.get(old.segment) : undefined;
+    if ((old.summaryFailures ?? 0) >= 2 && failed !== undefined && groups.length > 1 &&
+        failed === progress.passed.length + progress.held.length && failed === reviews.next(plan, false) &&
+        groups[failed]!.length > 1) {
+      const items = groups[failed]!;
+      const right = items.splice(Math.ceil(items.length / 2));
+      (progress.summaryBreaks ??= []).push(right[0]!.key);
+      groups.splice(failed + 1, 0, right);
+      progress.total = groups.length + 1;
+      plan = groups.map(planFor);
+    }
   }
   const revisitFinal = existing?.checkOtherCitations && typeof old?.segment === "string" && old.segment.startsWith("F");
   const keepFinding = (): SegmentResult => {
