@@ -202,6 +202,7 @@ export async function indexApplicability(store: Store, options: IndexRequest = {
   const deferred: IndexResult["deferred"] = [];
   let awaitingReview: Json | undefined;
   let priorFinding: Json | undefined;
+  const repeatedObjections = new Set<string>();
   const delay = (page: WikiPage, reason: string, detail: Json, seconds: number) => {
     const prior = schedule.unresolved.get(page.slug);
     if (selected.length === 1 && prior && prior.pageHash === page.content_hash && prior.reason === reason) {
@@ -302,9 +303,26 @@ export async function indexApplicability(store: Store, options: IndexRequest = {
           if (originals.has(entry?.slug)) unresolvedSlugs.add(entry.slug);
         }
       }
-      validateWithSchema(runtimeConfig, raw, "applicability.schema.json");
+      let longReason: ValidationError | undefined;
+      try {
+        validateWithSchema(runtimeConfig, raw, "applicability.schema.json");
+      } catch (error) {
+        if (!(error instanceof ValidationError) || !error.errors.length ||
+            !error.errors.every(e => /^\$\.unresolved\.\d+\.reason: must NOT have more than \d+ characters$/.test(e))) throw error;
+        longReason = error;
+      }
       const values = raw.pages as Array<{ slug: string; content_hash: string; applicability: KnowledgeApplicability }>;
       const unresolved = raw.unresolved as Array<{ slug: string; reason: string }>;
+      // An explicit objection can block a repeated failed extraction. It
+      // cannot validate the answer or certify any part of the draft.
+      if (selected.length === 1 && pending?.reason === "validation-rejected" &&
+          pending.pageHash === first.content_hash && values.length === 1 &&
+          values[0]!.slug === first.slug && values[0]!.content_hash === first.content_hash &&
+          unresolved.length && unresolved.every(row => row.slug === first.slug && row.reason.trim()) &&
+          currentStamp(store, selected) === sourceHash) {
+        for (const row of unresolved) repeatedObjections.add(redactText(row.reason.trim()));
+      }
+      if (longReason) throw longReason;
       const seen = new Set<string>();
       const pages = values.map((value) => {
         const original = originals.get(value.slug);
@@ -501,13 +519,15 @@ export async function indexApplicability(store: Store, options: IndexRequest = {
           ? "validation-rejected"
           : draft ? "review-unavailable" : "index-unavailable";
     const message = redactText(error instanceof Error ? error.message : String(error));
+    const finding = reason === "validation-rejected" ? [...repeatedObjections].join("\n") : "";
+    const hold = finding.length > 0 && finding.length <= maxGroupReviewChars;
     for (const page of selected) {
       if (!deferred.some((row) => row.slug === page.slug))
         delay(
           page,
-          reason,
-          { ...priorFinding, ...draft, error: message.slice(0, 500) },
-          seconds,
+          hold ? "needs-evidence" : reason,
+          { ...priorFinding, ...draft, ...(hold ? { finding } : {}), error: message.slice(0, 500) },
+          hold ? 21600 : seconds,
         );
     }
     const report = finish(0, { reason, error: message.slice(0, 1000) }, reason === "run-budget" ? 0 : deferred.length);

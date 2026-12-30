@@ -576,6 +576,38 @@ test("preview and rejected indexing never publish; incomplete model output fails
   assert.equal(store.getState("current_generation"), before);
 });
 
+test("a recurring contradictory scope result retains the objections after failed repair and waits for new evidence", async () => {
+  const item = page("blocked-scope");
+  delete item.applicability;
+  publish([item]);
+  const saved = store.wikiPage(item.slug)!;
+  const draft = { slug: saved.slug, content_hash: saved.content_hash, applicability: applicability({ evidence: saved.sources }) };
+  const runner = new IndexRunner(config);
+  const reasons = ["No end date", "Two incompatible limits", "Approval covers one operation only"];
+  let stamp = "different";
+  runner.run = async (role, _prompt, _schema, options) => {
+    assert.equal(role, "extractor");
+    const pages = [{ ...draft, content_hash: stamp }];
+    const unresolved = reasons.map(reason => ({ slug: saved.slug, reason }));
+    assert.throws(() => options!.validate!({ pages, unresolved }), /unresolved|snapshot/);
+    return { pages, unresolved: [{ slug: saved.slug, reason: "Missing dates. ".repeat(60) }] };
+  };
+  const run = () => indexApplicability(store, { runner, pages: [item.slug], reportFailure: true });
+  deferPage(store, "applicability", saved, "validation-rejected", {}, 0, true);
+  assert.equal((await run()).reason, "validation-rejected", "a stale draft cannot park a page");
+  stamp = saved.content_hash!;
+  const result = await run();
+  assert.equal(result.indexed, 0);
+  assert.equal(result.deferred[0]?.reason, "needs-evidence");
+  assert.ok(result.error);
+  const receipt = progressData(store, "applicability", saved.slug) as { finding: string; candidate?: unknown };
+  for (const reason of [...reasons, "Missing dates. ".repeat(59)]) assert.ok(receipt.finding.includes(reason));
+  assert.equal(receipt.candidate, undefined);
+  assert.equal(backlog(store, "applicability").get(saved.slug)?.waitingForEvidence, true);
+  assert.deepEqual(store.wikiPage(item.slug), saved);
+  assert.equal((await indexApplicability(store, { runner })).attempted, 0);
+});
+
 test("a scope repair must retain every unresolved page even after the initial reason violated the schema", async () => {
   const rows = ["pending", "supported"].map(slug => page(slug));
   for (const item of rows) delete item.applicability;

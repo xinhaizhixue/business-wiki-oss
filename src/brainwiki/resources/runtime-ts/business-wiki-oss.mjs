@@ -65604,6 +65604,7 @@ async function indexApplicability(store, options2 = {}) {
   const deferred = [];
   let awaitingReview;
   let priorFinding;
+  const repeatedObjections = /* @__PURE__ */ new Set();
   const delay = (page, reason, detail, seconds) => {
     const prior = schedule.unresolved.get(page.slug);
     if (selected.length === 1 && prior && prior.pageHash === page.content_hash && prior.reason === reason) {
@@ -65671,9 +65672,19 @@ async function indexApplicability(store, options2 = {}) {
           if (originals.has(entry?.slug)) unresolvedSlugs.add(entry.slug);
         }
       }
-      validateWithSchema(runtimeConfig, raw2, "applicability.schema.json");
+      let longReason;
+      try {
+        validateWithSchema(runtimeConfig, raw2, "applicability.schema.json");
+      } catch (error) {
+        if (!(error instanceof ValidationError) || !error.errors.length || !error.errors.every((e) => /^\$\.unresolved\.\d+\.reason: must NOT have more than \d+ characters$/.test(e))) throw error;
+        longReason = error;
+      }
       const values2 = raw2.pages;
       const unresolved2 = raw2.unresolved;
+      if (selected.length === 1 && pending?.reason === "validation-rejected" && pending.pageHash === first2.content_hash && values2.length === 1 && values2[0].slug === first2.slug && values2[0].content_hash === first2.content_hash && unresolved2.length && unresolved2.every((row2) => row2.slug === first2.slug && row2.reason.trim()) && currentStamp(store, selected) === sourceHash) {
+        for (const row2 of unresolved2) repeatedObjections.add(redactText(row2.reason.trim()));
+      }
+      if (longReason) throw longReason;
       const seen = /* @__PURE__ */ new Set();
       const pages2 = values2.map((value) => {
         const original = originals.get(value.slug);
@@ -65837,13 +65848,15 @@ async function indexApplicability(store, options2 = {}) {
     const draft = error instanceof AgentBudgetExhausted || error instanceof AgentProvidersCoolingDown || error instanceof AgentInvocationFailure && !error.attempts.some((a) => a.category === "invalid-output") ? awaitingReview : void 0;
     const reason = error instanceof AgentBudgetExhausted ? "run-budget" : invalidAgentOutput(error) ? "validation-rejected" : draft ? "review-unavailable" : "index-unavailable";
     const message = redactText(error instanceof Error ? error.message : String(error));
+    const finding = reason === "validation-rejected" ? [...repeatedObjections].join("\n") : "";
+    const hold = finding.length > 0 && finding.length <= maxGroupReviewChars;
     for (const page of selected) {
       if (!deferred.some((row2) => row2.slug === page.slug))
         delay(
           page,
-          reason,
-          { ...priorFinding, ...draft, error: message.slice(0, 500) },
-          seconds
+          hold ? "needs-evidence" : reason,
+          { ...priorFinding, ...draft, ...hold ? { finding } : {}, error: message.slice(0, 500) },
+          hold ? 21600 : seconds
         );
     }
     const report = finish(0, { reason, error: message.slice(0, 1e3) }, reason === "run-budget" ? 0 : deferred.length);
