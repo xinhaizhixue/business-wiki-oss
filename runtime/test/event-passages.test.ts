@@ -126,7 +126,8 @@ test("the final skeptic can compare repeated event spans with their separate abs
   assert.equal(result.complete, false);
 });
 
-test("old all-held event checks can be read jointly once but still require every key and a separate final review", async t => {
+for (const [kind, partial] of [["deep", false], ["semantic", true], ["applicability", false]] as const)
+test(`${kind} combines ${partial ? "unfinished" : "all-held"} event checks with every key and a separate final review`, async t => {
   const f = await maintenanceFixture();
   t.after(f.dispose);
   const { store, config } = f;
@@ -141,21 +142,30 @@ test("old all-held event checks can be read jointly once but still require every
   new Publisher(config, store).publish(proposal([page]), "events");
   const current = store.wikiPage(page.slug)!;
   const budget = { maxChars: 36500, maxTokens: 9125 };
+  const scope = kind === "applicability" ? {
+    candidateKey: "scope-v2:" + "a".repeat(64),
+    candidate: { version: 1 as const, subjects: [{ id: "topic:rules", aliases: ["Rules"] }], actions: [],
+      excluded_actions: [], excluded_subjects: [], environments: [], conditions: [], supersedes: [], conflicts: [],
+      requires: [], required: true, evidence: page.sources },
+  } : {};
   const run = (runner: AgentRunner, max = 1) =>
-    reviewSegments(new Store(config, { readOnly: false }), runner, current, "deep", budget, max);
+    reviewSegments(new Store(config, { readOnly: false }), runner, current, kind, budget, max, scope);
   const prior = await run(f.segmentRunner(packet =>
-    ({ verdict: "needs_evidence", summary: "Check the other stages for " + packet.segment })), 12);
+    ({ verdict: "needs_evidence", summary: "Check the other stages for " + packet.segment })), partial ? 1 : 12);
   assert.equal(prior.completed, 0);
-  assert.equal(prior.awaiting_evidence, 3);
-  const now = Date.now();
-  t.mock.method(Date, "now", () => now + 7 * 3600_000);
-  assert.equal(backlog(store, "deep").get(page.slug)!.checkOtherCitations, true);
-  const notes = (progressData(store, "deep", page.slug) as { held: {summary: string}[] }).held.map(h => h.summary);
+  assert.equal(prior.awaiting_evidence, partial ? 1 : 3);
+  if (!partial) {
+    assert.equal(backlog(store, kind).get(page.slug)!.waitingForEvidence, true);
+    const now = Date.now();
+    t.mock.method(Date, "now", () => now + 7 * 3600_000);
+    assert.equal(backlog(store, kind).get(page.slug)!.checkOtherCitations, true);
+  }
+  const notes = (progressData(store, kind, page.slug) as { held: {summary: string}[] }).held.map(h => h.summary);
   const seen: string[] = [];
   const runner = f.segmentRunner((packet, role) => {
     seen.push(role);
     for (const note of notes) assert.ok(JSON.stringify(packet).includes(note));
-    if (role === "doctor") {
+    if (packet.phase === "segment") {
       const blocks = (packet.units.at(-1) as unknown as {shared_event_text: {blocks: string[]}}).shared_event_text.blocks;
       const originals = store.evidenceRecords(ids).map(row => row.text).sort();
       const read = packet.units.flatMap(unit => unit.evidence ? [restore(unit.evidence.text, blocks)] : []);
@@ -167,7 +177,8 @@ test("old all-held event checks can be read jointly once but still require every
   assert.equal(joint.completed, 1);
   assert.equal(joint.total, 2);
   assert.equal((await run(runner)).complete, true);
-  assert.deepEqual(seen, ["doctor", "skeptic"]);
-  assert.equal(backlog(store, "deep").size, 0);
+  assert.deepEqual(seen, [kind === "applicability" ? "skeptic" : "doctor", "skeptic"]);
+  // Scope receipts remain pending until the publisher confirms the fields.
+  assert.equal(backlog(store, kind).size, kind === "applicability" ? 1 : 0);
   assert.deepEqual(store.wikiPage(page.slug), current);
 });

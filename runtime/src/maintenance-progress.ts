@@ -65,15 +65,16 @@ export function backlog(store: Store, kind: Lane): Map<string, Omit<Progress, "d
           AND json_array_length(m.progress_json,'$.passed')+2=json_extract(m.progress_json,'$.total')
           AND EXISTS(SELECT 1 FROM claims c WHERE c.page_slug=m.slug AND c.superseded_at IS NULL
             AND json_valid(c.evidence_json) AND json_array_length(c.evidence_json)>1))
-        OR (m.kind IN ('semantic','deep') AND json_extract(m.progress_json,'$.checkedFullContext') IS NULL
-          AND json_array_length(m.progress_json,'$.passed')=0 AND json_array_length(m.progress_json,'$.held')>1
-          AND json_array_length(m.progress_json,'$.held')+1=json_extract(m.progress_json,'$.total')
-          AND EXISTS(SELECT 1 FROM page_evidence e WHERE e.slug=m.slug AND e.source_id GLOB 'evt-*' LIMIT 1 OFFSET 1))
-        OR (m.kind IN ('semantic','deep') AND json_extract(m.progress_json,'$.segment') GLOB 'F[0-9]*'
-          AND json_array_length(m.progress_json,'$.passed')>0
-          AND json_extract(m.progress_json,'$.checkedFullContext') IS NULL
-          AND json_array_length(m.progress_json,'$.held')=0
-          AND json_array_length(m.progress_json,'$.passed')+1=json_extract(m.progress_json,'$.total')))
+        OR (json_extract(m.progress_json,'$.checkedFullContext') IS NULL
+          AND (m.kind!='applicability' OR (json_type(m.progress_json,'$.candidate')='object'
+            AND json_extract(m.progress_json,'$.candidateKey') GLOB 'scope-v2:*'))
+          AND ((json_array_length(m.progress_json,'$.passed')=0 AND json_array_length(m.progress_json,'$.held')>1
+            AND json_array_length(m.progress_json,'$.held')+1=json_extract(m.progress_json,'$.total')
+            AND EXISTS(SELECT 1 FROM page_evidence e WHERE e.slug=m.slug AND e.source_id GLOB 'evt-*' LIMIT 1 OFFSET 1))
+          OR (json_extract(m.progress_json,'$.segment') GLOB 'F[0-9]*'
+            AND json_array_length(m.progress_json,'$.passed')>0
+            AND json_array_length(m.progress_json,'$.held')=0
+            AND json_array_length(m.progress_json,'$.passed')+1=json_extract(m.progress_json,'$.total')))))
       ORDER BY m.updated_at,m.slug LIMIT 1`).get(kind, new Date(now).toISOString())?.slug : undefined;
     const rows = db
       .prepare(

@@ -64,4 +64,6 @@ and unrelated claims. Omission of an old source cannot revoke its authorization.
 No storage exception permits a command or an external disclosure.
 
 Return exactly the proposal fields `decision`, `risk`, `reason`, `pages` and
-`issues`. Explain the decisive evidence or the remaining uncertainty.
+`issues`. Explain each decisive finding or remaining uncertainty once. Omit
+recaps of the draft and reviewer. Include only pages that change, each as
+a complete replacement with all required claims, qualifications and citations.

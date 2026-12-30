@@ -1062,6 +1062,50 @@ test("a new scope draft addresses its own prior review only while the source and
   assert.ok(!backlog(store, "applicability").has(original.slug));
 });
 
+test("a scope objection follows a larger replacement into segmented review and its final check after restart", async () => {
+  const item = page("transition", { body: "A".repeat(22000) });
+  delete item.applicability;
+  publish([item]);
+  const saved = store.wikiPage(item.slug)!;
+  let extra = false;
+  const seen: Array<[string, boolean]> = [];
+  class Retry extends IndexRunner {
+    override async run(...args: Parameters<AgentRunner["run"]>) {
+      const [role, prompt, schema, options] = args;
+      const marked = prompt.includes("marker-frost");
+      let response: Record<string, unknown>;
+      if (role === "extractor") {
+        const conditions = Array.from({ length: extra ? 9 : 0 }, (_, i) => String(i) + "b".repeat(180));
+        response = { pages: [{ slug: saved.slug, content_hash: saved.content_hash,
+          applicability: applicability({ evidence: saved.sources, conditions }) }], unresolved: [] };
+      } else if (schema === "review.schema.json") {
+        response = { verdict: "dispute", reason: "Check expiry", unsupported_claims: [],
+          conflicts: ["marker-frost"], required_actions: [] };
+      } else {
+        const packet = JSON.parse(prompt.split("<review_packet>\n")[1]!.split("\n</review_packet>")[0]!);
+        seen.push([packet.phase, marked]);
+        response = { segment: packet.segment, checked: packet.units.map((u: { key: string }) => u.key),
+          verdict: marked && packet.phase === "coherence" ? "concern" : "clear", summary: "Check expiry" };
+      }
+      options?.validate?.(response);
+      return response;
+    }
+  }
+  const run = () => indexApplicability(new Store(config, { readOnly: false }), {
+    runner: new Retry(config), pages: [item.slug], cwd: repo, maxPromptChars: 16000,
+  });
+  assert.equal((await run()).deferred[0]?.reason, "conflict");
+  extra = true;
+  let result = await run();
+  assert.equal(result.reason, "in-progress");
+  for (let i = 0; i < 6 && result.reason === "in-progress"; i++) result = await run();
+  assert.equal(result.indexed, 0);
+  assert.equal(result.reason, "review-concern");
+  assert.ok(seen.every(([, marked]) => marked));
+  assert.deepEqual(seen.at(-1), ["coherence", true]);
+  assert.deepEqual(store.wikiPage(item.slug), saved);
+});
+
 test("idle backfill isolates an old retry behind the cursor and shares both checks across fresh pages", async () => {
   const rows = ["a-cooling", "b-old", "c-old", "d-fresh", "e-fresh", "f-fresh", "g-fresh"].map(slug => page(slug));
   for (const row of rows) delete row.applicability;

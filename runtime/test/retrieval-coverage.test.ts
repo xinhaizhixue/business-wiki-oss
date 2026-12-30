@@ -432,6 +432,49 @@ function compiler(visualTail = false): { pipeline: Pipeline; fail: { once: boole
   return { pipeline: new Pipeline(config, store, runner), fail, seen };
 }
 
+test("a compile retry reuses validated work across unrelated publications but binds retrieved and proposed pages", async () => {
+  publish([page("visible", "quartzstone")]);
+  const text = "quartzstone";
+  const input = (await addText(config, store, text, text, "document")).source_id;
+  const ref = { source_id: input, locator: "chars:0-" + text.length };
+  const target = page("outside-selection", text, { sources: [ref],
+    claims: [{ text, status: "verified", confidence: 0.9, evidence: [ref] }] });
+  const binary = join(root, "fixture"), calls = join(root, "calls");
+  const values = {
+    investigator: { summary: text, risk: "low", durable_items: [], existing_pages_to_update: [], contradictions: [], ignored_material: [] },
+    extractor: { decision: "publish", risk: "low", reason: text, pages: [target], issues: [] },
+    skeptic: { verdict: "revise", reason: "Verify date", unsupported_claims: [], conflicts: [], required_actions: ["Check date"] },
+  };
+  writeFileSync(binary, `#!${process.execPath}
+const fs=require("fs"), args=process.argv;
+const packet=JSON.parse(fs.readFileSync(0,"utf8").split("<workspace_packet>\\n")[1].split("\\n</workspace_packet>")[0]);
+const role=packet.skeptic_or_gate_review?"adjudicator":packet.proposal?"skeptic":packet.investigator_analysis?"extractor":"investigator";
+fs.appendFileSync(${JSON.stringify(calls)},role+"\\n");
+if(role==="adjudicator"){console.error("service unavailable");process.exit(1)}
+fs.writeFileSync(args[args.indexOf("--output-last-message")+1],JSON.stringify(${JSON.stringify(values)}[role]));`, { mode: 0o700 });
+  config.agent = { provider: "traex" };
+  config.traex = { executable: binary, output_validation_retries: 0 };
+  async function attempt() {
+    rmSync(join(config._brain_home, "state/provider-circuits.json"), { force: true });
+    writeFileSync(calls, "");
+    const db = store.connect();
+    try { db.prepare("UPDATE sources SET available_at=? WHERE id=?").run("2000-01-01T00:00:00Z", input); }
+    finally { db.close(); }
+    await assert.rejects(new Pipeline(config, store).processItems("sources", store.claimSources(1)), /adjudicator/);
+    return readFileSync(calls, "utf8").trim().split("\n");
+  }
+  const full = ["investigator", "extractor", "skeptic", "adjudicator"];
+  const expired = { retention: "ephemeral", retention_until: "2000-01-01T00:00:00Z" };
+  assert.deepEqual(await attempt(), full);
+  publish([page("unrelated", "oboe", expired)]);
+  assert.deepEqual(await attempt(), ["adjudicator"]);
+  publish([page(target.slug, "bassoon", expired)]);
+  assert.deepEqual(await attempt(), ["extractor", "skeptic", "adjudicator"]);
+  publish([page("visible", text, { validity_scope: "revised" })]);
+  assert.deepEqual(await attempt(), full);
+  assert.equal(store.wikiPage(target.slug)?.body, "bassoon");
+});
+
 test("long text resumes after a failed window and publishes retrievable tail evidence without rewriting raw bytes", async () => {
   const text = "background paragraph\n\n".repeat(6000) + "TAIL_UNIQUE_91735";
   const receipt = await addText(config, store, text, "Long source fixture", "document");
