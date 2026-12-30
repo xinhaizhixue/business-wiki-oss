@@ -8,14 +8,15 @@ import { indexSchedule, type IndexOptions } from "./applicability-schedule.js";
 import { contextActionHints, evidenceContextSubjects } from "./context-identity.js";
 import type { BusinessWikiConfig, KnowledgeApplicability, WikiPage, WikiProposal } from "./contracts.js";
 import { deferPage, progressData, recordDaily, resolvePage } from "./maintenance-progress.js";
-import { normalizeReview, bindApplicabilityEvidence } from "./normalization.js";
+import { bindApplicabilityEvidence } from "./normalization.js";
 import { Publisher } from "./publisher.js";
 import { citedPassages, passageExcerpt } from "./review-citations.js";
+import { scopeObjection, scopeReviewer } from "./scope-review.js";
 import { evidenceSnapshot, evidenceStamp, references, reviewSegments } from "./segment-review.js";
 import { Store } from "./store.js";
 import { isUpdatePreempted } from "./update-intent.js";
 import { redactText, sha256, stableJson } from "./util.js";
-import { ValidationError, validateProposal, validateReview, validateWithSchema } from "./validation.js";
+import { ValidationError, validateProposal, validateWithSchema } from "./validation.js";
 
 export { contextIndexStatus, contextIndexDemand, hasIndexDemand } from "./applicability-schedule.js";
 
@@ -27,7 +28,7 @@ type IndexRequest = IndexOptions & {
 };
 type Json = Record<string, unknown>;
 const lane = "applicability";
-const maxGroupReviewChars = 2400;
+const maxGroupReviewChars = 6000;
 type IndexResult = Json & {
   indexed: number;
   remaining: number;
@@ -185,21 +186,23 @@ export async function indexApplicability(store: Store, options: IndexRequest = {
   const maximum = Math.max(12000, Math.min(200000, options.maxPromptChars ?? 80000));
   const selected = schedule.selected.map((row) => store.wikiPage(row.slug)).filter((p): p is WikiPage => Boolean(p));
   const deferred: IndexResult["deferred"] = [];
+  let awaitingReview: Json | undefined;
   const delay = (page: WikiPage, reason: string, detail: Json, seconds: number) => {
     const prior = schedule.unresolved.get(page.slug);
-    if (selected.length === 1 && prior?.pageHash === page.content_hash && prior?.reason === reason &&
-        (reason === "conflict" || reason === "review-not-accepted")) {
-      seconds *= prior.attempts > 1 ? 4 : 2;
+    if (selected.length === 1 && prior && prior.pageHash === page.content_hash && prior.reason === reason) {
+      if (reason === "conflict" || reason === "review-not-accepted") seconds *= prior.attempts > 1 ? 4 : 2;
+      if (reason === "validation-rejected" || reason === "index-unavailable" || reason === "review-unavailable")
+        seconds = Math.max(seconds, Math.min(3600, 300 * 2 ** Math.min(prior.attempts, 4)));
     }
-    if (!options.preview) deferPage(store, lane, page, reason, detail, seconds, true);
+    if (!options.preview) deferPage(store, lane, page, reason, detail, seconds, reason !== "run-budget");
     deferred.push({ slug: page.slug, reason, retry_in_seconds: seconds });
   };
   const finish = (indexed: number, extra: Json = {}, failed = deferred.length): IndexResult => {
     if (!options.preview) {
       schedule.finish(
         selected.map((page) => page.slug),
-        indexed > 0 && !failed,
-        failed > 0,
+        indexed > 0,
+        failed > 0 && indexed === 0,
       );
       recordDaily(store, lane, schedule.before, schedule.before - indexed, indexed, failed);
     }
@@ -234,6 +237,7 @@ export async function indexApplicability(store: Store, options: IndexRequest = {
             candidateKey?: string;
             batchReview?: string;
             total?: number;
+            segmentChars?: number;
           } | null)
         : null;
     const resume = Boolean(
@@ -247,7 +251,7 @@ export async function indexApplicability(store: Store, options: IndexRequest = {
     // review. A changed input, rejection or failed check discards the draft.
     const batchReview = checkpoint?.candidate && typeof checkpoint.batchReview === "string" &&
       checkpoint.batchReview.length <= maxGroupReviewChars &&
-      ["conflict", "review-not-accepted", "needs-evidence"].includes(pending?.reason ?? "") &&
+      ["conflict", "review-not-accepted", "needs-evidence", "run-budget", "review-unavailable"].includes(pending?.reason ?? "") &&
       !prepared.segmented && key() === checkpoint.candidateKey ? checkpoint.batchReview : undefined;
     const validateResponse = (
       raw: Record<string, unknown>,
@@ -300,7 +304,7 @@ export async function indexApplicability(store: Store, options: IndexRequest = {
           },
         });
     const { proposal, unresolved } = validateResponse(raw);
-    const pages = proposal.pages;
+    let pages = proposal.pages;
     for (const row of unresolved) {
       delay(
         selected.find((p) => p.slug === row.slug)!,
@@ -313,17 +317,19 @@ export async function indexApplicability(store: Store, options: IndexRequest = {
     let segments;
     if (pages.length) {
       const instructions = readFileSync(join(runtimeConfig._brain_home, "prompts", "skeptic.md"), "utf8");
+      const reviewer = scopeReviewer(runtimeConfig, pages.map(page => page.slug));
       const budget = { maxChars: maximum * 2, maxTokens: Math.ceil(maximum * 0.7) };
       // A started segment review must retain its findings and final pass.
-      const packet = resume || checkpoint?.total ? null : prepared.fullReview(budget.maxChars);
+      const packet = checkpoint?.total ? null : prepared.fullReview(budget.maxChars);
       const reviewInput = packet &&
         instructions +
         "\n\nThe immutable originals are in pages_to_index. Only the listed proposal.pages change, and only their applicability. Match by slug. Check scope, exceptions, exclusions, authorization boundaries and prerequisites against the original evidence. Require exact page sources. State the affected slug and specific missing evidence or conflict on rejection.\n" +
+        reviewer.instructions +
         (batchReview ? "Recheck the earlier group objection against this page alone. Accept only if the evidence resolves it or it does not apply here.\n" : "") +
         JSON.stringify({ ...packet, previous_group_review: batchReview, proposal: { ...proposal, pages: changes } });
       if (
         !reviewInput ||
-        !withinAgentInputBudget(agentInputPrompt(runtimeConfig, reviewInput, "review.schema.json"), budget)
+        !withinAgentInputBudget(agentInputPrompt(runtimeConfig, reviewInput, reviewer.schema), budget)
       ) {
         // A segmented check cannot silently drop an earlier objection.
         // Discard a split draft if it cannot fit alongside its finding.
@@ -332,7 +338,11 @@ export async function indexApplicability(store: Store, options: IndexRequest = {
             delay(page, "review-needs-split", { maximum }, 60);
           return finish(0, { reason: "review-needs-split", unresolved });
         }
-        segments = await reviewSegments(store, runner, first, lane, prepared.budget, options.preview ? 24 : 2, {
+        // Use the same allowance as a whole independent review. Existing
+        // smaller checkpoints keep their grouping, including legacy receipts
+        // that predate segmentChars. Explicit slice limits remain binding.
+        const smaller = options.maxPromptChars !== undefined || (resume && checkpoint?.total && checkpoint.segmentChars !== budget.maxChars);
+        segments = await reviewSegments(store, runner, first, lane, smaller ? prepared.budget : budget, options.preview ? 24 : 2, {
           candidate: pages[0]!.applicability!,
           candidateKey: key(),
           preview: Boolean(options.preview),
@@ -355,29 +365,23 @@ export async function indexApplicability(store: Store, options: IndexRequest = {
           );
         }
       } else {
-        const rawReview = await runner.run("skeptic", reviewInput, "review.schema.json", {
+        // A validated draft can survive a budget stop or an outage before
+        // any answer. Never cache an invalid response or an individual veto.
+        if (selected.length === 1)
+          awaitingReview = { candidate: pages[0]!.applicability, candidateKey: key(), batchReview };
+        const rawReview = await runner.run("skeptic", reviewInput, reviewer.schema, {
           inputBudget: budget,
           sensitive: true,
           fresh: true,
-          validate: (value) => validateReview(runtimeConfig, normalizeReview(value)),
+          validate: value => { awaitingReview = undefined; reviewer.read(value); },
         });
-        const review = normalizeReview(rawReview);
-        validateReview(runtimeConfig, review);
-        if (
-          review.verdict !== "accept" ||
-          review.conflicts.length ||
-          review.unsupported_claims.length ||
-          review.required_actions.length
-        ) {
-          const reason =
-            review.verdict === "dispute" || review.conflicts.length
-              ? "conflict"
-              : review.unsupported_claims.length
-                ? "needs-evidence"
-                : "review-not-accepted";
+        awaitingReview = undefined;
+        const { decisions, shared } = reviewer.read(rawReview);
+        const drafts = new Map<string, Json>();
+        if (shared && !options.preview) {
+          const review = decisions.get(pages[0]!.slug)!;
           const finding = redactText(stableJson(review));
-          const drafts = new Map<string, Json>();
-          if (!options.preview && selected.length > 1 && review.verdict !== "quarantine" && finding.length <= maxGroupReviewChars) {
+          if (review.verdict !== "quarantine" && finding.length <= maxGroupReviewChars) {
             store.readSnapshot(view => {
               const group = scopedInput(view, runtimeConfig, selected, maximum, options.cwd);
               if (group.reason || group.key() !== key()) return;
@@ -390,21 +394,28 @@ export async function indexApplicability(store: Store, options: IndexRequest = {
               }
             });
           }
-          for (const page of selected.filter((p) => pages.some((change) => change.slug === p.slug)))
-            delay(
-              page,
-              reason,
-              {
-                ...drafts.get(page.slug),
-                verdict: review.verdict,
-                finding: redactText(review.reason).slice(0, 800),
-                details: redactText(
-                  stableJson([review.unsupported_claims, review.conflicts, review.required_actions]),
-                ).slice(0, 1500),
-              },
-              selected.length > 1 ? 120 : 21600,
-            );
+        }
+        const accepted = pages.filter(({ slug }) => {
+          const review = decisions.get(slug)!;
+          const reason = scopeObjection(review);
+          if (!reason) return true;
+          delay(selected.find(page => page.slug === slug)!, reason, {
+            ...drafts.get(slug),
+            verdict: review.verdict,
+            finding: redactText(review.reason).slice(0, 800),
+            details: redactText(stableJson([review.unsupported_claims, review.conflicts, review.required_actions])).slice(0, 1500),
+          }, shared ? 120 : 21600);
+          return false;
+        });
+        if (!accepted.length) {
+          const review = shared || decisions.size === 1 ? decisions.get(pages[0]!.slug)
+            : { reviews: [...decisions].map(([slug, decision]) => ({ slug, ...decision })) };
           return finish(0, { reason: "review-not-accepted", review, unresolved });
+        }
+        if (accepted.length < pages.length) {
+          proposal.pages = accepted;
+          pages = accepted;
+          validateProposal(runtimeConfig, store, proposal);
         }
       }
     }
@@ -413,7 +424,7 @@ export async function indexApplicability(store: Store, options: IndexRequest = {
       currentStamp(store, selected) !== sourceHash
     )
       throw new Error("context index generation changed during review; retry against current evidence");
-    const summary = { unresolved, segments, pages: changes };
+    const summary = { unresolved, segments, pages: pages.map(({ slug, applicability }) => ({ slug, applicability })) };
     if (options.preview) return finish(0, { preview: true, would_index: pages.length, ...summary });
     const result = pages.length
       ? new Publisher(store.config, store).publish(proposal, "task applicability index")
@@ -429,18 +440,21 @@ export async function indexApplicability(store: Store, options: IndexRequest = {
     const retry =
       error instanceof AgentProvidersCoolingDown || error instanceof AgentInvocationFailure ? error.retryAt : null;
     const seconds = retry ? Math.max(60, Math.ceil((Date.parse(retry) - Date.now()) / 1000)) : 300;
+    const draft = error instanceof AgentBudgetExhausted || error instanceof AgentProvidersCoolingDown ||
+      (error instanceof AgentInvocationFailure && !error.attempts.some(a => a.category === "invalid-output"))
+      ? awaitingReview : undefined;
     const reason =
       error instanceof AgentBudgetExhausted
         ? "run-budget"
         : invalidAgentOutput(error)
           ? "validation-rejected"
-          : "index-unavailable";
+          : draft ? "review-unavailable" : "index-unavailable";
     for (const page of selected) {
       if (!deferred.some((row) => row.slug === page.slug))
         delay(
           page,
           reason,
-          { error: redactText(error instanceof Error ? error.message : String(error)).slice(0, 500) },
+          { ...draft, error: redactText(error instanceof Error ? error.message : String(error)).slice(0, 500) },
           seconds,
         );
     }

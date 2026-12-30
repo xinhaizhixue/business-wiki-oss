@@ -214,6 +214,14 @@ behind the scan cursor remains eligible, and background scan slots prevent an
 unresolved requested page from monopolizing every attempt. Existing legacy
 retrieval remains available throughout migration.
 
+An expired validation or provider failure can receive one isolated retry
+between regular runs, at least ten minutes after the last scan or isolated
+recovery. The retry leaves the ordinary cursor and scan time intact. The
+Worker still honors provider cooldowns and its ingestion reserve. An interrupted
+review can reuse a validated draft while the original page, sources, authority,
+linked context, prompt contract and budget match. A changed input requires
+fresh extraction. A draft alone never authorizes publication.
+
 Whole titles and aliases use a local name index updated in the same transaction
 as the page. Older read-only libraries use full-text phrase lookup until the
 next writable initialization. Each hit must match an actual name and pass the same visibility checks.
@@ -224,7 +232,7 @@ The Worker rotates requested work, a resumable draft, the least recently
 attempted eligible retry and a sequential scan. Retries stay separate and leave the scan cursor
 alone. At the default limit, up to three fresh pages share one extraction
 and independent review when idle. Busy runs start with one page. Explicit
-limits and prompt budgets still apply. Only rejected groups reduce the
+limits and prompt budgets still apply. Only groups with no accepted page reduce the
 adaptive batch size. After two calls on one page, routine indexing leaves
 other pages for a later run. New demand or an explicit forced run
 may use the remaining budget for a separate group.
@@ -233,12 +241,20 @@ An extractor can work from excerpts. Before accepting that draft, the
 independent reviewer must see the full original page and all cited passages.
 If they cannot fit together, the reviewer checks every slice and then
 checks the findings together. A split record can carry exact excerpts
-from the same citation on its first visit. An idle Worker can use a spare
+from the same citation on its first visit. For a claim that spans sources,
+the reviewer can also see original excerpts from the other cited passages
+with their own offsets and claim bindings. These excerpts cannot replace a
+required passage or count as independent sources. An idle Worker can use a spare
 request to finish the final check within its existing budget. A recorded
 objection or missing passage keeps the page unresolved.
 
 Each review includes the original pages and exact proposed fields keyed by
-slug. After a group rejection, a matching single-page draft may save an
+slug. For multiple candidates the reviewer must return exactly one decision
+per proposed slug. An unknown, duplicate or missing slug invalidates the set.
+Only explicitly accepted pages with no conflict, unsupported claim or remaining
+action can proceed. The accepted subset must pass proposal validation and
+the original page and evidence checks before publication. A legacy group
+objection blocks the whole group. A matching single-page draft may save an
 extraction. The Worker validates it against the current page, citations,
 linked context and contract, then submits the page, evidence and previous
 objection for a fresh independent review. Individual rejections discard

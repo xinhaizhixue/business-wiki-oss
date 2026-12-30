@@ -270,18 +270,20 @@ CREATE TABLE IF NOT EXISTS maintenance_progress (
 CREATE INDEX IF NOT EXISTS idx_maintenance_due ON maintenance_progress(kind,retry_at,updated_at);
 -- A corrected extraction or a repaired local event can change support even
 -- when its immutable record ID and the citing page have stayed the same.
-CREATE TRIGGER IF NOT EXISTS resume_source_review_v3 AFTER UPDATE OF extracted_text ON sources
+CREATE TRIGGER IF NOT EXISTS resume_source_review_v4 AFTER UPDATE OF extracted_text ON sources
 WHEN old.extracted_text IS NOT new.extracted_text BEGIN
   UPDATE maintenance_progress SET retry_at=NULL WHERE
-    (reason IN ('needs-evidence','review-concern') OR (kind='applicability' AND reason IN ('conflict','review-not-accepted')))
+    (reason IN ('needs-evidence','review-concern','missing-cited-evidence') OR (kind='applicability' AND reason IN ('conflict','review-not-accepted')))
     AND slug IN (SELECT slug FROM page_evidence WHERE source_id=new.id);
 END;
-CREATE TRIGGER IF NOT EXISTS resume_event_review_v3 AFTER UPDATE OF payload_json ON events
+CREATE TRIGGER IF NOT EXISTS resume_event_review_v4 AFTER UPDATE OF payload_json ON events
 WHEN old.payload_json IS NOT new.payload_json BEGIN
   UPDATE maintenance_progress SET retry_at=NULL WHERE
-    (reason IN ('needs-evidence','review-concern') OR (kind='applicability' AND reason IN ('conflict','review-not-accepted')))
+    (reason IN ('needs-evidence','review-concern','missing-cited-evidence') OR (kind='applicability' AND reason IN ('conflict','review-not-accepted')))
     AND slug IN (SELECT slug FROM page_evidence WHERE source_id=new.id);
 END;
+DROP TRIGGER IF EXISTS resume_source_review_v3;
+DROP TRIGGER IF EXISTS resume_event_review_v3;
 DROP TRIGGER IF EXISTS resume_source_review_v2;
 DROP TRIGGER IF EXISTS resume_event_review_v2;
 DROP TRIGGER IF EXISTS resume_source_review;

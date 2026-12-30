@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import test, { beforeEach, afterEach } from "node:test";
 
 import { AgentRunner } from "../src/agent.js";
-import { reserveAgentCall } from "../src/agent-budget.js";
+import { AgentBudgetExhausted, reserveAgentCall } from "../src/agent-budget.js";
 import { learningFocus } from "../src/learning.js";
 import { hasIndexDemand, indexSchedule } from "../src/applicability-schedule.js";
 import { agentInputPrompt } from "../src/agent-output.js";
@@ -153,9 +153,11 @@ test("Git identity timeouts retry once, preserve scoped rules and never reuse an
   const nativeSpawn = childProcess.spawnSync;
   let probes = 0;
   let timeouts = 1;
+  const waits: number[] = [];
   const probe = t.mock.method(childProcess, "spawnSync", (...call: Parameters<typeof spawnSync>) => {
     if (call[0] === "git" && call[1]?.includes("remote.origin.url")) {
       probes++;
+      waits.push(Number(call[2]?.timeout));
       if (timeouts > 0) {
         timeouts--;
         return { error: Object.assign(new Error("synthetic timeout"), { code: "ETIMEDOUT" }), signal: "SIGTERM", status: null, stdout: "", stderr: "" };
@@ -169,6 +171,7 @@ test("Git identity timeouts retry once, preserve scoped rules and never reuse an
     assert.equal(brief.task_context.cwd_subject, project);
     assert.deepEqual(brief.task_context.entries.map(entry => entry.slug), ["required-rule"]);
     assert.equal(probes, 2, "one timeout and one successful lookup for the whole packet");
+    assert.ok(waits[1]! > waits[0]!, "a transiently slow process gets one longer bounded retry");
     timeouts = 3;
     assert.throws(() => buildBrief(store, "继续", { cwd: repo, record: true }), /repository identity.*timed out/i);
     assert.equal(probes, 4, "persistent failure has a bounded retry");
@@ -178,6 +181,11 @@ test("Git identity timeouts retry once, preserve scoped rules and never reuse an
     assert.equal(next.task_context.cwd_subject, other);
     assert.equal(next.task_context.entry_count, 0);
     assert.equal(probes, 5);
+    const record = store.evidenceRecords([sourceId])[0]!;
+    const records = Array.from({ length: 6 }, () => ({ ...record, metadata: { cwd: repo } }));
+    const subjects = evidenceContextSubjects(config, records, repo);
+    assert.ok(subjects.some(item => item.id === other));
+    assert.equal(probes, 6, "one evidence packet shares a probe for repeated repository paths");
   } finally {
     probe.mock.restore();
     syncBuiltinESMExports();
@@ -408,7 +416,13 @@ class IndexRunner extends AgentRunner {
     const [role, prompt, , options] = args;
     this.calls.push(role);
     let result: Record<string, unknown>;
-    if (role === "skeptic") result = { verdict: this.rejectReview ? "revise" : "accept", reason: "fixture review", unsupported_claims: [], conflicts: [], required_actions: [] };
+    if (role === "skeptic") {
+      const review = { verdict: this.rejectReview ? "revise" : "accept", reason: "fixture review", unsupported_claims: [], conflicts: [], required_actions: [] };
+      if (args[2] === "scope-review.schema.json" && !this.rejectReview) {
+        const packet = JSON.parse(prompt.trim().split("\n").at(-1)!);
+        result = { reviews: packet.proposal.pages.map(({ slug }: WikiPage) => ({ slug, ...review })) };
+      } else result = review;
+    }
     else {
       const packet = JSON.parse(prompt.split("<workspace_packet>\n")[1]!.split("\n</workspace_packet>")[0]!);
       result = { pages: (packet.pages_to_index as WikiPage[]).map(item => ({ slug: item.slug, content_hash: item.content_hash, applicability: applicability({ evidence: this.fabricate ? [{ source_id: "src-invented", locator: "fabricated" }] : item.sources }) })), unresolved: [] };
@@ -1011,6 +1025,48 @@ test("irrelevant demand cannot wake a scan, and a continuation cannot evict the 
   }
 });
 
+test("expired index failures resume between scans without advancing the cursor or bypassing cooldown", async () => {
+  const gaps = Array.from({ length: 12 }, (_, n) => "older-" + n);
+  const rows = [...gaps, "fresh", "invalid", "offline", "cooling"].map(slug => page(slug));
+  for (const row of rows) delete row.applicability;
+  publish(rows);
+  const defer = (slug: string, reason: string) =>
+    deferPage(store, "applicability", store.wikiPage(slug)!, reason, {}, 300, true);
+  for (const slug of gaps) defer(slug, "conflict");
+  defer("invalid", "validation-rejected");
+  defer("offline", "index-unavailable");
+  defer("cooling", "index-unavailable");
+  const db = store.connect();
+  try {
+    db.exec(`UPDATE maintenance_progress SET updated_at='2020-01-01', retry_at='2020-01-02' WHERE reason='conflict';
+      UPDATE maintenance_progress SET retry_at='2020-01-04' WHERE slug='offline';
+      UPDATE maintenance_progress SET retry_at='2020-01-03' WHERE slug='invalid'`);
+  } finally { db.close(); }
+  for (const kind of ["semantic", "deep"])
+    store.recordHealth(kind, "healthy", {}, store.getState("current_generation"), new Date().toISOString());
+  const last = new Date(Date.now() - 1200_000).toISOString();
+  store.setState("context-index.last-run", last);
+  store.setState("context-index.cursor", "older-8");
+  const worker = () => new Worker(config, store, new Pipeline(config, store, new IndexRunner(config))).runOnce();
+  config.retrieval = { ...config.retrieval, applicability_backfill_batch: 0 };
+  assert.equal((await worker()).context_index, undefined);
+  config.retrieval.applicability_backfill_batch = 3;
+  const result = (await worker()).context_index as { attempted: number; indexed: number };
+  assert.deepEqual([result?.attempted, result?.indexed], [1, 1]);
+  assert.ok(store.wikiPage("invalid")?.applicability);
+  assert.equal(store.getState("context-index.last-run"), last);
+  assert.equal(store.getState("context-index.cursor"), "older-8");
+  assert.equal((await worker()).context_index, undefined);
+  const schedule = indexSchedule(store, { limit: 1 });
+  assert.equal(schedule.selected[0]?.slug, "offline");
+  schedule.finish(["offline"], false, true);
+  const owed = indexSchedule(store, { limit: 1 });
+  assert.ok(gaps.includes(owed.selected[0]!.slug));
+  owed.finish([owed.selected[0]!.slug], false, true);
+  assert.equal(indexSchedule(store, { limit: 1 }).selected[0]?.slug, "fresh");
+  assert.equal(backlog(store, "applicability").get("cooling")?.attempts, 1);
+});
+
 test("continuous demand shares turns with overdue retries and untouched pages across previews and restarts", () => {
   const rows = ["a", "b", "c", "d", "y-due", "z-demand"].map(slug => page(slug));
   for (const row of rows) delete row.applicability;
@@ -1243,6 +1299,52 @@ test("oversize legacy scope uses a resumable independent check, rejects contradi
     assert.deepEqual(after[key],before[key]);
 });
 
+test("large scope reviews use the independent review allowance and resume before a mandatory final pass", async () => {
+  const text = "Written release conditions. ".repeat(9600) + "Last exception.";
+  const id = (await addText(config, store, text, "conditions", "operation-record")).source_id;
+  const target = page("complete-review");
+  target.sources = target.claims[0]!.evidence = [{ source_id: id, locator: "policy" }];
+  delete target.applicability;
+  publish([target]);
+  let covered = "", finals = 0;
+  const inputs: number[] = [];
+  class Check extends IndexRunner {
+    override async run(...args: Parameters<AgentRunner["run"]>) {
+      const [role, prompt, schema, options] = args;
+      if (role === "extractor") return super.run(...args);
+      assert.equal(role, "skeptic");
+      assert.equal(schema, "segment-review.schema.json");
+      const pk = JSON.parse(prompt.split("<review_packet>\n")[1]!.split("\n</review_packet>")[0]!);
+      const input = agentInputPrompt(config, prompt, schema);
+      assert.ok(input.length <= 160000 && Buffer.byteLength(input) <= 56000 * 4);
+      if (pk.phase === "coherence") {
+        assert.equal(covered, text);
+        finals++;
+      } else {
+        inputs.push(input.length);
+        for (const unit of pk.units) {
+          if (!unit.evidence) continue;
+          assert.equal(unit.evidence.start, covered.length);
+          covered += unit.evidence.text;
+        }
+      }
+      const answer = { segment: pk.segment, checked: pk.units.map((u: {key: string}) => u.key), verdict: "clear", summary: "Scope checked" };
+      options?.validate?.(answer);
+      return answer;
+    }
+  }
+  const runner = new Check(config);
+  const run = () => indexApplicability(new Store(config, { readOnly: false }), { runner, pages: [target.slug] });
+  const first = await run();
+  assert.equal(first.indexed, 0);
+  assert.equal(store.wikiPage(target.slug)?.applicability, undefined);
+  assert.ok(inputs[0]! > 80000);
+  assert.equal((await run()).indexed, 1);
+  assert.deepEqual([inputs.length, finals], [2, 1]);
+  assert.deepEqual(runner.calls, ["extractor"]);
+  assert.deepEqual(store.wikiPage(target.slug)!.sources, target.sources);
+});
+
 test("scope backfill preserves inconclusive slices across changes to unrelated action suggestions", async () => {
   const legacy = page("held-scope", { body: "Keep exact scope and dates. ".repeat(1700) });
   delete legacy.applicability;
@@ -1410,6 +1512,55 @@ test("scope draft keys bind the complete page, evidence authority, linked scope,
   assert.equal(job.prompts.length, changes.length + 2);
 });
 
+test("one independent scope review can accept a subset only after covering every exact candidate", async () => {
+  const rows = ["a", "b", "c"].map(slug => page(slug));
+  for (const row of rows) delete row.applicability;
+  const generation = publish(rows);
+  const originals = rows.map(row => store.wikiPage(row.slug)!);
+  const clear = { verdict: "accept", reason: "Confirmed directly", unsupported_claims: [], conflicts: [], required_actions: [] };
+  const reviews = [{ ...clear, slug: "c", required_actions: ["Retain the exclusion"] },
+    { ...clear, slug: "b", verdict: "dispute", conflicts: ["Dates disagree"] }, { ...clear, slug: "a" }];
+  async function check(response: Record<string, unknown>, preview = true, prior?: Record<string, unknown>) {
+    const runner = new IndexRunner(config);
+    const run = runner.run.bind(runner);
+    runner.run = async (...args) => {
+      if (args[0] === "extractor") return run(...args);
+      assert.equal(args[0], "skeptic");
+      assert.equal(args[2], "scope-review.schema.json");
+      assert.equal(args[3]?.fresh, true);
+      const packet = JSON.parse(args[1].trim().split("\n").at(-1)!);
+      assert.deepEqual(packet.pages_to_index, originals);
+      assert.equal(packet.evidence[0].text, store.evidenceRecords([sourceId])[0]!.text);
+      assert.equal(packet.proposal.pages.length, 3);
+      if (prior) assert.throws(() => args[3]!.validate!(prior));
+      args[3]?.validate?.(response);
+      return response;
+    };
+    return indexApplicability(store, { runner, limit: 3, preview });
+  }
+  for (const invalid of [clear, { reviews: reviews.slice(1) }, { reviews: [...reviews, reviews[1]] },
+    { reviews: [...reviews.slice(1), { ...clear, slug: "other" }] }]) {
+    await assert.rejects(check(invalid), /review/i);
+    assert.equal(store.getState("current_generation"), generation);
+  }
+  const allClear = { reviews: rows.map(({ slug }) => ({ ...clear, slug })) };
+  const malformed = { reviews: [{ ...clear, slug: "a", reason: "" }, ...reviews.slice(0, 2)] };
+  await assert.rejects(check(allClear, true, malformed), /cannot clear a previous objection/);
+  assert.equal((await check({ reviews }, true, malformed)).would_index, 1);
+  assert.equal(store.getState("current_generation"), generation);
+  const accepted = await check({ reviews }, false);
+  assert.equal(accepted.indexed, 1);
+  assert.equal(indexSchedule(store, { limit: 3 }).limit, 3);
+  assert.deepEqual(accepted.pages, [{ slug: "a", applicability: applicability() }]);
+  assert.deepEqual(store.wikiPage("a")!.claims, originals[0]!.claims);
+  assert.deepEqual(store.wikiPage("b"), originals[1]);
+  assert.deepEqual(store.wikiPage("c"), originals[2]);
+  assert.deepEqual(accepted.deferred.map(row => [row.slug, row.reason]), [["b", "conflict"], ["c", "review-not-accepted"]]);
+  assert.match(JSON.stringify(progressData(store, "applicability", "b")), /Dates disagree/);
+  assert.doesNotMatch(JSON.stringify(progressData(store, "applicability", "c")), /Dates disagree/);
+  assert.deepEqual(slugs(taskContext(store, "continue", { cwd: repo })), ["a"]);
+});
+
 test("backfill preserves rejection detail, isolates rejected batches, recovers speed and retains exact observed daily changes",async()=>{
   const old=Array.from({length:8},(_,i)=>page("old-"+i));
   for(const row of old) delete row.applicability;
@@ -1455,6 +1606,35 @@ test("backfill preserves rejection detail, isolates rejected batches, recovers s
   recordDaily(store,"applicability",7,6,1,0);
   const today=(progressSummary(store,"applicability").days as Array<Record<string,number>>)[0]!;
   assert.deepEqual([today.first_pending,today.last_pending,today.added,today.completed,today.failed],[8,6,2,4,4]);
+});
+
+test("an interrupted independent review reuses only a still-bound draft and still needs a complete verdict", async () => {
+  const rows = ["same", "changed"].map(slug => page(slug));
+  for (const row of rows) delete row.applicability;
+  publish(rows);
+  class Interrupt extends IndexRunner {
+    override async run(...args: Parameters<AgentRunner["run"]>) {
+      if (args[0] === "skeptic") throw new AgentBudgetExhausted("requests");
+      return super.run(...args);
+    }
+  }
+  for (const row of rows) {
+    const runner = new Interrupt(config);
+    await assert.rejects(indexApplicability(store, { runner, pages: [row.slug] }), AgentBudgetExhausted);
+    assert.deepEqual(runner.calls, ["extractor"]);
+    assert.equal(store.wikiPage(row.slug)?.applicability, undefined);
+  }
+  const resume = async (slug: string) => {
+    const runner = new IndexRunner(config);
+    const result = await indexApplicability(new Store(config, { readOnly: false }), { runner, pages: [slug] });
+    assert.equal(result.indexed, 1);
+    return runner.calls;
+  };
+  assert.deepEqual(await resume("same"), ["skeptic"]);
+  const db = store.connect();
+  try { db.prepare("UPDATE sources SET extracted_text=extracted_text || ' updated' WHERE id=?").run(sourceId); }
+  finally { db.close(); }
+  assert.deepEqual(await resume("changed"), ["extractor", "skeptic"]);
 });
 
 test("a group draft never survives an individual rejection or changed evidence", async () => {

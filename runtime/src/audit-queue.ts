@@ -39,9 +39,10 @@ function nextDeferred(
   for (const row of queue) {
     if (row.pageHash === hashes.get(row.slug) && !readyForReview(row, now)) continue;
     oldest ??= row;
-    // A second malformed packet or a page awaiting its final check should
-    // not sit behind every first pass that still lacks evidence.
-    if (firstIsolation(row) || row.priorityReview) priority ??= row;
+    // A timed-out provider can return before the first valid receipt.
+    // Give that page the same bounded turn as a failed packet or final check.
+    if (firstIsolation(row) || row.priorityReview || (row.retryAt && row.reason === "review-unavailable"))
+      priority ??= row;
     if (row.reason === "invalid-audit-output" || row.reason === "in-progress" || row.reason === "segment-planned" ||
         row.reason === "run-budget") {
       continuation ??= row;

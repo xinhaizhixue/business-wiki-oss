@@ -86,7 +86,7 @@ function repositoryId(directory: string): string | null {
   // Never infer local scope from a failed process or forward private Git diagnostics.
   const args = ["--no-optional-locks", "-C", directory, "config", "--local", "--default", "", "--get", "remote.origin.url"];
   for (let attempt = 0; attempt < 2; attempt++) {
-    const result = spawnSync("git", args, { encoding: "utf8", timeout: 2000, maxBuffer: 16_384, env: environment });
+    const result = spawnSync("git", args, { encoding: "utf8", timeout: attempt ? 6000 : 2000, maxBuffer: 16_384, env: environment });
     if ((result.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT") {
       if (attempt === 0) continue;
       throw new Error("Repository identity lookup timed out. Retry when Git is responsive.");
@@ -100,6 +100,10 @@ function repositoryId(directory: string): string | null {
 }
 
 export function contextIdentity(config: BusinessWikiConfig, cwd: string): ContextIdentity | null {
+  return resolveIdentity(config, cwd, repositoryId);
+}
+
+function resolveIdentity(config: BusinessWikiConfig, cwd: string, lookup: typeof repositoryId): ContextIdentity | null {
   let workspace: ContextIdentity;
   let directory: string;
   let current: string;
@@ -116,25 +120,38 @@ export function contextIdentity(config: BusinessWikiConfig, cwd: string): Contex
     if (persistentRepository) throw new Error("Cannot verify linked repository identity. Retry after checking the worktree.");
     directory = dirname(directory);
   }
-  const canonical = repositoryId(directory);
+  const canonical = lookup(directory);
   // Unpublished repositories remain scoped to their persistent workspace and relative path.
   const id = canonical ?? `${workspace.id}#${relative(workspace.root, persistentRepository ?? directory).replaceAll("\\", "/") || "."}`;
   return { id, aliases: [...new Set([basename(directory), ...(canonical ? [canonical.slice(5), canonical.split("/").at(-1)!] : [])])], root: directory, relative_path: relative(directory, current).replaceAll("\\", "/"), kind: "repository" };
 }
 
-export function knownContextSubjects(config: BusinessWikiConfig, cwd?: string): ContextIdentity[] {
+export function evidenceContextSubjects(config: BusinessWikiConfig, records: EvidenceRecord[], cwd?: string): ContextIdentity[] {
   const paths = [config._workspace_root, ...(cwd ? [cwd] : [])];
   for (const root of config.roots ?? config.repositories ?? []) {
     const path = typeof root === "string" ? root : typeof root.path === "string" ? root.path : "";
     if (path) paths.push(resolve(config._workspace_root, path));
   }
+  // Share only the Git probe within this synchronous packet. Every path
+  // still checks workspace containment and resolves its own relative path.
+  const repositories = new Map<string, string | null>();
+  const lookup = (root: string) => {
+    if (!repositories.has(root)) repositories.set(root, repositoryId(root));
+    return repositories.get(root)!;
+  };
   const identities = new Map<string, ContextIdentity>();
-  for (const path of paths) {
-    const identity = contextIdentity(config, path);
+  function add(path: string) {
+    const identity = resolveIdentity(config, path, lookup);
     if (identity) identities.set(identity.id, identity);
   }
+  for (const path of paths) add(path);
   const workspace = workspaceSubject(config);
   identities.set(workspace.id, workspace);
+  for (const record of records) {
+    for (const path of [record.metadata.cwd, record.original_uri]) {
+      if (typeof path === "string" && path.startsWith("/")) add(path);
+    }
+  }
   return [...identities.values()];
 }
 
@@ -174,18 +191,6 @@ export function explicitChoices(value: string, dictionary: AliasIndex, kind: "su
     if (identifier) return [];
   }
   return matched ? [...matched] : [];
-}
-
-export function evidenceContextSubjects(config: BusinessWikiConfig, records: EvidenceRecord[], cwd?: string): ContextIdentity[] {
-  const subjects = new Map(knownContextSubjects(config, cwd).map(item => [item.id, item]));
-  for (const record of records) {
-    for (const path of [record.metadata.cwd, record.original_uri]) {
-      if (typeof path !== "string" || !path.startsWith("/")) continue;
-      const identity = contextIdentity(config, path);
-      if (identity) subjects.set(identity.id, identity);
-    }
-  }
-  return [...subjects.values()];
 }
 
 type ActionReader = Pick<Store, "contextCatalog"> & Partial<Pick<Store, "contextDirectory">>;

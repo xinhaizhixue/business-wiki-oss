@@ -1,8 +1,30 @@
 import { characterBoundary } from "./citation-range.js";
 import type { CitedPassage } from "./review-citations.js";
+import type { EvidenceReference } from "./contracts.js";
 import { redactText } from "./util.js";
 
 export type Excerpt = { start: number; end: number; text: string };
+export interface CitationCheck {
+  bindings: { ref: EvidenceReference; claim_indices: number[] }[];
+  excerpts: Excerpt[];
+}
+
+/** A claim may cite several records that cannot fit in one packet. Share
+ * literal passages only for the claim indices being checked in this group.
+ * A page-level reference cannot supply support for an unrelated claim. */
+export function otherCitations(local: Set<CitationCheck>, all: CitationCheck[]): CitationCheck[] {
+  if (!local.size || all.length < 2) return [];
+  const claims = new Set([...local].flatMap(check => check.bindings.flatMap(b => b.claim_indices)));
+  const result: CitationCheck[] = [];
+  for (const check of all) {
+    if (local.has(check)) continue;
+    const bindings = check.bindings.map(({ ref, claim_indices }) => ({
+      ref, claim_indices: claim_indices.filter(index => claims.has(index)),
+    })).filter(item => item.claim_indices.length);
+    if (bindings.length) result.push({ bindings, excerpts: check.excerpts });
+  }
+  return result;
+}
 
 /** Original offsets within the same citation and capture. A recheck or
  * final comparison may read these in addition to the required material. */

@@ -100,6 +100,8 @@ const meanings: Record<string, string> = {
   timeout: "请求超时",
   "agent-auth": "需要重新登录后台工具",
   "agent-timeout": "模型调用超时",
+  "output-limit": "模型输出超限",
+  "repository-timeout": "仓库身份查询超时",
   "vision-unavailable": "当前模型暂时无法读图",
   "model-unavailable": "工具所选模型暂时不可用",
   "response-schema-invalid": "模型与输出格式不兼容",
@@ -189,13 +191,15 @@ export function policyLine(value: string) {
     ? "依次尝试 TraeX、Codex、Claude Code，跳过不可用或等待重试的工具。失败时可能将同一份资料交给下一个工具。"
     : "后台只用 " + toolLabel(value) + "。暂时不可用时保留任务，稍后自动重试。前台工具和采集设置保持原样。";
 }
-function reviewState(row: { reason: string; completed?: number; total?: number; awaiting_evidence?: number }, delayed: boolean) {
+function reviewState(row: NonNullable<Debt["next"]>[number], delayed = Boolean(row.retry_at || row.resume_on === "evidence-change")) {
   const held = row.awaiting_evidence || 0;
   const continuing = held > 0 && row.reason === "needs-evidence" && !delayed;
   const parts = [continuing ? "继续核查其余段落" : reason(row.reason)];
   if (row.total) parts.push("通过 " + count(row.completed) + " / " + count(row.total) + " 段");
   if (held) parts.push(count(held) + " 段待补证");
-  return parts.join(" · ");
+  if (row.resume_on === "evidence-change") parts.push("等待页面或引用依据更新");
+  if (row.resume_on === "additional-citations") parts.push("待核对同一结论的其他引用");
+  return parts.join(" · ") + retryWindow(row.retry_at);
 }
 function retryWindow(retryAt?: string | null) {
   if (!retryAt) return "";
@@ -290,7 +294,7 @@ export function healthSections(health: Health, maintenance: Maintenance = {}, qu
     const hint = sample.length < debt.pending ? `<p class="op-note">这里展示其中 ${count(sample.length)} 页。其余记录仍保留在队列中。</p>` : "";
     const rows = sample.map((row) => `<div class="record-debt">
       <button type="button" class="text-button" data-slug="${esc(row.slug)}">${esc(row.slug)}</button>
-      <span>${esc(reviewState(row, Boolean(row.retry_at) || row.resume_on === "evidence-change") + (row.resume_on === "evidence-change" ? " · 等待页面或引用依据更新" : retryWindow(row.retry_at)))}</span>
+      <span>${esc(reviewState(row))}</span>
       ${row.finding ? `<small>复核意见　${esc(row.finding)}</small>` : ""}
     </div>`).join("");
     const states = [

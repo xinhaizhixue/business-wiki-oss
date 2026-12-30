@@ -13,7 +13,7 @@ function runFixture(mode: "pass" | "fail" | "mutate" | "untracked", permissions 
   mkdirSync(join(root, "scripts"), { recursive: true });
   copyFileSync(script, join(root, "scripts/verify-release.mjs"));
   const shipped = ["LICENSE","THIRD_PARTY_NOTICES.md","README.md","README.zh-CN.md","SECURITY.md","bin/business-wiki-oss.mjs",...["runtime-ts/business-wiki-oss.mjs","runtime-ts/runtime-build.json",
-    "ui/app.js","prompts/segment-review.md","schema/segment-review.schema.json",
+    "ui/app.js","prompts/segment-review.md","schema/segment-review.schema.json","schema/scope-review.schema.json",
     "skill/SKILL.md","skill/delivery.md","skill/evidence.md","skill/sharing.md"].map(path=>"src/brainwiki/resources/"+path)];
   for (const path of shipped) {
     mkdirSync(join(root,path,".."),{recursive:true});
