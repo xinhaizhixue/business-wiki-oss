@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.0.7](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.7)
+
+- After a failed review recovers, the indexer can resume a scope draft with unread segments on its next continuation turn. Retry delays, reserved turns for older work and independent final review are unchanged.
+
 ## [1.0.6](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.6)
 
 - Full-title lookup keeps a unique provisional or differently scoped page visible after the leading answer. The brief retains its cautions and respects explicit filters.

@@ -1203,6 +1203,25 @@ test("irrelevant demand cannot wake a scan, and a continuation cannot evict the 
   }
 });
 
+test("a recovered scope draft resumes unread slices despite its earlier failed attempt", () => {
+  const rows = ["a-oldest", "b-complete", "c-cooling", "d-resumed", "fresh"].map(slug => page(slug));
+  for (const row of rows) delete row.applicability;
+  publish(rows);
+  const draft = { candidate: applicability(), total: 3, passed: [], held: [{ segment: "S1", verdict: "needs_evidence" }] };
+  deferPage(store, "applicability", store.wikiPage("a-oldest")!, "conflict", {}, 0, true);
+  deferPage(store, "applicability", store.wikiPage("b-complete")!, "needs-evidence", { ...draft, total: 2 }, 0, true);
+  deferPage(store, "applicability", store.wikiPage("c-cooling")!, "needs-evidence", draft, 21600, true);
+  const current = store.wikiPage("d-resumed")!;
+  deferPage(store, "applicability", current, "invalid-audit-output", {}, 0, true);
+  deferPage(store, "applicability", current, "needs-evidence", draft);
+  assert.equal(backlog(store, "applicability").get(current.slug)?.attempts, 1);
+  for (const next of ["d-resumed", "a-oldest", "fresh"]) {
+    const schedule = indexSchedule(new Store(config, { readOnly: false }), { limit: 1 });
+    assert.deepEqual(schedule.selected.map(row => row.slug), [next]);
+    schedule.finish([next], false, false);
+  }
+});
+
 test("expired index failures resume between scans without advancing the cursor or bypassing cooldown", async () => {
   const gaps = Array.from({ length: 12 }, (_, n) => "older-" + n);
   const rows = [...gaps, "fresh", "invalid", "offline", "cooling"].map(slug => page(slug));
