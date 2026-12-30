@@ -114,6 +114,19 @@ test("an expired first summary retry gets a bounded turn even behind a large que
   assert.equal(f.calls(), 8);
 });
 
+test("a provider timeout with no usable receipt gets a turn after cooldown and still owes the oldest gap", async t => {
+  const f = await fixture(t, ["a", "b", "earlier", "later", "offline", "cooling"]);
+  f.enqueue("earlier");
+  f.enqueue("later");
+  f.enqueue("cooling", "review-unavailable", true);
+  f.enqueue("offline", "review-unavailable");
+  f.store.setState(f.state, JSON.stringify({ segment_turn: true }));
+  assert.equal(segment(await f.run())?.slug, "offline");
+  assert.deepEqual(coverage(await f.run()).audited_slugs, ["a"]);
+  assert.equal(segment(await f.run())?.slug, "earlier");
+  assert.ok(f.queue().get("cooling")?.retryAt);
+});
+
 test("overdue packet retries and final checks share turns with old gaps and the ordinary scan", async t => {
   const gaps = Array.from({ length: 48 }, (_, i) => "gap-" + i);
   const f = await fixture(t, ["a", "b", ...gaps, "cooling", "keys", "final"], "deep");
@@ -189,6 +202,25 @@ test("only actionable debt accelerates a partial sweep, including corrected cita
   } finally { db.close(); }
   assert.equal(f.calls(), 0);
   assert.equal(f.queue().size, 2);
+});
+
+test("a missing cited passage remains visible without repeatedly opening an unchanged empty record", async t => {
+  const f = await fixture(t, ["empty"]);
+  const update = (text: string) => {
+    const db = f.store.connect();
+    try { db.prepare("UPDATE sources SET extracted_text=? WHERE id=?").run(text, f.source); }
+    finally { db.close(); }
+  };
+  const text = f.store.evidenceRecords([f.source])[0]!.text;
+  update("");
+  assert.equal(segment(await f.run())?.reason, "missing-cited-evidence");
+  assert.equal(f.queue().get("empty")?.waitingForEvidence, true);
+  assert.equal(segment(await f.run()), null);
+  assert.equal(f.calls(), 0);
+  update(text);
+  assert.equal(f.queue().get("empty")?.retryAt, null);
+  assert.equal(segment(await f.run())?.reason, "reviewed");
+  assert.equal(f.queue().size, 0);
 });
 
 test("isolating the final page updates coverage and keeps the original page in cooldown", async t => {

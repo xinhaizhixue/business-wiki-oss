@@ -34,6 +34,7 @@ import { isUpdatePreempted, throwIfUpdateRequested } from "./update-intent.js";
 import { eventWindowAt, finishEventWindow, prepareEventWindow, type EventWindow } from "./event-coverage.js";
 import {
   ValidationError,
+  reviewObjection,
   validateProposal,
   validateReview,
   validateWithSchema,
@@ -424,7 +425,7 @@ export class Pipeline {
       );
       review = normalizeReview(reviewRaw);
       validateReview(this.config, review);
-      if (review.verdict !== "accept") proposal = await this.adjudicate(proposal, review, extractorPacket, images);
+      if (reviewObjection(review)) proposal = await this.adjudicate(proposal, review, extractorPacket, images);
     }
     let published: Record<string, unknown>;
     try {

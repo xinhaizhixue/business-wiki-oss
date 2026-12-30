@@ -188,6 +188,7 @@ export async function verifyRelease(args = argumentsFor(process.argv.slice(2))) 
       'src/brainwiki/resources/skill/SKILL.md','src/brainwiki/resources/skill/delivery.md',
       'src/brainwiki/resources/skill/evidence.md','src/brainwiki/resources/skill/sharing.md',
       'src/brainwiki/resources/prompts/segment-review.md',
+      'src/brainwiki/resources/schema/scope-review.schema.json',
       'src/brainwiki/resources/schema/segment-review.schema.json']) {
       if (!files.has(file)) throw new Error('missing package file ' + file);
     }

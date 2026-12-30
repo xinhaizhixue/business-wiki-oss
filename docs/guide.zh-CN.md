@@ -24,7 +24,7 @@ macOS 上的 Codex 桌面应用还在 `/Applications/Codex.app/Contents/Resource
 
 ## 安装
 
-使用 macOS 或 Linux、Node.js 22.17 及以上版本和 npm。安装[公开 npm 包](https://www.npmjs.com/package/business-wiki-oss)的最新正式版。如需固定到 [v1.0.3](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.3)，把 `@latest` 换成 `@1.0.3`。
+使用 macOS 或 Linux、Node.js 22.17 及以上版本和 npm。安装[公开 npm 包](https://www.npmjs.com/package/business-wiki-oss)的最新正式版。如需固定到 [v1.0.4](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.4)，把 `@latest` 换成 `@1.0.4`。
 
 ```sh
 npm install -g --ignore-scripts business-wiki-oss@latest --registry=https://registry.npmjs.org
@@ -328,7 +328,9 @@ business-wiki-oss queue compile --run --limit 20
 `--run --apply` 对完整事件进行无损传输压缩，并经过两次独立模型判断；只有两者接受的
 “没有新增可复用信息”才记为已审阅。授权、纠正、流程、偏好等有效候选和不确定项仍须编译。
 原始事件不删除，审阅保留输入哈希、判断和复核记录。单条过大时保守转入完整编译，不依据前缀判断。
-分类与复核使用各自明确的输出协议；错误的复核结构不会被归一化成默认结论或缓存。
+分类与复核分别校验输出结构。错误的复核结构不会被归一化成默认结论或缓存。
+后台分类和独立复核共用一次格式纠正机会，仍受本轮总预算限制。分类理由过长时，
+只有能保留独立复核额度才会重试。纠正格式不能移除原有编译候选，复核仍有异议时保留完整编译。
 缓存同时绑定完整输入和协议指纹；规则升级后只重审仍排队的旧判断，保留旧审计，不重开已完成事件。
 `queue compile` 只处理已筛选后保留的事件，不额外启动文档采集。
 回填与队列维护可显式追加 `--provider codex`（或其他已配置适配器）选择本次调用后端，
@@ -377,10 +379,11 @@ business-wiki-oss team outbox
 - 切换库时，文字草稿保留在当前网页内的原目标名下。文件要重新选。提交时核对按钮上的目标名称。等待上传的记录已经落到本地，后台会重试。解绑或目标身份变化时暂停发送。可用 `team flush` 尝试发送当前绑定下的待办。
 - 飞书由用户主动开启。授权、采集、整理、发布和能否搜索分别显示。撤回授权会阻止继续读取，已经保存的历史记录保留。
 - `storage --status` 只看占用。导出包可能包含原始文件和对话，请在可信环境保管。导入先预览目标和冲突，可把 `preview_id` 原样传给 `import FILE --apply --preview-id ID`。正式知识仍须经审核发布。
-- 页面太长时，后台分段核对结论和原文。前一段缺证时，先记下它的位置，继续检查后文。跨段引用可以用同一份原文里的片段再次核对。健康页分别显示已通过和待补证的段数。
-- 同一页有多段缺证时，先看没查过的段落，再核对能补充原文的段落。其余每次到期轮流重查一段。仍然缺证的段落排到队尾，重启后接着排。所有段落都通过后，还需按原顺序做一次整页复核。
+- 巡检会按完整正文、引文和审核要求的实际大小分批。遇到模型输出超限时缩小批次。单页仍超限则单独核对，让后续页面继续处理。
+- 页面太长时，后台分段核对结论和原文。前一段缺证时，先记下位置并继续检查后文。同一结论引用多份资料时，可以对照其他来源中的原文片段，每份引文仍要完整核验。
+- 健康页分别显示已通过和待补证的段数。对于只剩一处缺证的旧记录，后台会检查能否补入同一结论的其他引文。原始证据为空或材料依然不足时，页面会保留待办，等待页面或来源更新。
 - 其他页面新增或减少普通提示时，长页从上次停下的地方继续。当前页的提示、引用证据或全库结构错误发生变化时，后台会重新核查。升级后无法核实的旧记录也会重新检查，待补证的段落仍然保留在清单里。
-- 每段都通过后，后台才会独立复核整页。资料变化会使相应断点失效。仍有缺证或冲突的页面会保留原因和重试时间，其他页面继续检查。扫完一轮后仍需看待处理页数。
+- 每段都通过后，后台才会独立复核整页。资料变化会使相应断点失效。健康页会保留未决原因、重试时间或唤醒条件。扫完一轮后仍需看待处理页数。
 - 知识价值页分别统计直接命中、实际展示、打开知识页、打开依据、已有判断和待评价。旧记录未保存的动作无法推断。`--no-record` 用于无需留下查询记录的核查。
 
 多实例更新、保留快照和演练回退见[升级说明](manual-upgrade.md)。指标和复测方法见[检索验收说明](task-context-validation.md)。
@@ -998,18 +1001,18 @@ business-wiki-oss instances
 business-wiki-oss update --check
 ```
 
-核对来源、版本和工作区后，执行一次 `business-wiki-oss update`，统一更新本机当前用户在此发行版注册的所有活动实例。要固定版本，可先运行 `business-wiki-oss update --check --package-version 1.0.3`，确认后执行 `business-wiki-oss update --package-version 1.0.3`。手动调度模式和已有的后台工具设置会保留。
+核对来源、版本和工作区后，执行一次 `business-wiki-oss update`，统一更新本机当前用户在此发行版注册的所有活动实例。要固定版本，可先运行 `business-wiki-oss update --check --package-version 1.0.4`，确认后执行 `business-wiki-oss update --package-version 1.0.4`。手动调度模式和已有的后台工具设置会保留。
 
-**从 1.0.2 受管升级至 1.0.3**。请先做一致性备份，核对所有活动实例。如果改过通用 Skill 的受管文件，先在目录外备份改动，并从可信的同版本副本恢复该文件。额外添加的文件会保留。升级后，在目标项目中核对一条熟悉的任务简报，确认仍有全工作区规则和明确引用的依赖。对于之前提取失败的资料，先核对原件和模型授权范围，再安排重试。
+**从 1.0.3 受管升级至 1.0.4**。请先做一致性备份，核对所有活动实例。如果改过通用 Skill 的受管文件，先在目录外备份改动，并从可信的同版本副本恢复该文件。额外添加的文件会保留。升级后，在目标项目中核对一条熟悉的任务简报，确认仍有全工作区规则和明确引用的依赖。对于之前提取失败的资料，先核对原件和模型授权范围，再安排重试。
 
 **从已注册的候选版升级**。例如 `0.9.16-rc.5` 使用 `next` 标签，尚未配置默认仓库。若之前设置过 `BUSINESS_WIKI_OSS_UPDATE_REMOTE`，先在当前终端取消该变量。检查时明确指定 npm 仓库和版本。
 
 ```sh
 business-wiki-oss instances
-business-wiki-oss update --check --registry https://registry.npmjs.org --package-version 1.0.3
+business-wiki-oss update --check --registry https://registry.npmjs.org --package-version 1.0.4
 ```
 
-确认返回的包名、来源和版本，再执行 `business-wiki-oss update --registry https://registry.npmjs.org --package-version 1.0.3`。此流程只适用于同一发行版。
+确认返回的包名、来源和版本，再执行 `business-wiki-oss update --registry https://registry.npmjs.org --package-version 1.0.4`。此流程只适用于同一发行版。
 
 **验证与回滚**。更新后重启单独启动的网页服务，逐个工作区检查 `business-wiki-oss status`。需要恢复上一次受管更新时，请先阅读[中断恢复与回滚](manual-upgrade.md#interrupted-updates-and-rollback)，确认快照有效再执行 `business-wiki-oss update --rollback`。程序回滚不能代替知识库备份，也不会撤销全局 npm 安装。如果全局 npm 包较新，它仍可能运行自己的内置版本。请同时核对两个入口。
 
@@ -1020,23 +1023,23 @@ business-wiki-oss version
 
 ### 通过 Git 安装与更新
 
-使用已包含编译产物的正式版标签。npm 10.9.2 通过 GitHub 地址直接全局安装时可能报 `ENOTEMPTY`。可以先克隆，将 `git rev-parse HEAD` 的结果与[发布记录](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.3)核对，再离线安装。
+使用已包含编译产物的正式版标签。npm 10.9.2 通过 GitHub 地址直接全局安装时可能报 `ENOTEMPTY`。可以先克隆，将 `git rev-parse HEAD` 的结果与[发布记录](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.4)核对，再离线安装。
 
 ```sh
-git clone --branch v1.0.3 --single-branch https://github.com/xinhaizhixue/business-wiki-oss.git
+git clone --branch v1.0.4 --single-branch https://github.com/xinhaizhixue/business-wiki-oss.git
 cd business-wiki-oss
 git rev-parse HEAD
 npm install -g --install-links=true --ignore-scripts --offline .
 business-wiki-oss version
 ```
 
-`--install-links=true` 会复制安装文件，安装后可移动源码目录。npm 11.21.3 也可以直接运行 `npm install -g --install-links=true --ignore-scripts "git+https://github.com/xinhaizhixue/business-wiki-oss.git#v1.0.3"`。
+`--install-links=true` 会复制安装文件，安装后可移动源码目录。npm 11.21.3 也可以直接运行 `npm install -g --install-links=true --ignore-scripts "git+https://github.com/xinhaizhixue/business-wiki-oss.git#v1.0.4"`。
 
 已注册实例若要从 Git 受管更新，请显式指定远端和版本。
 
 ```sh
 REMOTE=https://github.com/xinhaizhixue/business-wiki-oss.git
-REVISION=v1.0.3
+REVISION=v1.0.4
 business-wiki-oss update --check --remote "$REMOTE" --revision "$REVISION"
 ```
 
@@ -1110,8 +1113,10 @@ business-wiki-oss context index --page existing-page
 `retrieval.applicability_backfill_interval_hours` 小时（默认 1），优先处理近期请求过的未索引上下文。
 将批量值设为 0 可禁用自动回填。近期需求、大页续审、到期重试和常规扫描轮流处理。
 已完成索引、尚在退避或仍需补证的候选页不会提前触发无关的回填。到期页单独复核，
-不必等扫描游标绕回原处。未尝试的旧页可以合批提取和审核。批次被拒后，若页面、证据、关联范围和
-提取条件仍一致，单页可沿用草稿。复核时仍须核对原文、证据和上次的异议，单页再次被拒则丢弃草稿。
+不必等扫描游标绕回原处。常规扫描或单页恢复已过去十分钟后，符合条件的后台轮次可单独重试一页到期的校验或工具故障，不移动常规扫描游标。
+旧页可以合批提取和审核，审核结果须逐页对应。缺页、重复或多出其他页面都会阻止整批写入。
+同批中有页面存在异议时，只写入独立通过且无遗留问题的页面。旧格式的整批异议仍会阻止整批写入。
+若草稿通过校验后复核中断，页面、证据、关联范围和提取条件仍一致时可直接续审。复核仍须检查原文、证据和已有异议，单页被拒后丢弃草稿。
 默认有新资料或事件待处理时，回填只取一页。普通回填在单页用掉两次调用后会把其他页面留到下一轮。
 即使提取草稿时用了摘录，独立复核仍要读取完整页面及全部引用。复核预算足够时一次核对完毕。
 放不下时逐段核验，首次检查就可以看到同一引用内的关联原文，全部通过后再做终审。

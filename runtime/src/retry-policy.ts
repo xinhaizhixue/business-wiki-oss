@@ -53,6 +53,8 @@ const PROVIDER_FAILURE_LABELS: Record<string, string> = {
   "model-unavailable": "所选模型不可用",
   "vision-unavailable": "图片能力不可用",
   "agent-timeout": "模型调用超时",
+  "output-limit": "模型输出超限",
+  "repository-timeout": "仓库身份查询超时",
   "response-schema-invalid": "编译结构不兼容",
   "invalid-output": "模型输出未通过校验",
   "provider-transient": "模型服务暂时不可用",
@@ -75,6 +77,8 @@ export function providerFailureCategory(raw: unknown): string {
   if (raw instanceof Error && raw.name === "ValidationError") return "invalid-output";
   const error = String(raw ?? "");
   if (/^Agent output (?:validation failed|is not valid JSON):/i.test(error)) return "invalid-output";
+  if (/^(?:Error: )?Repository identity lookup timed out\./.test(error)) return "repository-timeout";
+  if (/output limit exceeded|maximum output tokens exceeded|Agent output exceeded the 16 MB limit/i.test(error)) return "output-limit";
   if (/\b401\s+Unauthorized\b|\bUnauthorized\s*\(\s*401\s*\)|Invalid token|authentication|credential|not logged in|login required/i.test(error)) return "agent-auth";
   if (/model .* unavailable|metadata could not be resolved|thread\/start/i.test(error)) return "model-unavailable";
   if (/(?:image|vision).*(?:unsupported|not supported|unavailable)|does not support (?:image|vision)/i.test(error)) return "vision-unavailable";
@@ -133,6 +137,12 @@ export function queueFailureCategory(raw: unknown): QueueFailureCategory {
     };
   }
   const category = providerFailureCategory(raw);
+  if (category === "repository-timeout") {
+    return { key: category, label: PROVIDER_FAILURE_LABELS[category]!, detail: "本机 Git 未及时返回仓库身份。任务已保留，重试时将重新核实适用范围。", kind: "transient" };
+  }
+  if (category === "output-limit") {
+    return { key: category, label: PROVIDER_FAILURE_LABELS[category]!, detail: "模型在输出上限内未能返回完整结果。本次结果未采用，任务保留待重试。", kind: "transient" };
+  }
   if (category === "agent-auth") {
     return { key: "agent-auth", label: "Agent 身份暂时不可用", detail: "后台模型身份当时未通过校验；身份恢复或短冷却到期后会自动重试。", kind: "transient" };
   }

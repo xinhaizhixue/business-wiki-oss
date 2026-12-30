@@ -7,7 +7,7 @@ import { AgentBudgetExhausted } from "./agent-budget.js";
 import { backlog, deferPage, progressData, progressSummary, readyForReview, resolvePage } from "./maintenance-progress.js";
 import { citationWindow, passageExcerpt } from "./review-citations.js";
 import { references, reviewSegments } from "./segment-review.js";
-import { AgentRunner, invalidAgentOutput } from "./agent.js";
+import { AgentInvocationFailure, AgentRunner, invalidAgentOutput } from "./agent.js";
 import { auditReviewPrompt } from "./audit-prompt.js";
 import { AgentInputBudgetExceeded, agentInputPrompt } from "./agent-output.js";
 import { aliasCompilerPrompt, runWithEvidenceAliases } from "./evidence-aliases.js";
@@ -17,7 +17,7 @@ import { Pipeline } from "./pipeline.js";
 import { Publisher } from "./publisher.js";
 import { Store } from "./store.js";
 import { estimatedTokenCount, redactText, sha256, stableJson, utcNow } from "./util.js";
-import { validateProposal, validateReview, ValidationError } from "./validation.js";
+import { reviewObjection, validateProposal, validateReview, ValidationError } from "./validation.js";
 import { isUpdatePreempted } from "./update-intent.js";
 
 type JsonObject = Record<string, unknown>;
@@ -42,13 +42,13 @@ function prompt(config: BusinessWikiConfig, role: string, packet: JsonObject): s
   return `${readFileSync(join(config._brain_home, "prompts", `${role}.md`), "utf8")}\n\n<workspace_packet>\n${JSON.stringify(packet)}\n</workspace_packet>`;
 }
 
-function auditPage(page: WikiPage, deep: boolean): JsonObject {
+function auditPage(page: WikiPage): JsonObject {
   return {
     slug: page.slug,
     page_type: page.page_type,
     title: page.title,
     summary: page.summary,
-    body: page.body.slice(0, deep ? 30_000 : 12_000),
+    body: page.body,
     memory_scope: page.memory_scope,
     retention: page.retention,
     retention_until: page.retention_until,
@@ -58,7 +58,7 @@ function auditPage(page: WikiPage, deep: boolean): JsonObject {
     confidence: page.confidence,
     tags: page.tags,
     links: page.links,
-    body_truncated: page.body.length > (deep ? 30_000 : 12_000),
+    body_truncated: false,
     claims: page.claims,
     sources: page.sources,
     content_hash: page.content_hash,
@@ -131,7 +131,8 @@ export class Doctor {
         }
         const message = redactText(error instanceof Error ? error.message : String(error)).slice(0, 2000);
         const audited = Number(object(this.attempt.coverage).audited_pages ?? 0);
-        const inputFailure = error instanceof AgentInputBudgetExceeded || invalidAgentOutput(error) || /timed out|input.*budget|prompt.*budget|duplicate normalized|schema|evidence.*match/i.test(message) || error instanceof ValidationError;
+        const exhausted = error instanceof AgentInvocationFailure && error.attempts.some(item => item.category === "output-limit");
+        const inputFailure = exhausted || error instanceof AgentInputBudgetExceeded || invalidAgentOutput(error) || /timed out|input.*budget|prompt.*budget|duplicate normalized|schema|evidence.*match/i.test(message) || error instanceof ValidationError;
         const nextBatch = inputFailure && audited > 1 ? Math.max(1, Math.floor(audited / 2)) : null;
         if (nextBatch) this.store.setState(`health_batch_limit_${kind}`, String(nextBatch));
         if (error instanceof AgentInputBudgetExceeded && nextBatch && this.budgetAdjustments.length < 5) {
@@ -228,31 +229,60 @@ export class Doctor {
     let nextOffset = offset;
     let complete = false;
     for (;;) {
-      pageViews = selected.map(page => auditPage(page, deep));
-      const allIds = [...new Set(selected.flatMap(page => references(page).map(source => source.source_id)))];
+      // A body is indivisible here. Trim impossible batches before loading
+      // their sources. A single oversize page goes to the segment planner.
+      const bodyChars = selected.reduce((n, p) => n + p.body.length, 0);
+      if (bodyChars > limits.chars) {
+        if (selected.length > 1) { selected.pop(); continue; }
+        const page = selected[0]!;
+        const budget = { body_chars: bodyChars, max_chars: limits.chars, max_tokens: limits.tokens };
+        deferPage(this.store, kind, page, "segment-planned", { input_budget: budget });
+        return segment(page, page.slug, eligible.length === 1, budget);
+      }
+      pageViews = selected.map(auditPage);
+      const refs = selected.flatMap(references);
+      const allIds = [...new Set(refs.map(ref => ref.source_id))];
       const sourceIds = allIds.slice(0, 64);
       const records = this.store.evidenceRecords(sourceIds);
       const byId = new Map(records.map(record => [record.id, record]));
       const visible = deep ? 6000 : 3000;
-      // Older citations can name a message field after a long JSON prefix.
-      // Send the complete stored record once if it fits. A late explicit
-      // range uses the segmented path, which can supply just that interval.
+      // A field name still needs the whole record. A precise citation can
+      // use its full original interval even when it lies beyond the preview.
+      // Different intervals on a record need separate, bound passages.
       const full = new Set<string>();
-      const missingPassage = selected.some(page => references(page).some(ref => {
+      const intervals = new Map<string, { start: number; end: number }>();
+      const missingPassage = refs.some(ref => {
         const record = byId.get(ref.source_id);
         if (!record) return true;
         const window = citationWindow(record, ref);
         if (!window?.text.trim()) return true;
         if (!window.partial) full.add(record.id);
-        return (window.partial && window.end > visible) ||
-          Boolean(ref.observation_id && !record.observations?.slice(0, 8).some(item => item.id === ref.observation_id));
-      }));
-      const tooLarge = records.reduce((n,r)=>n+(full.has(r.id) ? r.text.length : Math.min(visible,r.text.length)),0)>limits.chars;
+        else {
+          const prior = intervals.get(record.id);
+          if (prior && (prior.start !== window.start || prior.end !== window.end) &&
+              (prior.end > visible || window.end > visible)) return true;
+          intervals.set(record.id, { start: window.start, end: window.end });
+        }
+        return Boolean(ref.observation_id && !record.observations?.slice(0, 8).some(item => item.id === ref.observation_id));
+      });
+      const size = (record: typeof records[number]) => {
+        const range = intervals.get(record.id);
+        if (full.has(record.id)) return record.text.length;
+        return range && range.end > visible ? range.end - range.start : Math.min(visible, record.text.length);
+      };
+      const tooLarge = records.reduce((n, record) => n + size(record), 0) > limits.chars;
       evidence = records.map(record => {
-        const text = full.has(record.id) && !tooLarge ? record.text : passageExcerpt(record.text,visible);
+        const range = intervals.get(record.id);
+        const exact = !tooLarge && !full.has(record.id) && range && range.end > visible ? range : undefined;
+        const text = exact ? record.text.slice(exact.start, exact.end)
+          : full.has(record.id) && !tooLarge ? record.text : passageExcerpt(record.text, visible);
         return { id: record.id, title: record.title,
           kind: record.kind, evidence_type: record.evidence_type, content_hash: record.content_hash,
           plaintext_authorized: record.plaintext_authorized === true,
+          ...(exact ? { metadata: { compilation_window: {
+            start_char: exact.start, end_char: exact.end, extracted_chars: record.text.length,
+            locator: `chars:${exact.start}-${exact.end}`,
+          } } } : {}),
           text, truncated: record.text.length > text.length,
           observations: record.observations?.slice(0, 8), origins: record.origins?.slice(0, 8) };
       });
@@ -274,7 +304,7 @@ export class Doctor {
       const tokens = estimatedTokenCount(encoded);
       inputBudget = { prompt_chars: encoded.length, estimated_prompt_tokens: tokens, max_chars: limits.chars, max_tokens: limits.tokens };
       this.attempt = { phase:"preflight", coverage, input_budget:inputBudget };
-      const incomplete = tooLarge || missingPassage || pageViews.some(view=>view.body_truncated) || evidence.length !== allIds.length;
+      const incomplete = tooLarge || missingPassage || evidence.length !== allIds.length;
       // Reserve room for a possible repair without leaving a quarter of
       // large prompts unused. Review and adjudication still charge their
       // actual encoded inputs and can split a batch before invoking a model.
@@ -332,7 +362,7 @@ export class Doctor {
         });
         review = normalizeReview(reviewRaw);
         validateReview(this.config, review);
-        if (review.verdict !== "accept") {
+        if (reviewObjection(review)) {
           this.attempt.phase = "adjudication";
           proposal = await new Pipeline(this.config, this.store, this.runner).adjudicate(proposal, review, reviewPacket, [], {
             ...budget, fresh: this.fresh, recordTransport: (info) => { inputBudget.adjudication = info; },
@@ -368,7 +398,13 @@ export class Doctor {
     const grow = acceptable && !this.budgetAdjustments.length && adaptive < configuredPages &&
       selected.length === pageLimit && Number(inputBudget.prompt_chars) < limits.chars * 0.75 &&
       Number(inputBudget.estimated_prompt_tokens) < limits.tokens * 0.75;
-    if (grow) this.store.setState(`health_batch_limit_${kind}`,String(Math.min(configuredPages,adaptive+1)));
+    if (grow) {
+      // A small, clean batch can recover from a previous split quickly. A
+      // repair still grows one page at a time. Always preflight the next batch.
+      const small = proposal.decision === "noop" && Number(inputBudget.prompt_chars) < limits.chars / 2 &&
+        Number(inputBudget.estimated_prompt_tokens) < limits.tokens / 2;
+      this.store.setState(`health_batch_limit_${kind}`, String(Math.min(configuredPages, small ? adaptive * 2 : adaptive + 1)));
+    }
     const report = {
       kind,
       status: structural.status === "healthy" && acceptable ? debt.pending ? "partial" : "healthy" : "unhealthy",

@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.0.4](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.4)
+
+- Health audits use the complete body and cited passages when they fit the configured input limits. Output exhaustion reduces the next batch. A single failed page can no longer hold the ordinary scan in place.
+- Reviews can compare exact excerpts from other sources for the same claim. Each cited passage still needs a full check, and segmented pages still need an independent final review. An unchanged empty source stays visible until the page or its evidence changes.
+- An independent scope review now returns a decision for every proposed page. Only fully supported pages can be indexed. A malformed or incomplete set of decisions cannot approve any page. Larger pages use the independent review allowance while retaining valid checkpoints.
+- Interrupted indexing can resume between regular scans. Repeated failures back off, and an interruption before a review response can reuse a validated draft only while the original inputs still match.
+- Repository lookups share one Git probe per checkout within an evidence packet. A timeout gets one longer retry and appears separately from model timeouts.
+- Automatic event triage keeps a call for independent review when correcting an overlong reason. Corrections cannot drop a compilation candidate. Outstanding objections prevent automatic approval even when the verdict says `accept`.
+
 ## [1.0.3](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.3)
 
 - Reviews with an expired packet retry or one remaining final check can run earlier. The oldest eligible page keeps its turn. A batch that finishes multiple pages can continue the unfinished scan halfway through the usual interval.

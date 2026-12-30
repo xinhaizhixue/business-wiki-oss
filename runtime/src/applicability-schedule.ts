@@ -1,5 +1,5 @@
 import { contextMetadata } from "./context-metadata.js";
-import { backlog, progressSummary, readyForReview, resolvePage } from "./maintenance-progress.js";
+import { backlog, progressSummary, readyForReview, resolvePage, type Progress } from "./maintenance-progress.js";
 import type { Store } from "./store.js";
 
 interface LegacyRow {
@@ -15,6 +15,35 @@ export interface IndexOptions {
   limit?: number;
   preview?: boolean;
   busy?: boolean;
+}
+
+// Transient failures have an actual retry deadline. A completed review
+// with a substantive objection stays in the ordinary evidence rotation.
+function interrupted(rows: Iterable<Omit<Progress, "data">>, now: number) {
+  let first: string | undefined;
+  let earliest = Infinity;
+  for (const row of rows) {
+    if (!row.retryAt || !["index-unavailable", "validation-rejected", "review-unavailable", "invalid-audit-output"].includes(row.reason)) continue;
+    const due = Date.parse(row.retryAt);
+    if (due <= now && due < earliest) {
+      earliest = due;
+      first = row.slug;
+    }
+  }
+  return first;
+}
+
+/** One isolated recovery between regular scans. Never wake the general
+ * scan early or reset its clock just because a provider came back. */
+export function indexRecovery(store: Store, indexedAt: number): string | undefined {
+  const last = Date.parse(store.getState("context-index.last-recovery") ?? "") || 0;
+  const now = Date.now();
+  if (now - Math.max(indexedAt, last) < 600_000) return;
+  const rows = backlog(store, "applicability");
+  const slug = interrupted(rows.values(), now);
+  if (!slug) return;
+  const page = store.wikiPage(slug);
+  if (page && !contextMetadata(page.applicability) && rows.get(slug)?.pageHash === page.content_hash) return slug;
 }
 
 export function contextIndexDemand(store: Store, since?: number) {
@@ -170,10 +199,11 @@ export function indexSchedule(store: Store, options: IndexOptions) {
   const oldest = dueRows[0]?.slug;
   // A resumed draft should not wait for an entire retry rotation between
   // slices. A promotion still owes the next turn to the oldest ready page.
-  const continuation = turn === "retry" ? undefined : dueRows.find(item => item.priorityReview) ??
+  const continuation = turn === "retry" ? undefined : interrupted(dueRows, now) ??
+    dueRows.find(item => item.priorityReview)?.slug ??
     dueRows.find(item => item.reason === "in-progress" || item.reason === "run-budget" ||
-      (item.reason === "needs-evidence" && !item.retryAt && !item.attempts));
-  const due = oldest ? bySlug.get(continuation?.slug ?? oldest) : undefined;
+      (item.reason === "needs-evidence" && !item.retryAt && !item.attempts))?.slug;
+  const due = oldest ? bySlug.get(continuation ?? oldest) : undefined;
   const fresh = specific ? rotating : rotating.filter(row => !unresolved.has(row.slug));
   const requested = priority[0] && demand.has(priority[0].slug);
   const retry = !specific && (turn === "retry" || turn === "continue" || (slots > 0 ? !requested : !fresh.length));
@@ -188,7 +218,7 @@ export function indexSchedule(store: Store, options: IndexOptions) {
     if (position) store.setState("context-index.cursor", position);
     // Under sustained demand, allow one continuation before the reserved
     // oldest retry. Each turn survives Worker restarts and previews.
-    const resume = !retry && continuation && continuation.slug !== oldest && !slugs.includes(continuation.slug);
+    const resume = !retry && continuation && continuation !== oldest && !slugs.includes(continuation);
     const next = !slots ? "priority" : resume ? "continue" : oldest && !slugs.includes(oldest) ? "retry" : "background";
     store.setState("context-index.priority-turn", next);
     // A single unresolved page says nothing about the size of the next

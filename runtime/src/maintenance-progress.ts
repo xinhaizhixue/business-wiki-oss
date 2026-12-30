@@ -12,6 +12,7 @@ export interface Progress<T = Record<string, unknown>> {
   attempts: number;
   waitingForEvidence?: boolean;
   priorityReview?: boolean;
+  checkOtherCitations?: boolean;
   data: T;
 }
 
@@ -41,11 +42,30 @@ export function backlog(store: Store, kind: Lane): Map<string, Omit<Progress, "d
           OR EXISTS(SELECT 1 FROM plaintext_authorizations a WHERE a.source_id=e.source_id AND a.authorized_at>m.updated_at)
         )) wait_for_change
       FROM maintenance_progress m JOIN pages p ON p.slug=m.slug AND p.content_hash=m.page_hash
-      WHERE m.kind=? AND (m.reason IN ('needs-evidence','review-concern') OR
+      WHERE m.kind=? AND (m.reason IN ('needs-evidence','review-concern','missing-cited-evidence') OR
         (m.kind='applicability' AND m.reason IN ('conflict','review-not-accepted'))) AND m.retry_at IS NOT NULL
         AND (unixepoch(m.retry_at)-unixepoch(m.updated_at))>=21600
-        AND EXISTS(SELECT 1 FROM page_evidence e WHERE e.slug=m.slug)`)
+        AND EXISTS(SELECT 1 FROM page_evidence e WHERE e.slug=m.slug)
+        AND (m.reason!='missing-cited-evidence' OR NOT EXISTS(
+          SELECT 1 FROM page_evidence e WHERE e.slug=m.slug
+            AND NOT EXISTS(SELECT 1 FROM sources s WHERE s.id=e.source_id)
+            AND NOT EXISTS(SELECT 1 FROM events v WHERE v.id=e.source_id)))`)
       .all(kind).map(row => [String(row.slug), Boolean(row.wait_for_change)])) : new Map<string, boolean>();
+    // A previous planner may have separated two sources for one claim.
+    // Offer one near-complete page per lane per hour, after its cooldown.
+    // The planner must prove it can supply additional material before a call.
+    const now = Date.now();
+    const last = waiting.size && Number(store.getState("maintenance.citations." + kind));
+    const revisit = waiting.size && now - last >= 3_600_000 ? db.prepare(`
+      SELECT m.slug FROM maintenance_progress m JOIN pages p ON p.slug=m.slug AND p.content_hash=m.page_hash
+      WHERE m.kind=? AND m.reason='needs-evidence' AND m.retry_at<=? AND json_valid(m.progress_json)
+        AND json_extract(m.progress_json,'$.checkedCitations') IS NULL
+        AND json_array_length(m.progress_json,'$.held')=1
+        AND json_array_length(m.progress_json,'$.passed')>0
+        AND json_array_length(m.progress_json,'$.passed')+2=json_extract(m.progress_json,'$.total')
+        AND EXISTS(SELECT 1 FROM claims c WHERE c.page_slug=m.slug AND c.superseded_at IS NULL
+          AND json_valid(c.evidence_json) AND json_array_length(c.evidence_json)>1)
+      ORDER BY m.updated_at,m.slug LIMIT 1`).get(kind, new Date(now).toISOString())?.slug : undefined;
     const rows = db
       .prepare(
         `SELECT m.slug,m.page_hash,m.reason,m.first_at,m.updated_at,m.attempts,
@@ -71,7 +91,8 @@ export function backlog(store: Store, kind: Lane): Map<string, Omit<Progress, "d
           firstAt: String(r.first_at),
           updatedAt: String(r.updated_at),
           retryAt: r.retry_at && waiting.get(String(r.slug)) !== false ? String(r.retry_at) : null,
-          ...(r.reason === "needs-evidence" && waiting.get(String(r.slug)) ? { waitingForEvidence: true } : {}),
+          ...((r.reason === "needs-evidence" || r.reason === "missing-cited-evidence") && waiting.get(String(r.slug))
+            ? r.slug === revisit ? { checkOtherCitations: true } : { waitingForEvidence: true } : {}),
           ...(r.priority_review === 1 ? { priorityReview: true } : {}),
           attempts: Number(r.attempts),
           reason: String(r.reason),
@@ -170,14 +191,14 @@ export function progressSummary(store: Store, kind: Lane): Record<string, unknow
       waiting_for_evidence: waiting,
       oldest_wait_seconds: oldest ? Math.max(0, Math.floor((Date.now() - Date.parse(oldest)) / 1000)) : null,
       reasons: Object.fromEntries(reasons),
-      next: preview.map(({ slug, reason, firstAt, retryAt, attempts, pageHash, waitingForEvidence }) => {
+      next: preview.map(({ slug, reason, firstAt, retryAt, attempts, pageHash, waitingForEvidence, checkOtherCitations }) => {
         const data = progressData(store, kind, slug) as Record<string, unknown> | null;
         return {
           slug,
           reason,
           first_at: firstAt,
           retry_at: waitingForEvidence ? null : retryAt,
-          resume_on: waitingForEvidence ? "evidence-change" : retryAt ? "retry-time" : "next-turn",
+          resume_on: waitingForEvidence ? "evidence-change" : checkOtherCitations ? "additional-citations" : retryAt ? "retry-time" : "next-turn",
           attempts,
           page_hash: pageHash,
           completed: Array.isArray(data?.passed) ? data.passed.length : null,

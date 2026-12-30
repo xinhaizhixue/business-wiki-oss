@@ -10,6 +10,7 @@ import { eventBatchReady, Pipeline } from "./pipeline.js";
 import { Publisher } from "./publisher.js";
 import { importEventSpool, pendingSpoolCount, writeEventRaw } from "./spool.js";
 import { hasIndexDemand, indexApplicability } from "./context-index.js";
+import { indexRecovery } from "./applicability-schedule.js";
 import { buildSearchContext } from "./intelligence.js";
 import { replayLearning } from "./learning.js";
 import { assessKnowledgeUse } from "./knowledge-outcomes.js";
@@ -195,23 +196,25 @@ export class Worker {
     const indexDue = !Number.isFinite(indexedAt) || Date.now() - indexedAt >= Number(retrieval.applicability_backfill_interval_hours ?? 1) * 3_600_000;
     const newDemand = runHealth && indexBatch > 0 && (!Number.isFinite(indexedAt) || Date.now() - indexedAt >= 60_000) &&
       hasIndexDemand(this.store, Number.isFinite(indexedAt) ? indexedAt : 0);
+    const recovery = runHealth && indexBatch > 0 && available >= 2 && !indexDue && !newDemand
+      ? indexRecovery(this.store, indexedAt) : undefined;
     // Reserve one bounded background batch before ingestion consumes the run.
     // Queries only record demand; no foreground lookup invokes a model.
-    if (runHealth && indexBatch > 0 && (indexDue || newDemand) && Date.now() + 30_000 < maintenanceDeadline) {
-      this.store.setState("context-index.last-run", utcNow());
+    if (runHealth && indexBatch > 0 && (indexDue || newDemand || recovery) && Date.now() + 30_000 < maintenanceDeadline) {
+      this.store.setState(recovery ? "context-index.last-recovery" : "context-index.last-run", utcNow());
       try {
         await service("applicability", 5, async budget => {
           const runner = this.pipeline.runner;
           const busy = this.store.readyWorkCount() > 0 || pendingSpoolCount(this.config) > 0;
           const allowance = budget.remaining;
-          const first = await indexApplicability(this.store, { limit: indexBatch, busy, runner });
+          const first = await indexApplicability(this.store, { limit: indexBatch, busy, runner, ...(recovery ? { pages: [recovery] } : {}) });
           results.context_index = first;
           published ||= Boolean(first.published);
           // A spare page slot is not a spare extraction and review. A
           // routine scan can top up a cheap continuation, but only fresh
           // demand or an explicit run warrants two full independent groups.
           const held = first.deferred[0];
-          if (busy || indexBatch < 2 || first.attempted !== 1 || !first.remaining ||
+          if (recovery || busy || indexBatch < 2 || first.attempted !== 1 || !first.remaining ||
               (!newDemand && !force && allowance - budget.remaining >= 2) ||
               (!first.indexed && !(held?.retry_in_seconds &&
                 ["needs-evidence", "conflict", "review-not-accepted", "review-concern"].includes(held.reason))) ||
@@ -338,7 +341,10 @@ export class Worker {
       try {
         const configured = Number(worker.max_triage_events_per_run ?? 256);
         const limit = Number.isFinite(configured) ? Math.max(1, Math.min(1000, Math.trunc(configured))) : 256;
-        results.event_triage = await service("triage",2,()=>triageQueuedEvents(this.store, { run: true, apply: true, limit, runner: this.pipeline.runner }));
+        // One classification, one independent review and at most one repair
+        // between them. The run limit and reserved ingestion calls still apply.
+        results.event_triage = await service("triage", 3, () =>
+          triageQueuedEvents(this.store, { run: true, apply: true, limit, runner: this.pipeline.runner }));
       } catch (error) {
         if (isUpdatePreempted(error)) throw error;
         results.event_triage = error instanceof AgentBudgetExhausted ? { deferred: true, reason: error.reason } : { error: redactText(error instanceof Error ? error.message : String(error)).slice(0, 1000) };

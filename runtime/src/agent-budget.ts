@@ -26,15 +26,20 @@ export function remainingWorkerMs(): number {
   return budget ? Math.max(0, budget.deadline - Date.now()) : Infinity;
 }
 
+/** A multi-step operation may need a follow-up call before it can use a reply. */
+export function requireAgentCalls(count: number): void {
+  for (let current = budgets.getStore(); current; current = current.parent) {
+    if (current.remaining < count) throw new AgentBudgetExhausted("requests");
+  }
+}
+
 /** Reserve immediately before spawning, including validation retries. */
 export function reserveAgentCall(timeoutSeconds: number): number {
   const budget = budgets.getStore();
   if (!budget) return timeoutSeconds;
   const left = Math.floor((budget.deadline - Date.now()) / 1000);
   if (left < 1) throw new AgentBudgetExhausted("deadline");
-  for (let current: Budget | undefined = budget; current; current = current.parent) {
-    if (current.remaining <= 0) throw new AgentBudgetExhausted("requests");
-  }
+  requireAgentCalls(1);
   for (let current: Budget | undefined = budget; current; current = current.parent) {
     current.remaining--;
     current.calls++;

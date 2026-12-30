@@ -19,7 +19,7 @@ import type {
 } from "./contracts.js";
 import { backlog, deferPage, progressData, resolvePage, type Lane } from "./maintenance-progress.js";
 import { citedPassages } from "./review-citations.js";
-import { crossSection, ReviewProgress, type CheckpointParts, type Excerpt } from "./review-continuation.js";
+import { crossSection, otherCitations, ReviewProgress, type CheckpointParts, type CitationCheck, type Excerpt } from "./review-continuation.js";
 import { Store } from "./store.js";
 import { isUpdatePreempted, throwIfUpdateRequested } from "./update-intent.js";
 import { estimatedTokenCount, redactText, sha256, stableJson } from "./util.js";
@@ -29,6 +29,8 @@ type Unit = { key: string; [name: string]: unknown };
 type Packet = Record<string, unknown>;
 interface Checkpoint extends CheckpointParts, AuditCheckpoint {
   total: number;
+  segmentChars?: number;
+  checkedCitations?: boolean;
   segment?: string;
   summaryFailures?: number;
   keyFailures?: number;
@@ -103,8 +105,8 @@ function unitsFor(
   size: number,
   maxChars: number,
   fitsAlone: (unit: Unit) => boolean,
-  linksByUnit: Map<string, Excerpt[]>,
-  crossChecks: Packet[],
+  citationsByUnit: Map<string, { check: CitationCheck; split: boolean }>,
+  crossChecks: CitationCheck[],
 ): Unit[] | null {
   const citations = citedPassages(records, references(page));
   if (!citations) return null;
@@ -159,16 +161,17 @@ function unitsFor(
       }));
       const data = { claims: group, ...(links.length > 1 ? { bindings } : {}) };
       const excerpts = crossSection(passage, group);
-      if (group.length)
-        crossChecks.push({ bindings: bindings.filter((b) => b.claim_indices.length), excerpts });
+      const check = { bindings: bindings.filter((b) => b.claim_indices.length), excerpts };
+      if (group.length) crossChecks.push(check);
       const whole = { key: "U" + (units.length + 1), ...data, evidence: window };
       if (text.length <= size || (text.length <= maxChars && fitsAlone(whole))) {
+        citationsByUnit.set(whole.key, { check, split: false });
         units.push(whole);
         continue;
       }
       const parts = slices(text, size);
       for (const [i, part] of parts.entries()) {
-        linksByUnit.set("U" + (units.length + 1), excerpts);
+        citationsByUnit.set("U" + (units.length + 1), { check, split: true });
         add({
           ...data,
           evidence: {
@@ -271,6 +274,8 @@ export async function reviewSegments(
       : undefined;
   const progress: Checkpoint = {
     fingerprint,
+    checkedCitations: true,
+    ...(kind === "applicability" ? { segmentChars: budget.maxChars } : {}),
     ...(reviewNotes ? { reviewPage: pageHash, reviewNotes } : {}),
     ...(scoped ? { pageScoped: true } : {}),
     ...(prior ? { legacyCounts: prior.counts } : {}),
@@ -285,8 +290,8 @@ export async function reviewSegments(
       : {}),
   };
   const reviews = new ReviewProgress(progress);
-  const linksByUnit = new Map<string, Excerpt[]>();
-  const crossChecks: Packet[] = [];
+  const citationsByUnit = new Map<string, { check: CitationCheck; split: boolean }>();
+  const crossChecks: CitationCheck[] = [];
   const attempts = existing?.attempts ?? 0;
   let calls = 0;
   let sizeInfo: Pick<SegmentResult, "segment" | "input_chars" | "estimated_tokens"> = {};
@@ -340,25 +345,31 @@ export async function reviewSegments(
     group: Unit[],
     phase: "segment" | "coherence",
     index: number,
-    mode: { link?: boolean; restore?: boolean; includeBody?: boolean } = {},
+    mode: { link?: boolean; restore?: boolean; includeBody?: boolean; other?: CitationCheck[] | undefined } = {},
   ) {
     const linked = new Map<Excerpt[], string[]>();
     if (mode.link)
       for (const unit of group) {
-        const excerpts = linksByUnit.get(unit.key);
-        if (excerpts) linked.set(excerpts, [...(linked.get(excerpts) ?? []), unit.key]);
+        const entry = citationsByUnit.get(unit.key);
+        if (!entry?.split) continue;
+        const excerpts = entry.check.excerpts;
+        linked.set(excerpts, [...(linked.get(excerpts) ?? []), unit.key]);
       }
     const related = linked.size ? [...linked].map(([excerpts, keys]) => ({ keys, excerpts })) : undefined;
-    const prefix = (phase === "coherence" ? "F" : related ? "R" : "S") + (index + 1) + "-";
+    const prefix = (phase === "coherence" ? "F" : related || mode.other ? "R" : "S") + (index + 1) + "-";
     const identify = (key: string) =>
-      prefix + sha256(stableJson({ fingerprint: key, group, related })).slice(0, 12);
+      prefix + sha256(stableJson({ fingerprint: key, group, related, other: mode.other })).slice(0, 12);
     const segment = identify(fingerprint);
     // Keep old receipts verbatim. New reviews never receive historical counts or IDs.
     const legacySegment = mode.restore && prior ? identify(prior.fingerprint) : undefined;
     const prompt =
       instructions +
+      (mode.other ? "\nFor claims with several sources, compare the attached passage with other_citations. " +
+        "These exact excerpts belong only to their own references and listed claim indices. " +
+        "Every source is also checked in full. Never infer missing support or count an excerpt as a second source or unit.\n" : "") +
       "\n<review_packet>\n" +
       JSON.stringify({ ...base, phase, segment, units: group, linked_excerpts: related,
+        other_citations: mode.other,
         page_body: mode.includeBody ? page.body : undefined }) +
       "\n</review_packet>";
     const encoded = agentInputPrompt(config, prompt, contract);
@@ -366,6 +377,7 @@ export async function reviewSegments(
     return {
       segment,
       legacySegment,
+      other: mode.other,
       prompt,
       fits,
       chars: encoded.length,
@@ -378,7 +390,7 @@ export async function reviewSegments(
     size,
     budget.maxChars,
     (unit) => encode([unit], "segment", 0).fits,
-    linksByUnit,
+    citationsByUnit,
     crossChecks,
   );
   if (!units?.length) return pending("missing-cited-evidence", 21600, true);
@@ -405,15 +417,20 @@ export async function reviewSegments(
   progress.total = groups.length + 1;
   const plan = groups.map((items, i) => {
     const original = encode(items, "segment", i, { restore: true });
-    const linked = items.some((u) => linksByUnit.has(u.key))
+    const linked = items.some((u) => citationsByUnit.get(u.key)?.split)
       ? encode(items, "segment", i, { link: true, restore: true })
       : undefined;
-    return { original, linked: linked?.fits ? linked : undefined };
+    const local = new Set(items.flatMap(item => citationsByUnit.get(item.key)?.check ?? []));
+    const other = otherCitations(local, crossChecks);
+    const combined = other.length ? encode(items, "segment", i, { link: true, other }) : undefined;
+    // Never make extra groups or displace a required passage to fit hints.
+    const priorLinked = linked?.fits ? linked : undefined;
+    return { original, priorLinked, linked: combined?.fits ? combined : priorLinked };
   });
   if (old && (old.fingerprint === fingerprint || (prior && old.fingerprint === prior.fingerprint))) {
     const ids = new Map<string, number>();
     for (const [i, p] of plan.entries()) {
-      for (const input of [p.original, p.linked]) {
+      for (const input of [p.original, p.priorLinked, p.linked]) {
         if (!input) continue;
         if (old.fingerprint === fingerprint) ids.set(input.segment, i);
         if (input.legacySegment) ids.set(input.legacySegment, i);
@@ -429,6 +446,19 @@ export async function reviewSegments(
         return;
       }
     });
+  }
+  if (existing?.checkOtherCitations && old) {
+    store.setState("maintenance.citations." + kind, String(Date.now()));
+    const next = reviews.next(plan, false);
+    const extra = plan[next]?.linked;
+    if (progress.passed.length + 2 !== progress.total || progress.held.length !== 1 ||
+        !reviews.held(next) || !extra?.other || extra.segment === progress.held[0]!.segment) {
+      // A preview, a new summary, or another copy of the original packet
+      // cannot resolve a gap. Keep all old receipts and the outstanding finding.
+      deferPage(store, kind, page, "needs-evidence", { ...old, checkedCitations: true }, 21600);
+      return { slug: page.slug, completed: old.passed?.length ?? 0, awaiting_evidence: old.held?.length ?? 0,
+        total: old.total ?? progress.total, attempts: 0, complete: false, reason: "needs-evidence", retry_in_seconds: 21600 };
+    }
   }
   // Reject indivisible input before sending unrelated segments. Checking the
   // same page again after a model outage must not spend calls on a known blocker.
@@ -484,14 +514,15 @@ export async function reviewSegments(
     // Scope reviewers can compare a split record with its exact linked
     // passages on the first visit. A held linked check must not immediately
     // repeat the same input. Every original unit is still mandatory.
-    const linked = !final && (kind === "applicability" || reviews.held(i)) ? plan[i]!.linked : undefined;
+    const linked = !final && (kind === "applicability" || reviews.held(i) || plan[i]!.linked?.other)
+      ? plan[i]!.linked : undefined;
     let input = final ? encode(parts, "coherence", i) : linked ?? plan[i]!.original;
     // Later packets often contain only evidence. Repeat a short original
     // page when it fits, including on the final pass. Its complete contents
     // are bound by pageHash. Never split another group to add this context.
     if (input.fits && page.body.length <= 4096 && !parts.some(unit => unit.body) &&
         input.chars + page.body.length < budget.maxChars) {
-      const withBody = encode(parts, final ? "coherence" : "segment", i, { link: !!linked, includeBody: true });
+      const withBody = encode(parts, final ? "coherence" : "segment", i, { link: !!linked, includeBody: true, other: input.other });
       if (withBody.fits) input = withBody;
     }
     sizeInfo = { input_chars: input.chars, estimated_tokens: input.tokens, segment: input.segment };
