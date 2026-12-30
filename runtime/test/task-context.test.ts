@@ -1284,7 +1284,8 @@ test("an idle worker isolates one overdue group finding between scans without re
   assert.equal((await work()).context_index, undefined);
   const db = store.connect();
   try {
-    db.exec("UPDATE maintenance_progress SET updated_at='2020-01-01T00:00:00Z', retry_at='2020-01-01T00:02:00Z' WHERE kind='applicability'");
+    // Legacy checkpoints could persist a millisecond gap between clock reads.
+    db.exec("UPDATE maintenance_progress SET updated_at='2020-01-01T00:00:00Z', retry_at='2020-01-01T00:02:00.002Z' WHERE kind='applicability'");
   } finally { db.close(); }
   const result = (await work()).context_index as { attempted: number; indexed: number };
   assert.deepEqual([result?.attempted, result?.indexed], [1, 1]);

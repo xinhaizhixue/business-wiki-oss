@@ -63934,7 +63934,9 @@ function indexRecovery(store, indexedAt, interval2) {
   const rows = backlog(store, "applicability");
   const failed = interrupted(rows.values(), now);
   const slug = failed ?? (now - last2 >= interval2 && [...rows.values()].find(
-    (row2) => row2.retryAt && ["needs-evidence", "conflict", "review-not-accepted"].includes(row2.reason) && Date.parse(row2.retryAt) - Date.parse(row2.updatedAt) === groupRetrySeconds * 1e3 && now - Date.parse(row2.retryAt) >= interval2
+    (row2) => row2.retryAt && ["needs-evidence", "conflict", "review-not-accepted"].includes(row2.reason) && // Older writers sampled the clock twice. Classify in whole seconds
+    // but always honor the exact stored deadline below.
+    Math.floor((Date.parse(row2.retryAt) - Date.parse(row2.updatedAt)) / 1e3) === groupRetrySeconds && now - Date.parse(row2.retryAt) >= interval2
   )?.slug);
   if (!slug) return;
   const page = store.wikiPage(slug);

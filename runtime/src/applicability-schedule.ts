@@ -48,7 +48,9 @@ export function indexRecovery(store: Store, indexedAt: number, interval: number)
   // failure still has the first opportunity on every recovery turn.
   const slug = failed ?? (now - last >= interval && [...rows.values()].find(row =>
     row.retryAt && ["needs-evidence", "conflict", "review-not-accepted"].includes(row.reason) &&
-    Date.parse(row.retryAt) - Date.parse(row.updatedAt) === groupRetrySeconds * 1000 &&
+    // Older writers sampled the clock twice. Classify in whole seconds
+    // but always honor the exact stored deadline below.
+    Math.floor((Date.parse(row.retryAt) - Date.parse(row.updatedAt)) / 1000) === groupRetrySeconds &&
     now - Date.parse(row.retryAt) >= interval
   )?.slug);
   if (!slug) return;
