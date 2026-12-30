@@ -17,7 +17,7 @@ import {
   bindRepositoryEvidence,
   normalizeAnalysis,
   normalizeProposal,
-  normalizeReview,
+  reviewReader,
   preserveVerifiedClaims,
   protectedExistingClaims,
 } from "./normalization.js";
@@ -36,7 +36,6 @@ import {
   ValidationError,
   reviewObjection,
   validateProposal,
-  validateReview,
   validateWithSchema,
 } from "./validation.js";
 
@@ -414,17 +413,17 @@ export class Pipeline {
         proposal,
         protected_existing_verified_claims: protectedExistingClaims(this.store, proposal),
       };
+      const readReview = reviewReader(this.config);
       const reviewRaw = await this.runAgent(
         "skeptic",
         prompt(this.config, "skeptic", reviewPacket),
         "review.schema.json",
         {
           images,
-          validate: (value) => validateReview(this.config, normalizeReview(value)),
+          validate: readReview,
         },
       );
-      review = normalizeReview(reviewRaw);
-      validateReview(this.config, review);
+      review = readReview(reviewRaw);
       if (reviewObjection(review)) proposal = await this.adjudicate(proposal, review, extractorPacket, images);
     }
     let published: Record<string, unknown>;

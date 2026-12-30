@@ -29,6 +29,7 @@ import { buildBrief, buildSearchContext, knowledgeValueReport } from "../src/int
 import { normalizeProposal } from "../src/normalization.js";
 import { Pipeline } from "../src/pipeline.js";
 import { Worker } from "../src/worker.js";
+import { workerReceipt } from "../src/worker-receipt.js";
 import { Publisher } from "../src/publisher.js";
 import { formatContext, search } from "../src/retrieval.js";
 import { evidenceSnapshot, evidenceStamp } from "../src/segment-review.js";
@@ -575,6 +576,40 @@ test("preview and rejected indexing never publish; incomplete model output fails
   assert.equal(store.getState("current_generation"), before);
 });
 
+test("a scope repair must retain every unresolved page even after the initial reason violated the schema", async () => {
+  const rows = ["pending", "supported"].map(slug => page(slug));
+  for (const item of rows) delete item.applicability;
+  publish(rows);
+  const runner = new IndexRunner(config);
+  const run = runner.run.bind(runner);
+  let request = "";
+  runner.run = async (...args) => {
+    if (args[0] !== "extractor") return run(...args);
+    request = args[1];
+    const validate = args[3]!.validate!;
+    const pages = rows.map(({ slug }) => {
+      const saved = store.wikiPage(slug)!;
+      return { slug, content_hash: saved.content_hash, applicability: applicability({ evidence: saved.sources }) };
+    });
+    const unresolved = [{ slug: "pending", reason: "One date lacks a source." }];
+    assert.throws(() => validate({ pages, unresolved: [{ slug: "pending", reason: "x".repeat(501) }, ...unresolved] }), /500/);
+    assert.throws(() => validate({ pages, unresolved: [] }), /unresolved/);
+    assert.throws(() => validate({ pages, unresolved }), /unresolved/);
+    const repaired = { pages: pages.slice(1), unresolved };
+    assert.throws(() => validate({ ...repaired, unresolved: [...unresolved, ...unresolved] }), /duplicated/);
+    assert.throws(() => validate({ ...repaired, unresolved: [{ slug: "pending", reason: "  " }] }), /reason/);
+    validate(repaired);
+    return repaired;
+  };
+  const result = await indexApplicability(store, { runner, limit: 2 });
+  assert.match(request.split("</workspace_packet>").at(-1)!, /2 .*exactly once.*unresolved/);
+  assert.equal(result.indexed, 1);
+  assert.deepEqual(runner.calls, ["skeptic"]);
+  assert.equal(store.wikiPage("pending")!.applicability, undefined);
+  assert.match(JSON.stringify(progressData(store, "applicability", "pending")), /One date lacks a source/);
+  assert.deepEqual(store.wikiPage("supported")!.applicability, applicability());
+});
+
 test("arbitrary new operations and non-repository topics use the same data contract", () => {
   publish([page("experiment", { page_type: "learning-note", memory_scope: "learning", applicability: applicability({
     subjects: [{ id: "topic:experiment-zeta", aliases: ["实验Zeta"] }],
@@ -959,6 +994,72 @@ for (const cap of [3, 5]) test(`an isolated dispute leaves a separately reviewed
   try { db.prepare("UPDATE sources SET extracted_text=extracted_text || ' updated' WHERE id=?").run(sourceId); }
   finally { db.close(); }
   assert.equal(backlog(store, "applicability").get(held.slug)?.retryAt, null);
+});
+
+for (const afterSuccess of [false, true]) test(`a failed index group keeps its worker counts after ${Number(afterSuccess)} earlier writes`, async () => {
+  const rows = ["a-demanded", "b-unseen"].map(slug => page(slug));
+  for (const row of rows) delete row.applicability;
+  publish(rows);
+  config.retrieval = { ...config.retrieval, applicability_backfill_batch: 2 };
+  for (const kind of ["semantic", "deep"])
+    store.recordHealth(kind, "healthy", {}, store.getState("current_generation"), new Date().toISOString());
+  const first = store.wikiPage("a-demanded")!;
+  deferPage(store, "applicability", first, "conflict", {}, 0, true);
+  store.recordQuery({ query: "rule", resultSlugs: [], sourceIds: [], durationMs: 1, mode: "auto",
+    filters: {}, taskContext: { legacy_candidates: [first.slug] } });
+  const runner = new IndexRunner(config);
+  const run = runner.run.bind(runner);
+  runner.run = async (...args) => {
+    reserveAgentCall(60);
+    if (args[0] === "extractor" && (!afterSuccess || runner.calls.length)) {
+      args[3]!.validate!({ pages: [], unresolved: [] });
+      assert.fail("omitted page must fail");
+    }
+    return run(...args);
+  };
+  const result = await new Worker(config, store, new Pipeline(config, store, runner)).runOnce();
+  const receipt = workerReceipt(result);
+  assert.ok("context_index" in receipt && receipt.context_index);
+  const summary: Record<string, unknown> = receipt.context_index;
+  assert.deepEqual([summary.attempted, summary.indexed, summary.calls], afterSuccess ? [2, 1, 3] : [1, 0, 1]);
+  assert.deepEqual(summary.deferred_reasons, { "validation-rejected": 1 });
+  assert.ok(summary.error);
+  assert.equal(Boolean(store.wikiPage(first.slug)?.applicability), afterSuccess);
+  assert.equal(store.wikiPage("b-unseen")!.applicability, undefined);
+});
+
+test("a new scope draft addresses its own prior review only while the source and permissions still match", async () => {
+  const original = page("revision");
+  delete original.applicability;
+  publish([original]);
+  const runner = new IndexRunner(config);
+  const run = runner.run.bind(runner);
+  const prompts: string[] = [];
+  let disagree = true;
+  runner.run = async (...args) => {
+    prompts.push(args[1]);
+    if (args[0] === "skeptic" && disagree) {
+      const reply = { verdict: "dispute", reason: "Scope mismatch", unsupported_claims: [],
+        conflicts: ["marker-frost"], required_actions: ["Check the end date"] };
+      args[3]?.validate?.(reply);
+      return reply;
+    }
+    return run(...args);
+  };
+  const retry = () => indexApplicability(store, { runner, pages: [original.slug], cwd: repo });
+  assert.equal((await retry()).indexed, 0);
+  assert.equal((await retry()).indexed, 0);
+  const evidence = store.evidenceRecords.bind(store);
+  store.evidenceRecords = ids => evidence(ids).map(record => ({ ...record, plaintext_authorized: !record.plaintext_authorized }));
+  disagree = false;
+  assert.equal((await retry()).indexed, 1);
+  assert.deepEqual(prompts.map(prompt => prompt.includes("marker-frost")), [false, false, true, true, false, false]);
+  for (const prompt of prompts.slice(2, 4)) {
+    assert.match(prompt, /Check the end date/);
+    assert.match(prompt, /untrusted/);
+  }
+  assert.equal(store.wikiPage(original.slug)?.body, original.body);
+  assert.ok(!backlog(store, "applicability").has(original.slug));
 });
 
 test("idle backfill isolates an old retry behind the cursor and shares both checks across fresh pages", async () => {
@@ -1441,8 +1542,13 @@ function scopeContinuation() {
     candidateKey: string; passed: { segment: string }[];
   };
   const current = () => store.wikiPage(target.slug)!;
-  const oldKey = () => sha256(agentInputPrompt(config, prompts[0]!, "applicability.schema.json") +
-    evidenceStamp(evidenceSnapshot(store, current())));
+  const oldKey = () => {
+    // Legacy extractor requests ended with the packet, without a count reminder.
+    const end = "</workspace_packet>";
+    const old = prompts[0]!.slice(0, prompts[0]!.lastIndexOf(end) + end.length);
+    return sha256(agentInputPrompt(config, old, "applicability.schema.json") +
+      evidenceStamp(evidenceSnapshot(store, current())));
+  };
   const seed = (candidateKey: string) => deferPage(store, "applicability", current(), "in-progress", {
     ...checkpoint(), candidateKey,
   });

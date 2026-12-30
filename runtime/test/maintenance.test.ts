@@ -1044,6 +1044,87 @@ test("separate citations for the same claim travel together without borrowing a 
   }
 });
 
+test("a final review can read the middle of a cited range and resume just that review once", async t => {
+  const inner = "a".repeat(1450) + "stage only" + "b".repeat(1550);
+  const { source_id } = await addText(config, store, "OUTSIDE" + inner + "OUTSIDE", "Record", "operation-record");
+  store.finishItems("sources", [source_id]);
+  const entry = page("original-range");
+  entry.claims[0]!.evidence = entry.sources = [{ source_id, locator: "chars:7-" + (7 + inner.length) }];
+  new Publisher(config, store).publish(proposal([entry]), "original");
+  const current = store.wikiPage(entry.slug)!;
+  const finals: ReviewPacket[] = [];
+  const run = () => reviewSegments(new Store(config, { readOnly: false }), segmentRunner((packet, role) => {
+    assert.doesNotMatch(JSON.stringify(packet), /OUTSIDE/);
+    if (packet.phase !== "coherence") return;
+    assert.equal(role, "skeptic");
+    finals.push(packet);
+    return { verdict: "needs_evidence", summary: "Authorization remains unclear" };
+  }), current, "semantic", smallBudget, 4);
+  assert.equal((await run()).reason, "needs-evidence");
+  const scope = finals[0]!.units.at(-1) as Record<string, unknown>;
+  assert.deepEqual(scope.evidence_cross_checks, [{
+    bindings: [{ ref: entry.sources[0], claim_indices: [0] }],
+    excerpts: [{ start: 7, end: 7 + inner.length, text: inner }],
+  }]);
+  const now = Date.now();
+  let clock = now + 7 * 3600_000;
+  t.mock.method(Date, "now", () => clock);
+  const row = () => backlog(store, "semantic").get(entry.slug)!;
+  assert.equal(row().waitingForEvidence, true);
+  // Simulate an older final check that received only short excerpts.
+  const db = store.connect();
+  try {
+    db.exec(`UPDATE maintenance_progress SET progress_json=json_remove(progress_json,'$.checkedFullContext')`);
+  } finally { db.close(); }
+  clock = now;
+  assert.equal(row().waitingForEvidence, true);
+  clock += 7 * 3600_000;
+  assert.equal(row().checkOtherCitations, true);
+  const resumed = await run();
+  assert.equal(resumed.attempts, 1);
+  assert.equal(store.getState("maintenance.citations.semantic"), String(clock));
+  assert.equal(resumed.complete, false);
+  assert.equal(resumed.reason, "needs-evidence");
+  assert.equal(finals.length, 2);
+  assert.match(JSON.stringify(finals[1]), /Authorization remains unclear/);
+  clock += 7 * 3600_000;
+  assert.equal(row().waitingForEvidence, true);
+  assert.deepEqual(store.wikiPage(entry.slug), current);
+});
+
+for (const overBudget of [false, true]) test("legacy final keeps receipts without a call when " +
+  (overBudget ? "complete citations would exceed the budget" : "no new text is available"), async t => {
+  const entry = page("unchanged-range");
+  if (overBudget) {
+    const { source_id } = await addText(config, store, "c".repeat(smallBudget.maxChars + 10), "Record", "operation-record");
+    store.finishItems("sources", [source_id]);
+    entry.claims[0]!.evidence = entry.sources = [{ source_id, locator: "document" }];
+  }
+  new Publisher(config, store).publish(proposal([entry]), "short");
+  const current = store.wikiPage(entry.slug)!;
+  const run = (runner: AgentRunner) => reviewSegments(store, runner, current, "deep", smallBudget, 15);
+  const result1 = await run(segmentRunner(packet => {
+    if (packet.phase !== "coherence") return;
+    assert.doesNotMatch(JSON.stringify(packet), /complete_cited_ranges/);
+    assert.match(JSON.stringify(packet), /evidence_cross_checks/);
+    return { verdict: "needs_evidence" };
+  }));
+  assert.equal(result1.reason, "needs-evidence");
+  const before = progressData(store, "deep", entry.slug);
+  const db = store.connect();
+  try {
+    db.exec(`UPDATE maintenance_progress SET progress_json=json_remove(progress_json,'$.checkedFullContext')`);
+  } finally { db.close(); }
+  const now = Date.now();
+  t.mock.method(Date, "now", () => now + 7 * 3600_000);
+  assert.equal(backlog(store, "deep").get(entry.slug)!.checkOtherCitations, true);
+  const result = await run(segmentRunner(() => assert.fail("no new text to review")));
+  assert.equal(result.attempts, 0);
+  assert.ok(!store.getState("maintenance.citations.deep"));
+  assert.equal(result.complete, false);
+  assert.deepEqual(progressData(store, "deep", entry.slug), before);
+});
+
 test("cross-section excerpts stay inside one authorized observation, even across surrogate pairs", () => {
   const inner =
     "a".repeat(319) +

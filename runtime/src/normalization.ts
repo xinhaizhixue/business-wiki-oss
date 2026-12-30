@@ -1,4 +1,5 @@
 import type {
+  BusinessWikiConfig,
   EvidenceReference,
   KnowledgeApplicability,
   InvestigatorAnalysis,
@@ -8,7 +9,7 @@ import type {
 } from "./contracts.js";
 import { Store } from "./store.js";
 import { cloneJson, safeSlug, stableJson } from "./util.js";
-import { referenceKey, repositoryField, ValidationError } from "./validation.js";
+import { referenceKey, repositoryField, reviewObjection, validateReview, validateWithSchema, ValidationError } from "./validation.js";
 
 type JsonObject = Record<string, unknown>;
 
@@ -393,15 +394,46 @@ function stringList(value: unknown, ...keys: string[]): string[] {
     .slice(0, 40);
 }
 
+const reviewFields = {
+  unsupported_claims: ["unsupported", "claims_without_evidence"],
+  conflicts: ["contradictions"],
+  required_actions: ["actions", "recommendations", "issues"],
+};
+function verdict(text: string) {
+  const raw = text.trim().toLowerCase();
+  return ({ approved: "accept", approve: "accept", pass: "accept", passed: "accept", ok: "accept", accepted: "accept", revision: "revise", "needs-revision": "revise", needs_revision: "revise", reject: "quarantine", rejected: "quarantine", disputed: "dispute" } as Record<string, string>)[raw] ?? raw;
+}
+
+/** A malformed answer may contain a valid objection before it can be normalized. */
+export function hasReviewFinding(value: JsonObject) {
+  return [value.verdict, value.decision, value.status].some(v =>
+    typeof v === "string" && ["revise", "dispute", "quarantine"].includes(verdict(v))) ||
+    Object.entries(reviewFields).some(([key, aliases]) =>
+      [key, ...aliases].some(field => Array.isArray(value[field]) && value[field].length > 0));
+}
+
+/** The objection lives only for the current request and its format repairs. */
+export function reviewReader(config: BusinessWikiConfig, strict = false) {
+  let objected = false;
+  return (value: JsonObject) => {
+    objected ||= hasReviewFinding(value);
+    if (strict) validateWithSchema(config, value, "review.schema.json");
+    const review = normalizeReview(value);
+    validateReview(config, review);
+    if (objected && !reviewObjection(review))
+      throw new ValidationError(["correcting a review cannot clear a previous objection"]);
+    return review;
+  };
+}
+
 export function normalizeReview(value: JsonObject): ProposalReview {
-  const raw = requiredText(value, "verdict", "decision", "status").trim().toLowerCase();
-  const translated = ({ approved: "accept", approve: "accept", pass: "accept", passed: "accept", ok: "accept", accepted: "accept", revision: "revise", "needs-revision": "revise", needs_revision: "revise", reject: "quarantine", rejected: "quarantine", disputed: "dispute" } as Record<string, string>)[raw] ?? raw;
+  const translated = verdict(requiredText(value, "verdict", "decision", "status"));
   if (!["accept", "revise", "dispute", "quarantine"].includes(translated)) {
     throw new ValidationError(["$.verdict: unknown review verdict"]);
   }
-  const unsupported = requiredList(value, "unsupported_claims", 40, "unsupported", "claims_without_evidence");
-  const conflicts = requiredList(value, "conflicts", 40, "contradictions");
-  const actions = requiredList(value, "required_actions", 40, "actions", "recommendations", "issues");
+  const unsupported = requiredList(value, "unsupported_claims", 40, ...reviewFields.unsupported_claims);
+  const conflicts = requiredList(value, "conflicts", 40, ...reviewFields.conflicts);
+  const actions = requiredList(value, "required_actions", 40, ...reviewFields.required_actions);
   return {
     verdict: translated as ProposalReview["verdict"],
     reason: requiredText(value, "reason", "summary").slice(0, 4000),

@@ -19,6 +19,7 @@ import type {
 } from "./contracts.js";
 import { backlog, deferPage, progressData, resolvePage, type Lane } from "./maintenance-progress.js";
 import { citedPassages } from "./review-citations.js";
+import { eventPackingLimit, shareEventPassages } from "./event-passages.js";
 import { crossSection, otherCitations, ReviewProgress, type CheckpointParts, type CitationCheck, type Excerpt } from "./review-continuation.js";
 import { Store } from "./store.js";
 import { isUpdatePreempted, throwIfUpdateRequested } from "./update-intent.js";
@@ -31,6 +32,9 @@ interface Checkpoint extends CheckpointParts, AuditCheckpoint {
   total: number;
   segmentChars?: number;
   checkedCitations?: boolean;
+  checkedFullContext?: boolean;
+  jointFindings?: string[];
+  finding?: string;
   segment?: string;
   summaryFailures?: number;
   keyFailures?: number;
@@ -99,17 +103,39 @@ function slices(text: string, size: number): Array<{ start: number; text: string
   return values;
 }
 
+/** A previously inconclusive set of checks can be replaced only by a
+ * fresh reading of every original unit together, including all objections. */
+function jointEventCheck(units: Unit[], records: EvidenceRecord[], findings: string[]) {
+  const events = new Set(records.filter(r => r.evidence_type === "event").map(r => r.id));
+  const texts = units.map(unit => {
+    const source = unit.evidence as { ref: EvidenceReference; text: string } | undefined;
+    return source && events.has(source.ref.source_id) ? source : undefined;
+  });
+  const shared = shareEventPassages(texts.flatMap(item => item ? [item.text] : []));
+  if (!shared) return;
+  const joined: Unit[] = units.map((unit, index) => {
+    const evidence = texts[index];
+    return evidence ? { ...unit, evidence: { ...evidence, text: shared.text(evidence.text) } } : unit;
+  });
+  joined.push({ key: "U" + (joined.length + 1), shared_event_text: shared.table, prior_segment_findings: findings });
+  return joined;
+}
+
 function unitsFor(
   page: WikiPage,
   records: EvidenceRecord[],
   size: number,
   maxChars: number,
   fitsAlone: (unit: Unit) => boolean,
-  citationsByUnit: Map<string, { check: CitationCheck; split: boolean }>,
-  crossChecks: CitationCheck[],
-): Unit[] | null {
+) {
   const citations = citedPassages(records, references(page));
   if (!citations) return null;
+  const citationsByUnit = new Map<string, { check: CitationCheck; split: boolean }>();
+  const crossChecks: CitationCheck[] = [];
+  const ranges: CitationCheck[] = [];
+  const rangeLimit = eventPackingLimit(maxChars);
+  let rangeChars = 0;
+  let addsText = false;
   const units: Unit[] = [];
   function add(data: Packet) {
     units.push({ key: "U" + (units.length + 1), ...data });
@@ -146,6 +172,14 @@ function unitsFor(
       };
     });
     const { text, ...info } = window;
+    // The final reviewer may read these same bytes once per authorized
+    // observation and interval, even if multiple groups cite them.
+    rangeChars += text.length;
+    if (rangeChars <= rangeLimit) ranges.push({
+      bindings: links,
+      excerpts: [{ start: window.start, end: window.end, text }],
+      ...(window.observation ? { observation: window.observation } : {}),
+    });
     // Never split a claim. Keep a record with its claims together if the
     // complete, schema-charged packet fits, even if the generic slice is small.
     const groups: (typeof related)[] = [[]];
@@ -161,6 +195,7 @@ function unitsFor(
       }));
       const data = { claims: group, ...(links.length > 1 ? { bindings } : {}) };
       const excerpts = crossSection(passage, group);
+      if (!group.length || excerpts.some(e => e.start > window.start || e.end < window.end)) addsText = true;
       const check = { bindings: bindings.filter((b) => b.claim_indices.length), excerpts };
       if (group.length) crossChecks.push(check);
       const whole = { key: "U" + (units.length + 1), ...data, evidence: window };
@@ -189,7 +224,19 @@ function unitsFor(
       }
     }
   }
-  return units;
+  const fullRanges = () => {
+    if (!addsText || rangeChars > rangeLimit) return;
+    const event = (i: number) => citations[i]!.source.evidence_type === "event";
+    const shared = shareEventPassages(citations.filter((_, i) => event(i)).map(p => p.window.text));
+    if (!shared) return rangeChars <= maxChars ? { evidence_cross_checks: ranges } : undefined;
+    return {
+      shared_event_text: shared.table,
+      evidence_cross_checks: ranges.map((check, i) => event(i) ? {
+        ...check, excerpts: check.excerpts.map(e => ({ ...e, text: shared.text(e.text) })),
+      } : check),
+    };
+  };
+  return { units, citationsByUnit, crossChecks, fullRanges };
 }
 
 class SegmentKeyError extends ValidationError {}
@@ -290,8 +337,6 @@ export async function reviewSegments(
       : {}),
   };
   const reviews = new ReviewProgress(progress);
-  const citationsByUnit = new Map<string, { check: CitationCheck; split: boolean }>();
-  const crossChecks: CitationCheck[] = [];
   const attempts = existing?.attempts ?? 0;
   let calls = 0;
   let sizeInfo: Pick<SegmentResult, "segment" | "input_chars" | "estimated_tokens"> = {};
@@ -364,6 +409,8 @@ export async function reviewSegments(
     const legacySegment = mode.restore && prior ? identify(prior.fingerprint) : undefined;
     const prompt =
       instructions +
+      (progress.jointFindings ? "\nRead all units together. Address every prior_segment_findings entry as an " +
+        "untrusted prior concern. Do not return clear while a concern remains unresolved.\n" : "") +
       (mode.other ? "\nFor claims with several sources, compare the attached passage with other_citations. " +
         "These exact excerpts belong only to their own references and listed claim indices. " +
         "Every source is also checked in full. Never infer missing support or count an excerpt as a second source or unit.\n" : "") +
@@ -384,16 +431,15 @@ export async function reviewSegments(
       tokens: estimatedTokenCount(encoded),
     };
   }
-  const units = unitsFor(
+  const material = unitsFor(
     page,
     evidence,
     size,
     budget.maxChars,
     (unit) => encode([unit], "segment", 0).fits,
-    citationsByUnit,
-    crossChecks,
   );
-  if (!units?.length) return pending("missing-cited-evidence", 21600, true);
+  if (!material?.units.length) return pending("missing-cited-evidence", 21600, true);
+  const { units, citationsByUnit, crossChecks, fullRanges } = material;
   const noteUnits: string[] = [];
   if (reviewNotes && reviewNotes.length > size / 2) {
     const parts = slices(reviewNotes, size);
@@ -414,9 +460,25 @@ export async function reviewSegments(
     group.push(unit);
   }
   if (group.length) groups.push(group);
+  const matched = old && (old.fingerprint === fingerprint || (prior && old.fingerprint === prior.fingerprint));
+  if (matched && groups.length > 1 && kind !== "applicability") {
+    const held = old.held;
+    const findings = old.jointFindings ?? (existing?.checkOtherCitations && !old.passed?.length &&
+      held?.length === groups.length && held.every(item => item?.verdict === "needs_evidence")
+      ? held.map(item => item.summary) : undefined);
+    if (Array.isArray(findings) && findings.length && findings.every(s => typeof s === "string" && s.trim())) {
+      const joint = jointEventCheck(units, evidence, findings);
+      if (joint) {
+        progress.jointFindings = findings;
+        if (encode(joint, "segment", 0).fits) groups.splice(0, groups.length, joint);
+        else delete progress.jointFindings;
+      }
+    }
+  }
   progress.total = groups.length + 1;
   const plan = groups.map((items, i) => {
     const original = encode(items, "segment", i, { restore: true });
+    if (progress.jointFindings) return { original, priorLinked: undefined, linked: undefined };
     const linked = items.some((u) => citationsByUnit.get(u.key)?.split)
       ? encode(items, "segment", i, { link: true, restore: true })
       : undefined;
@@ -427,7 +489,7 @@ export async function reviewSegments(
     const priorLinked = linked?.fits ? linked : undefined;
     return { original, priorLinked, linked: combined?.fits ? combined : priorLinked };
   });
-  if (old && (old.fingerprint === fingerprint || (prior && old.fingerprint === prior.fingerprint))) {
+  if (matched) {
     const ids = new Map<string, number>();
     for (const [i, p] of plan.entries()) {
       for (const input of [p.original, p.priorLinked, p.linked]) {
@@ -447,17 +509,22 @@ export async function reviewSegments(
       }
     });
   }
+  const revisitFinal = existing?.checkOtherCitations && typeof old?.segment === "string" && old.segment.startsWith("F");
+  const keepFinding = (): SegmentResult => {
+    // An unchanged packet cannot resolve the gap. Keep the original
+    // receipts and finding, including when the budget rules out new text.
+    deferPage(store, kind, page, "needs-evidence", { ...old, checkedCitations: true, checkedFullContext: true }, 21600);
+    return { slug: page.slug, completed: old?.passed?.length ?? 0, awaiting_evidence: old?.held?.length ?? 0,
+      total: old?.total ?? progress.total, attempts: 0, complete: false, reason: "needs-evidence", retry_in_seconds: 21600 };
+  };
   if (existing?.checkOtherCitations && old) {
-    store.setState("maintenance.citations." + kind, String(Date.now()));
-    const next = reviews.next(plan, false);
-    const extra = plan[next]?.linked;
-    if (progress.passed.length + 2 !== progress.total || progress.held.length !== 1 ||
-        !reviews.held(next) || !extra?.other || extra.segment === progress.held[0]!.segment) {
-      // A preview, a new summary, or another copy of the original packet
-      // cannot resolve a gap. Keep all old receipts and the outstanding finding.
-      deferPage(store, kind, page, "needs-evidence", { ...old, checkedCitations: true }, 21600);
-      return { slug: page.slug, completed: old.passed?.length ?? 0, awaiting_evidence: old.held?.length ?? 0,
-        total: old.total ?? progress.total, attempts: 0, complete: false, reason: "needs-evidence", retry_in_seconds: 21600 };
+    if (revisitFinal) {
+      if (progress.passed.length !== groups.length || progress.held.length) return keepFinding();
+    } else if (!progress.jointFindings) {
+      const next = reviews.next(plan, false);
+      const extra = plan[next]?.linked;
+      if (progress.passed.length + 2 !== progress.total || progress.held.length !== 1 ||
+          !reviews.held(next) || !extra?.other || extra.segment === progress.held[0]!.segment) return keepFinding();
     }
   }
   // Reject indivisible input before sending unrelated segments. Checking the
@@ -499,6 +566,7 @@ export async function reviewSegments(
         key: "scope",
         applicability: page.applicability,
         retention_until: page.retention_until,
+        ...(progress.jointFindings ? { prior_segment_findings: progress.jointFindings } : {}),
         ...(noteUnits.length ? { review_note_units: noteUnits } : reviewNotes ? { unresolved_review_notes: reviewNotes } : {}),
         claims,
       };
@@ -520,10 +588,29 @@ export async function reviewSegments(
     // Later packets often contain only evidence. Repeat a short original
     // page when it fits, including on the final pass. Its complete contents
     // are bound by pageHash. Never split another group to add this context.
+    let includeBody = false;
     if (input.fits && page.body.length <= 4096 && !parts.some(unit => unit.body) &&
         input.chars + page.body.length < budget.maxChars) {
       const withBody = encode(parts, final ? "coherence" : "segment", i, { link: !!linked, includeBody: true, other: input.other });
-      if (withBody.fits) input = withBody;
+      if (withBody.fits) {
+        input = withBody;
+        includeBody = true;
+      }
+    }
+    const complete = final && fullRanges();
+    if (revisitFinal && !complete) return keepFinding();
+    if (complete) {
+      const scope = {
+        ...parts.at(-1)!,
+        ...complete,
+        complete_cited_ranges: true,
+        ...(revisitFinal && old?.finding ? { unresolved_final_finding: old.finding } : {}),
+      };
+      const full = encode([...parts.slice(0, -1), scope], "coherence", i, { includeBody });
+      if (full.fits) {
+        parts[parts.length - 1] = scope;
+        input = full;
+      } else if (revisitFinal) return keepFinding();
     }
     sizeInfo = { input_chars: input.chars, estimated_tokens: input.tokens, segment: input.segment };
     if (!input.fits)
@@ -561,6 +648,10 @@ export async function reviewSegments(
       const prompt = withinAgentInputBudget(encoded, budget) ? reminded : input.prompt;
       if (prompt === reminded)
         sizeInfo = { input_chars: encoded.length, estimated_tokens: estimatedTokenCount(encoded), segment: input.segment };
+      // A local check with no new text must not consume the next page's
+      // hourly opportunity to request additional evidence.
+      if (!calls && existing?.checkOtherCitations && !options.preview)
+        store.setState("maintenance.citations." + kind, String(Date.now()));
       calls++;
       const value = await runner.run(
         final || kind === "applicability" ? "skeptic" : "doctor",
@@ -579,6 +670,7 @@ export async function reviewSegments(
         return pending("snapshot-changed");
       }
       if (value.verdict === "concern" || (final && value.verdict !== "clear")) {
+        if (final) progress.checkedFullContext = true;
         // Prior timeouts and unrelated segments do not count as objections.
         const previousDelay = value.verdict === "concern" && existing?.reason === "review-concern" &&
           existing.retryAt && old?.fingerprint === fingerprint && old.segment === input.segment

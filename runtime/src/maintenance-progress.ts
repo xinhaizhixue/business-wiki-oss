@@ -51,20 +51,29 @@ export function backlog(store: Store, kind: Lane): Map<string, Omit<Progress, "d
             AND NOT EXISTS(SELECT 1 FROM sources s WHERE s.id=e.source_id)
             AND NOT EXISTS(SELECT 1 FROM events v WHERE v.id=e.source_id)))`)
       .all(kind).map(row => [String(row.slug), Boolean(row.wait_for_change)])) : new Map<string, boolean>();
-    // A previous planner may have separated two sources for one claim.
-    // Offer one near-complete page per lane per hour, after its cooldown.
+    // Older plans separated sources for a claim or showed the final
+    // reviewer only excerpts. Share one opportunity per lane per hour.
     // The planner must prove it can supply additional material before a call.
     const now = Date.now();
     const last = waiting.size && Number(store.getState("maintenance.citations." + kind));
     const revisit = waiting.size && now - last >= 3_600_000 ? db.prepare(`
       SELECT m.slug FROM maintenance_progress m JOIN pages p ON p.slug=m.slug AND p.content_hash=m.page_hash
       WHERE m.kind=? AND m.reason='needs-evidence' AND m.retry_at<=? AND json_valid(m.progress_json)
-        AND json_extract(m.progress_json,'$.checkedCitations') IS NULL
-        AND json_array_length(m.progress_json,'$.held')=1
-        AND json_array_length(m.progress_json,'$.passed')>0
-        AND json_array_length(m.progress_json,'$.passed')+2=json_extract(m.progress_json,'$.total')
-        AND EXISTS(SELECT 1 FROM claims c WHERE c.page_slug=m.slug AND c.superseded_at IS NULL
-          AND json_valid(c.evidence_json) AND json_array_length(c.evidence_json)>1)
+        AND ((json_extract(m.progress_json,'$.checkedCitations') IS NULL
+          AND json_array_length(m.progress_json,'$.passed')>0
+          AND json_array_length(m.progress_json,'$.held')=1
+          AND json_array_length(m.progress_json,'$.passed')+2=json_extract(m.progress_json,'$.total')
+          AND EXISTS(SELECT 1 FROM claims c WHERE c.page_slug=m.slug AND c.superseded_at IS NULL
+            AND json_valid(c.evidence_json) AND json_array_length(c.evidence_json)>1))
+        OR (m.kind IN ('semantic','deep') AND json_extract(m.progress_json,'$.checkedFullContext') IS NULL
+          AND json_array_length(m.progress_json,'$.passed')=0 AND json_array_length(m.progress_json,'$.held')>1
+          AND json_array_length(m.progress_json,'$.held')+1=json_extract(m.progress_json,'$.total')
+          AND EXISTS(SELECT 1 FROM page_evidence e WHERE e.slug=m.slug AND e.source_id GLOB 'evt-*' LIMIT 1 OFFSET 1))
+        OR (m.kind IN ('semantic','deep') AND json_extract(m.progress_json,'$.segment') GLOB 'F[0-9]*'
+          AND json_array_length(m.progress_json,'$.passed')>0
+          AND json_extract(m.progress_json,'$.checkedFullContext') IS NULL
+          AND json_array_length(m.progress_json,'$.held')=0
+          AND json_array_length(m.progress_json,'$.passed')+1=json_extract(m.progress_json,'$.total')))
       ORDER BY m.updated_at,m.slug LIMIT 1`).get(kind, new Date(now).toISOString())?.slug : undefined;
     const rows = db
       .prepare(

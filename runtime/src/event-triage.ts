@@ -4,12 +4,12 @@ import { randomUUID } from "node:crypto";
 import { AgentRunner } from "./agent.js";
 import { requireAgentCalls } from "./agent-budget.js";
 import { agentInputPrompt } from "./agent-output.js";
-import { normalizeReview } from "./normalization.js";
+import { reviewReader } from "./normalization.js";
 import { Store } from "./store.js";
 import { estimatedTokenCount, redactText, sha256, stableJson, utcNow } from "./util.js";
 import { Pipeline } from "./pipeline.js";
 import { eventCompileBatchLimit } from "./event-coverage.js";
-import { reviewObjection, validateReview, validateWithSchema, ValidationError } from "./validation.js";
+import { reviewObjection, validateWithSchema, ValidationError } from "./validation.js";
 
 type ObjectValue = Record<string, unknown>;
 export interface TriageRow { id: string; event_type: string; session_id: string | null; cwd: string; payload_json: string; created_at: string; priority: number }
@@ -158,9 +158,9 @@ export async function triageQueuedEvents(store: Store, options: { limit?: number
   validate(result);
   const reviewMessage = `${reviewInstructions}\n\n<event_packet>\n${stableJson(packet)}\n</event_packet>\n<proposed_classification>\n${stableJson(result)}\n</proposed_classification>`;
   if (agentInputPrompt(store.config, reviewMessage, "review.schema.json").length > maxChars) throw new Error("complete triage review exceeds its deterministic budget; no events changed");
-  const checkReview = (value: ObjectValue): void => { validateWithSchema(store.config, value, "review.schema.json"); validateReview(store.config, normalizeReview(value)); };
-  const rawReview = await runner.run("skeptic", reviewMessage, "review.schema.json", { sensitive: true, validate: checkReview, inputBudget: { maxChars } }); checkReview(rawReview);
-  const review = normalizeReview(rawReview); validateReview(store.config, review);
+  const readReview = reviewReader(store.config, true);
+  const rawReview = await runner.run("skeptic", reviewMessage, "review.schema.json", { sensitive: true, validate: readReview, inputBudget: { maxChars } });
+  const review = readReview(rawReview);
   const decisions = result.decisions as Decision[];
   const noopGroups = new Set(reviewObjection(review) ? [] : decisions.filter(item => item.decision === "no_durable_change").map(item => item.group_id));
   const noops = new Set(groups.filter(group => noopGroups.has(group.group_id)).flatMap(group =>

@@ -11,6 +11,7 @@ import { loadConfig } from "../src/config.js";
 import type { BusinessWikiConfig } from "../src/contracts.js";
 import { addText } from "../src/ingest.js";
 import { Pipeline } from "../src/pipeline.js";
+import { scopeReviewer } from "../src/scope-review.js";
 import { Store } from "../src/store.js";
 import { normalizeAnalysis, normalizeProposal, normalizeReview } from "../src/normalization.js";
 import { providerFailureCategory, queueFailureCategory } from "../src/retry-policy.js";
@@ -184,6 +185,35 @@ test("raw response feedback respects the same total budget and never truncates t
 test("failed response text is available to the retry but excluded from error serialization", () => {
   const raw='PRIVATE_UNTRUSTED_RESPONSE_BODY';const error=new AgentOutputSyntaxError(raw,'invalid syntax');
   assert.equal(error.untrustedResponse,raw);assert.ok(!JSON.stringify(error).includes(raw));assert.ok(!String(error).includes(raw));
+});
+
+test("repairing a malformed single review cannot erase an objection or transfer it across requests", () => {
+  const accepted = { verdict: "accept", reason: "Supported.", unsupported_claims: [], conflicts: [], required_actions: [] };
+  for (const concern of [{ verdict: "revise" }, { conflicts: ["Dates disagree"] }, { required_actions: ["Check the exception"] }]) {
+    const { read } = scopeReviewer(config, ["only"]);
+    const blocked = { ...accepted, ...concern };
+    assert.throws(() => read({ ...blocked, reason: "" }));
+    assert.throws(() => read(accepted), /cannot clear a previous objection/);
+    assert.deepEqual(read(blocked).decisions.get("only"), blocked);
+    assert.deepEqual(scopeReviewer(config, ["only"]).read(accepted).decisions.get("only"), accepted);
+  }
+});
+
+test("scope correction explains a collision and a long reason together within the same budget", () => {
+  const original = "original signed packet";
+  const invalid = { pages: [{ slug: "sample" }], unresolved: [
+    { slug: "sample", reason: "🌲".repeat(510) }, { slug: "sample", reason: "Date also missing" },
+  ] };
+  const error = new ValidationError(["$.unresolved.0.reason: must NOT have more than 500 characters"]);
+  const repair = (maxChars: number) => validationFeedbackPrompt(original, error, invalid, { maxChars }, "applicability.schema.json");
+  for (const budget of [1200, 5000]) {
+    const text = repair(budget)!;
+    assert.ok(text.startsWith(original) && text.length <= budget);
+    assert.match(text, /510 characters/);
+    assert.match(text, /unresolved.*exactly once.*pages/);
+    assert.match(text, /every blocker/);
+  }
+  assert.equal(repair(original.length), null);
 });
 
 test("the final contract follows untrusted role prompts and enumerates every required nested key", () => {

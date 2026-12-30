@@ -6,18 +6,19 @@ import { auditTurn, ordinaryTurn, readAuditCursor } from "./audit-queue.js";
 import { AgentBudgetExhausted } from "./agent-budget.js";
 import { backlog, deferPage, progressData, progressSummary, readyForReview, resolvePage } from "./maintenance-progress.js";
 import { citationWindow, passageExcerpt } from "./review-citations.js";
+import { eventPackingLimit } from "./event-passages.js";
 import { references, reviewSegments } from "./segment-review.js";
 import { AgentInvocationFailure, AgentRunner, invalidAgentOutput } from "./agent.js";
 import { auditReviewPrompt } from "./audit-prompt.js";
 import { AgentInputBudgetExceeded, agentInputPrompt } from "./agent-output.js";
 import { aliasCompilerPrompt, runWithEvidenceAliases } from "./evidence-aliases.js";
 import type { BusinessWikiConfig, ProposalReview, WikiPage, WikiProposal } from "./contracts.js";
-import { bindRepositoryEvidence, normalizeProposal, normalizeReview, preserveVerifiedClaims } from "./normalization.js";
+import { bindRepositoryEvidence, normalizeProposal, preserveVerifiedClaims, reviewReader } from "./normalization.js";
 import { Pipeline } from "./pipeline.js";
 import { Publisher } from "./publisher.js";
 import { Store } from "./store.js";
 import { estimatedTokenCount, redactText, sha256, stableJson, utcNow } from "./util.js";
-import { reviewObjection, validateProposal, validateReview, ValidationError } from "./validation.js";
+import { reviewObjection, validateProposal, ValidationError } from "./validation.js";
 import { isUpdatePreempted } from "./update-intent.js";
 
 type JsonObject = Record<string, unknown>;
@@ -270,7 +271,8 @@ export class Doctor {
         if (full.has(record.id)) return record.text.length;
         return range && range.end > visible ? range.end - range.start : Math.min(visible, record.text.length);
       };
-      const tooLarge = records.reduce((n, record) => n + size(record), 0) > limits.chars;
+      const rawLimit = records.some(record => record.evidence_type === "event") ? eventPackingLimit(limits.chars) : limits.chars;
+      const tooLarge = records.reduce((n, record) => n + size(record), 0) > rawLimit;
       evidence = records.map(record => {
         const range = intervals.get(record.id);
         const exact = !tooLarge && !full.has(record.id) && range && range.end > visible ? range : undefined;
@@ -355,13 +357,13 @@ export class Doctor {
         const reviewPrompt = auditReviewPrompt(this.config, reviewPacket, `${kind} review`, budget,
           (value) => prompt(this.config, "skeptic", value),
           (info) => { inputBudget.review = info; });
+        const readReview = reviewReader(this.config);
         const reviewRaw = await runWithEvidenceAliases(this.runner, "skeptic", reviewPrompt, "review.schema.json", {
-          validate: (value) => validateReview(this.config, normalizeReview(value)),
+          validate: readReview,
           fresh: this.fresh,
           inputBudget: budget,
         });
-        review = normalizeReview(reviewRaw);
-        validateReview(this.config, review);
+        review = readReview(reviewRaw);
         if (reviewObjection(review)) {
           this.attempt.phase = "adjudication";
           proposal = await new Pipeline(this.config, this.store, this.runner).adjudicate(proposal, review, reviewPacket, [], {
