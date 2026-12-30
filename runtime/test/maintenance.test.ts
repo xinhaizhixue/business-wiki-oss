@@ -49,6 +49,28 @@ test("inherited applicability restores its exact existing source without inventi
   assert.throws(() => validateProposal(config, store, retained), /exactly match a page source/);
 });
 
+test("restoring a verified claim keeps a separately bound scope locator on the same source", () => {
+  const previous = page("two-passages");
+  previous.claims[0]!.status = "verified";
+  new Publisher(config, store).publish(proposal([previous]), "fixture");
+  const changed = page(previous.slug);
+  const scope = { source_id: source, locator: "chars:60-100" };
+  changed.sources = [scope];
+  changed.claims[0]!.evidence = [scope];
+  changed.applicability = { version: 1, required: true, subjects: [{ id: "topic:gate", aliases: [] }], actions: [], excluded_actions: [], excluded_subjects: [],
+    environments: [], conditions: [], requires: [], supersedes: [], conflicts: [], evidence: [scope] };
+  const draft = normalizeProposal(proposal([changed]) as unknown as Record<string, unknown>);
+  const retained = preserveVerifiedClaims(store, draft);
+  const candidate = retained.pages[0]!;
+  assert.deepEqual(candidate.claims, previous.claims);
+  validateProposal(config, store, retained);
+  assert.deepEqual(candidate.sources, [scope]);
+  assert.deepEqual(candidate.applicability, changed.applicability);
+  assert.deepEqual(preserveVerifiedClaims(store, retained), retained);
+  candidate.applicability!.evidence[0]!.locator = "chars:90-108";
+  assert.throws(() => validateProposal(config, store, retained), /exactly match a page source/);
+});
+
 test("normalization coalesces only duplicate claims with identical status, confidence and evidence", () => {
   const p = page("duplicate"); p.claims.push(structuredClone(p.claims[0]!));
   const same = normalizeProposal(proposal([p]) as unknown as Record<string, unknown>);

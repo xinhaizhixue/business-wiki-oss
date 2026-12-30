@@ -49,6 +49,8 @@ business-wiki-oss feedback --query-id "$QUERY_ID" --rating useful
 
 `SLUG`, `QUERY_ID` and `SOURCE_ID` are taken from the corresponding result. For a query without a retrieval trace use `--no-record`. To diagnose a bad answer, use `--rating incorrect --note "..."`. Feedback records an observation. Choose `partial` for a limited benefit, `unhelpful` for no help, `misled` for a wrong action, `unknown` for an unresolved result or `outdated` for expired guidance. In `value --days 7` the latest explicit feedback takes priority. Automatic help requires both adoption and evidence of the outcome. Opening a page alone leaves the result unknown.
 
+When you know the page name, search for the full title on its own. If the title uniquely identifies a provisional page or a page outside the inferred topic, look for a caution after the leading result. Check the cited scope before using it. Pass `--subject` to select a known topic explicitly.
+
 ### Correct a claim
 
 Open the page in the dashboard, check the library and select the claim. In the CLI, get `content_hash` from `context page` and pass it as `HASH`. Use a one-based number for a claim or omit `--claim` for the whole page.

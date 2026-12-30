@@ -12,6 +12,7 @@ export interface Progress<T = Record<string, unknown>> {
   attempts: number;
   waitingForEvidence?: boolean;
   priorityReview?: boolean;
+  unseenSegments?: boolean;
   checkOtherCitations?: boolean;
   data: T;
 }
@@ -90,7 +91,13 @@ export function backlog(store: Store, kind: Lane): Map<string, Omit<Progress, "d
             OR (json_array_length(m.progress_json,'$.passed')>0 AND
               json_array_length(m.progress_json,'$.passed')+1=json_extract(m.progress_json,'$.total')
               AND coalesce(json_array_length(m.progress_json,'$.held'),0)=0)
-          END priority_review
+          END priority_review,
+          CASE WHEN m.kind!='applicability' AND m.reason='needs-evidence' AND m.retry_at IS NULL
+            AND p.content_hash=m.page_hash AND json_valid(m.progress_json) THEN
+              json_array_length(m.progress_json,'$.held')>0 AND
+              json_array_length(m.progress_json,'$.held')+json_array_length(m.progress_json,'$.passed')+1
+                < json_extract(m.progress_json,'$.total')
+          END unseen_segments
          FROM maintenance_progress m LEFT JOIN pages p ON p.slug=m.slug
          WHERE m.kind=? ORDER BY m.updated_at,m.first_at,m.slug`,
       )
@@ -107,6 +114,7 @@ export function backlog(store: Store, kind: Lane): Map<string, Omit<Progress, "d
           ...((r.reason === "needs-evidence" || r.reason === "missing-cited-evidence" || r.confirmed_concern === 1) && waiting.get(String(r.slug))
             ? r.slug === revisit ? { checkOtherCitations: true } : { waitingForEvidence: true } : {}),
           ...(r.priority_review === 1 ? { priorityReview: true } : {}),
+          ...(r.unseen_segments === 1 ? { unseenSegments: true } : {}),
           attempts: Number(r.attempts),
           reason: String(r.reason),
         },

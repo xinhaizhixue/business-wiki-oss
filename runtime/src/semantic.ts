@@ -343,7 +343,7 @@ export function pageCandidates(
 
 export function mmrSelect(
   candidates: PageRecord[], vectors: Map<string, Float32Array>, queryScores: Map<string, number>,
-  limit: number, diversity: number, penalty = 1, priority?: ReadonlyMap<string, number>,
+  limit: number, diversity: number, penalty = 1, priority?: ReadonlyMap<string, number>, afterFirst?: string,
 ): PageRecord[] {
   const selected: PageRecord[] = [];
   const maxOverlap = new Map<string, number>();
@@ -359,7 +359,7 @@ export function mmrSelect(
       const redundancy = Math.max(maxOverlap.get(page.slug) ?? 0, priorVector && vector ? cosine(vector, priorVector) : 0);
       maxOverlap.set(page.slug, redundancy);
       const score = (queryScores.get(page.slug) ?? page.score) * (1 - diversity) - redundancy * diversity * penalty;
-      const tier = priority?.get(page.slug) ?? 0;
+      const tier = priority?.get(page.slug) ?? (selected.length && page.slug === afterFirst ? 1 : 0);
       if (tier > bestPriority || (tier === bestPriority && score > bestScore)) {
         best = page;
         bestScore = score;

@@ -38858,7 +38858,7 @@ function readerPage(store, slug) {
 }
 
 // runtime/src/version.ts
-var VERSION = "1.0.5";
+var VERSION = "1.0.6";
 
 // runtime/src/lark-native-provider.ts
 import { spawnSync } from "node:child_process";
@@ -40334,7 +40334,7 @@ function pageCandidates(store, db, plan, limit, match, filter2) {
   }
   return { ranks: ranks(db.prepare(ranked).all(match, ...filter2.values, lexicalLimit)), semantic: independent() };
 }
-function mmrSelect(candidates3, vectors, queryScores, limit, diversity, penalty = 1, priority) {
+function mmrSelect(candidates3, vectors, queryScores, limit, diversity, penalty = 1, priority, afterFirst) {
   const selected = [];
   const maxOverlap = /* @__PURE__ */ new Map();
   const remaining = new Map(candidates3.map((page) => [page.slug, page]));
@@ -40349,7 +40349,7 @@ function mmrSelect(candidates3, vectors, queryScores, limit, diversity, penalty 
       const redundancy = Math.max(maxOverlap.get(page.slug) ?? 0, priorVector && vector ? cosine(vector, priorVector) : 0);
       maxOverlap.set(page.slug, redundancy);
       const score = (queryScores.get(page.slug) ?? page.score) * (1 - diversity) - redundancy * diversity * penalty;
-      const tier = priority?.get(page.slug) ?? 0;
+      const tier = priority?.get(page.slug) ?? (selected.length && page.slug === afterFirst ? 1 : 0);
       if (tier > bestPriority || tier === bestPriority && score > bestScore) {
         best = page;
         bestScore = score;
@@ -40908,7 +40908,9 @@ function taskRanking(task) {
   }
   function permitsNameMatch(page) {
     const app = contextMetadata(page.applicability);
-    return task.action_resolution !== "explicit" || !app?.actions.length || matches(app).action;
+    if (!app) return true;
+    const { subject: subject2, action } = matches(app);
+    return !excluded(app, subject2) && (task.action_resolution !== "explicit" || !app.actions.length || action);
   }
   return { seeds, optionalRelations, apply, permitsNameMatch };
 }
@@ -41120,7 +41122,7 @@ function readSearch(store, query, options2) {
           const role = citations.get(page.slug);
           if (role) {
             page.retrieval_signals.source_title = role;
-            priority.set(page.slug, 1);
+            priority.set(page.slug, 2);
           }
         }
       }
@@ -41168,12 +41170,17 @@ function readSearch(store, query, options2) {
   }
   store.applyCorrections(pages);
   const name = normalize3(literal);
+  let titles = 0;
+  let reference2;
   if (name) for (const page of pages) {
     const title = normalize3(wholeTitle(page.title)) === name;
     if (!title && !page.aliases.some((alias) => normalize3(wholeTitle(alias)) === name)) continue;
     page.retrieval_signals.name_match = title ? "title" : "alias";
-    if (page.status !== "verified" || page.freshness === "stale" || page.freshness_requires_review || page.review && page.review.kind !== "ambiguous" || ranking && !ranking.permitsNameMatch(page)) continue;
-    priority.set(page.slug, title ? 3 : 2);
+    if (title) titles++;
+    const review = page.review?.kind;
+    if (page.status !== "verified" && page.status !== "provisional" || page.freshness === "stale" || page.freshness_requires_review || review && review !== "ambiguous" && review !== "other_scope" || ranking && !ranking.permitsNameMatch(page)) continue;
+    if (page.status === "verified" && review !== "other_scope") priority.set(page.slug, title ? 4 : 3);
+    else if (title && !options2.explicitSubject && !filters2.project) reference2 = page.slug;
   }
   pages.sort(
     (left, right) => right.score - left.score || Number(right.status === "verified") - Number(left.status === "verified") || right.confidence - left.confidence
@@ -41188,7 +41195,7 @@ ${page.body.slice(0, 12e3)}`);
     vectors.set(page.slug, vector);
     scores.set(page.slug, page.score + cosine(queryVector, vector) * 2);
   }
-  const selectedPages = mmrSelect(pages, vectors, scores, limit, plan.diversity, 4, priority);
+  const selectedPages = mmrSelect(pages, vectors, scores, limit, plan.diversity, 4, priority, titles === 1 ? reference2 : void 0);
   const compare = mode === "related" || mode === "global" || /关系|关联|共同|共性|反例|冲突|对比|异同|排查顺序|综合|\b(compare|related|contrast|conflict|cases|relationship|counterexample|common pattern)\b/i.test(query);
   const comparison = compare && selectedPages.length ? compareEvidence(store.connect(), selectedPages) : void 0;
   const durationMs = performance2.now() - started;
@@ -43759,6 +43766,14 @@ ${JSON.stringify(feedback)}
       if (withinAgentInputBudget(input, budget)) return input;
     }
   }
+  if (schemaName === "segment-review.schema.json" && errors.length === 1 && summaryTooLong(errors) && typeof summary === "string" && typeof previous === "object") {
+    const verdict2 = previous?.verdict;
+    if (verdict2 === "clear" || verdict2 === "concern" || verdict2 === "needs_evidence") {
+      const instruction = verdict2 === "clear" ? "Recheck verdict" : "Keep " + verdict2;
+      const retry = original + "\nSummary too long (" + characters(summary) + " chars). " + instruction + ", scope and objections. Use one short sentence. Return full JSON with exact segment and checked keys.";
+      if (withinAgentInputBudget(retry, budget)) return retry;
+    }
+  }
   return null;
 }
 
@@ -45189,6 +45204,7 @@ function readPacket(store, query, options2, started, retries, readContext, searc
     filters: filters2,
     mode: options2.mode ?? "brief",
     task: context2,
+    explicitSubject: Boolean(options2.subjects?.length),
     ...searchOptions
   });
   options2.onRead?.(store, result2);
@@ -63756,7 +63772,13 @@ function backlog(store, kind) {
             OR (json_array_length(m.progress_json,'$.passed')>0 AND
               json_array_length(m.progress_json,'$.passed')+1=json_extract(m.progress_json,'$.total')
               AND coalesce(json_array_length(m.progress_json,'$.held'),0)=0)
-          END priority_review
+          END priority_review,
+          CASE WHEN m.kind!='applicability' AND m.reason='needs-evidence' AND m.retry_at IS NULL
+            AND p.content_hash=m.page_hash AND json_valid(m.progress_json) THEN
+              json_array_length(m.progress_json,'$.held')>0 AND
+              json_array_length(m.progress_json,'$.held')+json_array_length(m.progress_json,'$.passed')+1
+                < json_extract(m.progress_json,'$.total')
+          END unseen_segments
          FROM maintenance_progress m LEFT JOIN pages p ON p.slug=m.slug
          WHERE m.kind=? ORDER BY m.updated_at,m.first_at,m.slug`
     ).all(kind);
@@ -63771,6 +63793,7 @@ function backlog(store, kind) {
           retryAt: r.retry_at && waiting.get(String(r.slug)) !== false ? String(r.retry_at) : null,
           ...(r.reason === "needs-evidence" || r.reason === "missing-cited-evidence" || r.confirmed_concern === 1) && waiting.get(String(r.slug)) ? r.slug === revisit ? { checkOtherCitations: true } : { waitingForEvidence: true } : {},
           ...r.priority_review === 1 ? { priorityReview: true } : {},
+          ...r.unseen_segments === 1 ? { unseenSegments: true } : {},
           attempts: Number(r.attempts),
           reason: String(r.reason)
         }
@@ -64374,7 +64397,12 @@ function preserveVerifiedClaims(store, proposal) {
     const previousSources = new Map(previous.sources.map((source) => [referenceKey(source), source]));
     const sources = new Map(page.sources.map((source) => [referenceKey(source), source]));
     for (const claim of protectedClaims) {
-      for (const evidence2 of claim.evidence) sources.set(referenceKey(evidence2), cloneJson(previousSources.get(referenceKey(evidence2)) ?? evidence2));
+      for (const evidence2 of claim.evidence) {
+        const key2 = referenceKey(evidence2);
+        const listed = sources.get(key2);
+        if (listed && page.applicability?.evidence.some((ref) => referenceKey(ref) === key2 && ref.locator === listed.locator)) continue;
+        sources.set(key2, cloneJson(previousSources.get(key2) ?? evidence2));
+      }
     }
     page.sources = [...sources.values()];
     page.links = [.../* @__PURE__ */ new Set([...page.links, ...previous.links])];
@@ -67366,7 +67394,7 @@ function readAuditCursor(store, kind) {
 function ordinaryTurn(sweep, hasBacklog) {
   return { segment_turn: hasBacklog, tail_turns: 0, promoted: hasBacklog && sweep.promoted === true };
 }
-function nextDeferred(queue, hashes, promoted, now) {
+function nextDeferred(queue, hashes, promoted, unfinishedScan, now) {
   let oldest;
   let priority;
   let continuation;
@@ -67376,7 +67404,7 @@ function nextDeferred(queue, hashes, promoted, now) {
     oldest ??= row2;
     if (firstIsolation(row2) || row2.priorityReview || row2.retryAt && row2.reason === "review-unavailable")
       priority ??= row2;
-    if (row2.reason === "invalid-audit-output" || row2.reason === "in-progress" || row2.reason === "segment-planned" || row2.reason === "run-budget") {
+    if (unfinishedScan && row2.unseenSegments || row2.reason === "invalid-audit-output" || row2.reason === "in-progress" || row2.reason === "segment-planned" || row2.reason === "run-budget") {
       continuation ??= row2;
       active2++;
     }
@@ -67387,7 +67415,13 @@ function nextDeferred(queue, hashes, promoted, now) {
 function auditTurn(sweep, pages, hashes, outstanding, now = Date.now()) {
   const after2 = typeof sweep.after_slug === "string" ? sweep.after_slug : "";
   const found = after2 ? pages.findIndex((page) => page.slug.localeCompare(after2) > 0) : 0;
-  const { pending, promote, busy } = nextDeferred(outstanding.values(), hashes, sweep.promoted === true, now);
+  const { pending, promote, busy } = nextDeferred(
+    outstanding.values(),
+    hashes,
+    sweep.promoted === true,
+    !after2 || outstanding.has(after2),
+    now
+  );
   const count = sweep.tail_turns;
   const tail = typeof count === "number" && Number.isSafeInteger(count) && count > 0 ? count : 0;
   const atEnd = found < 0 && sweep.scan_complete === true && pending !== void 0 && tail < maxTailTurns;
