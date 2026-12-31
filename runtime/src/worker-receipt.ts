@@ -14,7 +14,7 @@ const codes = new Set([
   "structural", "semantic", "deep", "healthy", "partial", "unhealthy", "error", "ok", "skipped",
   "busy", "degraded", "authorization-required", "worker-deadline", "worker-requests", "index-unavailable",
   "disabled", "unavailable", "not-configured", "interval-not-due", "worker-busy", "collector-busy",
-  "update-preempted", "update-in-progress", "max_run_seconds", "deadline", "requests",
+  "update-preempted", "update-in-progress", "maintenance-due", "max_run_seconds", "deadline", "requests",
   "diagnosis", "review", "adjudication", "segmented-review", "budget", "run-budget",
   "reviewed", "in-progress", "snapshot-changed", "segment-preflight-failed", "isolated-single-page",
   "needs-evidence", "review-concern", "invalid-audit-output", "review-unavailable", "unit-over-budget",

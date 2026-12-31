@@ -4,6 +4,7 @@
 
 - A search for a unique full title can show a disputed page after the leading result, even when other pages mention the title repeatedly. Briefs keep the warning and the disputed status. Explicit scopes, corrections, freshness checks and filters still apply.
 - Event triage can review several proposed omissions individually in the same independent check. Only approved groups with no findings can finish early. A shared objection keeps the entire batch for compilation.
+- When a page audit or scope scan becomes due during ingestion, the scheduled worker can yield after a complete source and event round. Unclaimed items stay queued without spending an attempt.
 
 ## [1.0.8](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.8)
 

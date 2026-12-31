@@ -206,8 +206,8 @@ export class Worker {
       ? indexRecovery(this.store, indexedAt, interval) : undefined;
     // Reserve one bounded background batch before ingestion consumes the run.
     // Queries only record demand; no foreground lookup invokes a model.
-    const canIndex = indexing && (indexDue || newDemand || recovery !== undefined) &&
-      Date.now() + 30_000 < maintenanceDeadline;
+    const indexWindow = indexing && Date.now() + 30_000 < maintenanceDeadline;
+    const canIndex = indexWindow && (indexDue || newDemand || recovery !== undefined);
     const busy = canIndex && (this.store.readyWorkCount() > 0 || pendingSpoolCount(this.config) > 0);
     if (canIndex && !(recovery?.split && busy)) {
       this.store.setState(recovery ? "context-index.last-recovery" : "context-index.last-run", utcNow());
@@ -279,6 +279,7 @@ export class Worker {
       }
       return true;
     };
+    const waitingAudits: ("semantic" | "deep")[] = [];
     if (runHealth && !results.timed_out && Date.now() < maintenanceDeadline) {
       let structuralHealthy = this.store.latestHealth("structural")?.status === "healthy";
       const semanticDue = healthDue(this.config, this.store, "semantic", force);
@@ -320,6 +321,7 @@ export class Worker {
         throwIfUpdateRequested();
       }
       for (const [kind,due] of [["semantic",semanticDue],["deep",deepDue]] as const) {
+        if (structuralHealthy && !due) waitingAudits.push(kind);
         if (!structuralHealthy || !due || Date.now() >= maintenanceDeadline || !canReview()) continue;
         try {
           if (!structural || structural.generation_id !== this.store.getState("current_generation")) structural = this.doctor.structural(true);
@@ -366,7 +368,17 @@ export class Worker {
     const requestedRounds = Number(worker.max_ingestion_rounds_per_run ?? 4);
     const roundLimit = Number.isFinite(requestedRounds) ? Math.max(1, Math.min(1000, Math.trunc(requestedRounds))) : 4;
     let eventItems = 0; let rounds = 0;
+    // Finish a source/event round before yielding to newly due maintenance.
+    // The usual pending-work signal wakes the next turn with fresh budgets.
+    const maintenanceDue = () =>
+      waitingAudits.some(kind => healthDue(this.config, this.store, kind)) ||
+      (indexWindow && !canIndex && (Date.now() - indexedAt >= interval ||
+        indexRecovery(this.store, indexedAt, interval)?.split === false));
     while (!results.timed_out && rounds < roundLimit && Date.now() < deadline) {
+      if (rounds && runHealth && !force && this.store.readyWorkCount() && canReview() && maintenanceDue()) {
+        results.stop_reason = "maintenance-due";
+        break;
+      }
       let progressed = (rounds === 0 && earlySources > 0) || await processSources();
       throwIfUpdateRequested();
       const rows = eventItems < eventLimit && Date.now() < deadline && eventBatchReady(this.config, this.store, force)
