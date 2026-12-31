@@ -7,6 +7,7 @@
 - JSON correction requests explain how to escape quotes inside strings. The worker keeps the full original evidence and validates the complete replacement before accepting it.
 - After an output limit, drafts and rulings request minified JSON. The ruling keeps the original draft, evidence and independent objections.
 - If a retry changes a disputed proposal to “no update”, the worker requires an independent review before marking the record complete. An unremarkable extraction retry with no findings or issues can still finish without an extra call.
+- When an audit hits an output limit and splits into single pages, the worker finishes that group one page at a time before increasing the batch size. Other reviews can continue between those pages.
 
 ## [1.0.13](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.13)
 
