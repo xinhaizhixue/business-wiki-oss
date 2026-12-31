@@ -353,6 +353,8 @@ export class Worker {
           try { saved = object(JSON.parse(String(this.store.latestHealth(kind)?.report_json ?? "{}"))); } catch {}
           if (saved.error !== report.error) this.store.recordHealth(kind, "error", report, this.store.getState("current_generation"), utcNow());
           (results.health as JsonObject[]).push(saved.error === report.error ? saved : report);
+          // The failed batch may become due again during a long ingestion run.
+          waitingAudits.push(kind);
         }
       }
     }

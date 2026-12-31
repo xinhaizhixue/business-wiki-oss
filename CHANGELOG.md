@@ -4,6 +4,8 @@
 
 - A busy worker that skips an optional single-page review now yields after a complete ingestion round when the regular scope scan becomes due. The next run observes the same provider cooldowns, budgets and review rules.
 - When an update interrupts a scope scan or a knowledge use assessment, the next worker can resume the unfinished work without waiting for the next interval. Completed batches retain their normal schedule.
+- A failed page audit can get another turn when its backoff expires during ingestion. The worker finishes the current round and still respects provider cooldowns.
+- A source or event that still exceeds the output limit on its own now uses its own retry budget. Earlier waiting records of the same priority can proceed. The retry asks for a concise proposal with the full evidence, and a reviewer checks any decision to skip a durable finding.
 
 ## [1.0.10](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.10)
 

@@ -25,7 +25,7 @@ import { contextActionHints, evidenceContextSubjects } from "./context-identity.
 import { learningFocus } from "./learning.js";
 import { Publisher } from "./publisher.js";
 import { formatContext, search } from "./retrieval.js";
-import { automaticRecheckDelaySeconds, outputRetryHint } from "./retry-policy.js";
+import { automaticRecheckDelaySeconds, outputRetryHint, retryIndividually } from "./retry-policy.js";
 import { authorizeSource, plaintextDeclaration } from "./storage-policy.js";
 import { Store } from "./store.js";
 import { finishSourceWindow, prepareSourceWindow, type SourceWindow } from "./source-coverage.js";
@@ -305,7 +305,7 @@ export class Pipeline {
         for (const record of records) windows.push(await prepareSourceWindow(this.store, record, Math.max(1, Math.floor(visualBudget / records.length))));
         records = windows.map(window => window.record);
       } else { for (const record of records) eventWindows.push(prepareEventWindow(this.store, record)); records = eventWindows.map(window => window.record); }
-      result = await this.compile(records);
+      result = await this.compile(records, rows.length === 1 && retryIndividually(rows[0]!.error));
     } catch (error) {
       if (isUpdatePreempted(error)) {
         this.store.requeueClaimedItems(table, ids, "preempted by higher-priority Business Wiki update", true);
@@ -326,10 +326,12 @@ export class Pipeline {
       } catch {
         // Failure telemetry must never replace the original queue outcome.
       }
-      const retryText = error instanceof AgentInvocationFailure && error.attempts.length > 0 &&
-        error.attempts.every(item => item.category === "output-limit")
-        ? outputRetryHint(rows) + error.message : errorText;
-      if (error instanceof AgentInvocationFailure && error.retryAt) {
+      const limited = error instanceof AgentInvocationFailure && error.attempts.length > 0 &&
+        error.attempts.every(item => item.category === "output-limit");
+      const retryText = limited ? outputRetryHint(rows) + error.message : errorText;
+      // A single record that exhausts the output budget needs its own
+      // bounded retries. A pinned provider outage still costs no attempt.
+      if (error instanceof AgentInvocationFailure && error.retryAt && !(limited && rows.length === 1)) {
         this.store.deferClaimedItems(table, ids, error.retryAt, retryText);
         throw error;
       }
@@ -340,6 +342,7 @@ export class Pipeline {
         Number(worker.max_attempts ?? 5),
         Number(worker.base_retry_seconds ?? 60),
         automaticRecheckDelaySeconds(this.config, errorText),
+        error instanceof AgentInvocationFailure ? error.retryAt : undefined,
       );
       throw error;
     }
@@ -364,7 +367,7 @@ export class Pipeline {
     return { processed: ids.length, published: Boolean(result.published), requeued_after_agent_recovery: requeuedAfterRecovery, ...result };
   }
 
-  private async compile(records: EvidenceRecord[]): Promise<Record<string, unknown>> {
+  private async compile(records: EvidenceRecord[], outputRetry = false): Promise<Record<string, unknown>> {
     const snapshots = repositorySnapshots(this.config);
     const visual = visualPacket(this.config, records);
     const actions = contextActionHints(this.store, records.map(record => `${record.title}\n${record.text}`).join("\n"));
@@ -413,9 +416,15 @@ export class Pipeline {
       investigator_analysis: analysis,
       proposal_capacity: proposalCapacity(this.config, this.store, analysis.existing_pages_to_update),
     };
+    const retryInstructions = outputRetry
+      ? "\nRetry after an output limit. Write compact, complete JSON. For a small change aim for one short paragraph " +
+        "and one concise claim per distinct finding. Reuse citation aliases. Omit unrelated recaps. If a full replacement " +
+        "would overflow, leave the original intact and link a focused successor for new evidence. Keep all supported " +
+        "changes, scope, exceptions and citations. Never choose noop or discard evidence to fit."
+      : "";
     const proposalRaw = await this.runAgent(
       "extractor",
-      prompt(this.config, "extractor", extractorPacket),
+      prompt(this.config, "extractor", extractorPacket) + retryInstructions,
       "proposal.schema.json",
       {
         images,
@@ -432,7 +441,8 @@ export class Pipeline {
     );
     proposal = await this.validateOrRepair(proposal, extractorPacket, "extractor validation", images);
     let review: ProposalReview | null = null;
-    if (needsReview(this.config, proposal, analysis)) {
+    // A shorter retry must not silently dismiss a finding to save space.
+    if (needsReview(this.config, proposal, analysis) || (outputRetry && analysis.durable_items.length > 0)) {
       const reviewPacket = {
         ...extractorPacket,
         proposal,

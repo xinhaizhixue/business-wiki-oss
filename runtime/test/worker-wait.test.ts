@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { reserveAgentCall } from "../src/agent-budget.js";
-import type { AgentRunner } from "../src/agent.js";
+import { AgentInvocationFailure, type AgentRunner } from "../src/agent.js";
 import { indexRecovery } from "../src/applicability-schedule.js";
 import { addText } from "../src/ingest.js";
 import { deferPage } from "../src/maintenance-progress.js";
@@ -155,6 +155,39 @@ test("a deep check due during ingestion gets the next turn after a complete sour
   await worker.runOnce();
   assert.deepEqual(order, ["structure", "deep", "events"]);
   assert.equal(new Set(ids).size, 5);
+  assert.equal(store.readyWorkCount(), 0);
+});
+
+test("a failed audit waits for backoff, then gets a turn before another ingestion round", async t => {
+  const { root, config, store, pipeline, consume, order, page } = await setup(t);
+  config.worker = { ...(config.worker as Record<string, unknown>), max_ingestion_rounds_per_run: 3, max_events_per_compile: 1 };
+  config.health = { deep_batch_pages: 3 };
+  new Publisher(config, store).publish(proposal(["one", "two", "three"].map(page)), "fixture");
+  const worker = new Worker(config, store, pipeline);
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  store.recordHealth("semantic", "healthy", {}, store.getState("current_generation"), new Date(now).toISOString());
+  for (let i = 0; i < 3; i++) store.importSpooledEvent({ id: "evt-retry-" + i, event_type: "UserPromptSubmit",
+    cwd: root, payload: { prompt: "Work " + i }, priority: 10, created_at: "2020-01-01T00:00:00Z" });
+  let calls = 0;
+  pipeline.runner.run = async role => {
+    order.push(role);
+    if (++calls === 1) throw new AgentInvocationFailure(role, ["output limit exceeded"],
+      [{ provider: "traex", model: "default", category: "output-limit", occurrences: 1 }]);
+    return { decision: "noop", risk: "low", reason: "No changes", pages: [], issues: [] };
+  };
+  pipeline.processItems = async (table, rows) => {
+    if (table === "events") now += 160_000;
+    return consume(table, rows);
+  };
+  const result = await worker.runOnce();
+  assert.equal(store.getState("health_batch_limit_deep"), "1");
+  assert.equal(schedule(result).rounds, 2);
+  assert.equal(result.stop_reason, "maintenance-due");
+  assert.equal(result.pending, 1);
+  await worker.runOnce();
+  assert.deepEqual(order, ["doctor", "sources", "events", "events", "doctor", "events"]);
+  assert.equal(store.latestHealth("deep")!.status, "healthy");
   assert.equal(store.readyWorkCount(), 0);
 });
 

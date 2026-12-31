@@ -43595,7 +43595,7 @@ function automaticRecheckDelaySeconds(config, raw) {
   return Math.round(minutes * 60);
 }
 function recoverableAfterAgentSuccess(raw) {
-  return queueFailureCategory(raw).kind === "transient";
+  return !String(raw ?? "").startsWith(retryAlone) && queueFailureCategory(raw).kind === "transient";
 }
 
 // runtime/src/update-intent.ts
@@ -47237,14 +47237,20 @@ var Store = class _Store {
     const database2 = this.connect();
     try {
       database2.exec("BEGIN IMMEDIATE");
-      const order = table2 === "sources" ? `${expedite ? "(kind='correction') DESC," : ""}${preferredIds.length ? "CASE WHEN id IN (SELECT value FROM json_each(?)) THEN 0 ELSE 1 END," : ""} created_at ASC,id` : "priority DESC, created_at ASC,id";
+      const priority = table2 === "sources" ? `${expedite ? "(kind='correction') DESC," : ""}${preferredIds.length ? "CASE WHEN id IN (SELECT value FROM json_each(?)) THEN 0 ELSE 1 END," : ""}` : "priority DESC,";
       const now = queueCutoff();
       const cutoff2 = availableBy && availableBy < now ? availableBy : now;
       const candidates3 = database2.prepare(
         `SELECT * FROM ${table2}
            WHERE status='queued' AND available_at <= ? ${ids ? "AND id IN (SELECT value FROM json_each(?))" : ""}
-           ORDER BY ${order} LIMIT ?`
-      ).all(cutoff2, ...ids ? [JSON.stringify(ids)] : [], ...table2 === "sources" && preferredIds.length ? [JSON.stringify(preferredIds)] : [], Math.max(1, limit));
+           ORDER BY ${priority} CASE WHEN attempts>0 AND error GLOB ? THEN available_at ELSE created_at END,created_at,id LIMIT ?`
+      ).all(
+        cutoff2,
+        ...ids ? [JSON.stringify(ids)] : [],
+        ...table2 === "sources" && preferredIds.length ? [JSON.stringify(preferredIds)] : [],
+        retryAlone + "*",
+        Math.max(1, limit)
+      );
       const worker = this.config.worker;
       const requested = Number(worker?.max_compile_evidence_chars ?? 5e4);
       const budget = Number.isFinite(requested) ? Math.max(5e4, Math.min(2e5, requested)) : 5e4;
@@ -47336,7 +47342,7 @@ var Store = class _Store {
       this.release(database2);
     }
   }
-  failItems(table2, rows, errorText, maxAttempts, baseDelaySeconds, quarantineDelaySeconds = 30 * 60) {
+  failItems(table2, rows, errorText, maxAttempts, baseDelaySeconds, quarantineDelaySeconds = 30 * 60, notBefore) {
     if (this.readOnly) throw new Error("queue failure requires a writable Store");
     const database2 = this.connect();
     try {
@@ -47344,9 +47350,8 @@ var Store = class _Store {
       for (const row2 of rows) {
         const attempts = Number(row2.attempts ?? 0) + 1;
         const quarantined = attempts >= maxAttempts;
-        const available = isoTimestamp(
-          Date.now() + (quarantined ? Math.max(1, quarantineDelaySeconds) * 1e3 : baseDelaySeconds * 1e3 * 2 ** Math.max(0, attempts - 1))
-        );
+        const retry = Date.now() + (quarantined ? Math.max(1, quarantineDelaySeconds) * 1e3 : baseDelaySeconds * 1e3 * 2 ** Math.max(0, attempts - 1));
+        const available = notBefore ? queueCutoff(Math.max(retry, Date.parse(notBefore))) : isoTimestamp(retry);
         if (table2 === "sources") {
           database2.prepare(
             `UPDATE sources
@@ -47601,9 +47606,9 @@ var Store = class _Store {
         changed2 += Number(
           database2.prepare(
             `UPDATE ${table2} SET status='queued', attempts=0, processing_started_at=NULL,
-                 error='autonomous quarantine re-evaluation'
+                 error=CASE WHEN error GLOB ? THEN error ELSE 'autonomous quarantine re-evaluation' END
                WHERE status='quarantined' AND id IN (${placeholders})`
-          ).run(...due.map((row2) => text3(row2.id))).changes
+          ).run(retryAlone + "*", ...due.map((row2) => text3(row2.id))).changes
         );
       }
       return changed2;
@@ -66943,7 +66948,7 @@ var Pipeline = class {
         for (const record of records) eventWindows.push(prepareEventWindow(this.store, record));
         records = eventWindows.map((window2) => window2.record);
       }
-      result2 = await this.compile(records);
+      result2 = await this.compile(records, rows.length === 1 && retryIndividually(rows[0].error));
     } catch (error) {
       if (isUpdatePreempted(error)) {
         this.store.requeueClaimedItems(table2, ids, "preempted by higher-priority Business Wiki update", true);
@@ -66963,8 +66968,9 @@ var Pipeline = class {
         this.store.recordQueueFailure(table2, rows, errorText, error instanceof AgentInvocationFailure ? error.attempts : void 0);
       } catch {
       }
-      const retryText = error instanceof AgentInvocationFailure && error.attempts.length > 0 && error.attempts.every((item) => item.category === "output-limit") ? outputRetryHint(rows) + error.message : errorText;
-      if (error instanceof AgentInvocationFailure && error.retryAt) {
+      const limited = error instanceof AgentInvocationFailure && error.attempts.length > 0 && error.attempts.every((item) => item.category === "output-limit");
+      const retryText = limited ? outputRetryHint(rows) + error.message : errorText;
+      if (error instanceof AgentInvocationFailure && error.retryAt && !(limited && rows.length === 1)) {
         this.store.deferClaimedItems(table2, ids, error.retryAt, retryText);
         throw error;
       }
@@ -66974,7 +66980,8 @@ var Pipeline = class {
         retryText,
         Number(worker.max_attempts ?? 5),
         Number(worker.base_retry_seconds ?? 60),
-        automaticRecheckDelaySeconds(this.config, errorText)
+        automaticRecheckDelaySeconds(this.config, errorText),
+        error instanceof AgentInvocationFailure ? error.retryAt : void 0
       );
       throw error;
     }
@@ -67002,7 +67009,7 @@ var Pipeline = class {
     }
     return { processed: ids.length, published: Boolean(result2.published), requeued_after_agent_recovery: requeuedAfterRecovery, ...result2 };
   }
-  async compile(records) {
+  async compile(records, outputRetry2 = false) {
     const snapshots = repositorySnapshots(this.config);
     const visual = visualPacket(this.config, records);
     const actions = contextActionHints(this.store, records.map((record) => `${record.title}
@@ -67052,9 +67059,10 @@ ${record.text}`).join("\n"));
       investigator_analysis: analysis,
       proposal_capacity: proposalCapacity(this.config, this.store, analysis.existing_pages_to_update)
     };
+    const retryInstructions = outputRetry2 ? "\nRetry after an output limit. Write compact, complete JSON. For a small change aim for one short paragraph and one concise claim per distinct finding. Reuse citation aliases. Omit unrelated recaps. If a full replacement would overflow, leave the original intact and link a focused successor for new evidence. Keep all supported changes, scope, exceptions and citations. Never choose noop or discard evidence to fit." : "";
     const proposalRaw = await this.runAgent(
       "extractor",
-      prompt(this.config, "extractor", extractorPacket),
+      prompt(this.config, "extractor", extractorPacket) + retryInstructions,
       "proposal.schema.json",
       {
         images,
@@ -67071,7 +67079,7 @@ ${record.text}`).join("\n"));
     );
     proposal = await this.validateOrRepair(proposal, extractorPacket, "extractor validation", images);
     let review = null;
-    if (needsReview(this.config, proposal, analysis)) {
+    if (needsReview(this.config, proposal, analysis) || outputRetry2 && analysis.durable_items.length > 0) {
       const reviewPacket = {
         ...extractorPacket,
         proposal,
@@ -71316,6 +71324,7 @@ var Worker = class {
           }
           if (saved.error !== report.error) this.store.recordHealth(kind, "error", report, this.store.getState("current_generation"), utcNow());
           results.health.push(saved.error === report.error ? saved : report);
+          waitingAudits.push(kind);
         }
       }
     }
