@@ -343,6 +343,13 @@ test("output retries follow the failed group and recognize earlier unambiguous p
   assert.equal(retryIndividually(outputRetryHint(grouped)), true);
   assert.equal(proposalRetry(outputRetryHint([{ ...first[0]!, error: compact }], "invalid-output")), "extractor");
   assert.equal(proposalRetry(outputRetryHint([{ ...first[0]!, error: ruling }], "invalid-output")), "adjudicator");
+  const retry = (error: string) => [{ ...first[0]!, error }];
+  const rewrite = outputRetryHint(retry(ruling), "ruling-limit");
+  assert.equal(proposalRetry(rewrite), "redraft");
+  assert.equal(proposalRetry(outputRetryHint(retry(rewrite), "invalid-output")), "redraft");
+  assert.equal(proposalRetry(outputRetryHint(retry(both), "ruling-limit")), "redraft");
+  assert.equal(outputRetryHint(retry(ruling)), outputRetryHint(first.slice(0, 1)));
+  assert.equal(outputRetryHint(first, "ruling-limit"), marker);
 });
 
 for (const table of ["sources", "events"] as const) {
@@ -605,6 +612,48 @@ test("an adjudication output limit retries just the ruling with the original evi
   assert.equal(published.sources[0]!.source_id, id);
   assert.equal(JSON.parse(store.getState("event-coverage:" + id)!).reviewed_chars, original.length);
   assert.equal(store.evidenceRecords([id])[0]!.text, original);
+});
+
+test("a second ruling limit requests a new draft and reviews it even after quarantine and a low-risk noop", async t => {
+  config.worker = { max_attempts: 2, base_retry_seconds: 1 };
+  const store = new Store(config, { readOnly: false });
+  store.initialize();
+  const id = "evt-redraft";
+  store.importSpooledEvent({ id, event_type: "UserPromptSubmit", cwd: root, priority: 1,
+    payload: { prompt: "Check links before previewing documentation. Never deploy." }, created_at: "2020-01-01T00:00:00Z" });
+  const original = store.evidenceRecords([id])[0]!.text;
+  const page = JSON.stringify(proposal()).replaceAll(ref.source_id, "E1").replaceAll(ref.locator, "R1");
+  const review = { ...acceptedReview, verdict: "revise", required_actions: ["Keep the deployment exclusion"] };
+  useTraex(binary("redraft", `
+    const packet=JSON.parse(input.split("<workspace_packet>")[1].split("</workspace_packet>")[0]);
+    const answer=${page};
+    if (packet.skeptic_or_gate_review) {
+      if (packet.extractor_proposal.pages.length) {console.error("Maximum output tokens exceeded"); process.exit(1);}
+      answer.pages[0].body += " Never deploy.";
+    }
+    writeFileSync(output, JSON.stringify(input.includes("analysis.schema.json") ? ${JSON.stringify(emptyAnalysis)}
+      : packet.proposal ? ${JSON.stringify(review)}
+      : !packet.skeptic_or_gate_review && input.includes("Retry after an output limit") ? ${JSON.stringify(deliberateNoop)} : answer));`), 0);
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const attempt = () => new Pipeline(config, store).processItems("events", store.claimEvents(1));
+  for (let i = 0; i < 2; i++) {
+    await assert.rejects(attempt(), (error) => error instanceof AgentInvocationFailure && error.role === "adjudicator");
+    assert.equal(store.getState("event-coverage:" + id), null);
+    assert.equal(store.wikiPage("documentation-prerequisite"), null);
+    now += 86_400_000;
+  }
+  assert.equal(store.requeueDueQuarantined(), 1);
+  assert.equal((await attempt()).published, true);
+  const requests = readFileSync(join(root, "requests.jsonl"), "utf8").trim().split("\n")
+    .map(line => JSON.parse(line).input as string);
+  assert.equal(requests.length, 8); // Four stages, then only the ruling, then a new draft, review and ruling.
+  assert.match(requests[5]!, /Retry after an output limit/);
+  assert.match(requests[6]!, /review.schema.json/);
+  assert.match(requests[7]!, /Keep the deployment exclusion/);
+  for (const text of requests) assert.match(text, /Check links before previewing documentation. Never deploy/);
+  assert.match(store.wikiPage("documentation-prerequisite")!.body, /Never deploy/);
+  assert.equal(JSON.parse(store.getState("event-coverage:" + id)!).reviewed_chars, original.length);
 });
 
 test("fresh replay calls bypass cached responses and retain their operation provenance", async () => {

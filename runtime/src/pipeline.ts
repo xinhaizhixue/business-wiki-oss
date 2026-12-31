@@ -351,7 +351,12 @@ export class Pipeline {
       if (error instanceof AgentInvocationFailure) {
         const output = error.attempts.length > 0 && error.attempts.every(item =>
           item.category === "output-limit" || item.category === "invalid-output");
-        if (output) retryText = outputRetryHint(rows, invalidAgentOutput(error) ? "invalid-output" : "output-limit") + error.message;
+        if (output) {
+          const kind = invalidAgentOutput(error) ? "invalid-output"
+            : error.role === "adjudicator" && error.attempts.every(item => item.category === "output-limit")
+              ? "ruling-limit" : "output-limit";
+          retryText = outputRetryHint(rows, kind) + error.message;
+        }
         // A rejected answer after correction consumes one record attempt.
         // Provider outages and shared failures still leave the attempt intact.
         if (error.retryAt && !(output && rows.length === 1)) {
@@ -440,7 +445,11 @@ export class Pipeline {
       investigator_analysis: analysis,
       proposal_capacity: proposalCapacity(this.config, this.store, analysis.existing_pages_to_update),
     };
-    const retryInstructions = outputRetry === "extractor" || outputRetry === "both" ? compactProposal : "";
+    const retryInstructions = outputRetry === "redraft"
+      ? compactProposal + " Even the compact ruling could not fit. Redraft from the full evidence for a new independent review. " +
+        "State each distinct change once. Keep existing pages intact where a short linked update suffices. " +
+        "Retain both sides of conflicts, exact identifiers, conditions and citations. Avoid duplicating long excerpts and issue lists in prose."
+      : outputRetry === "extractor" || outputRetry === "both" ? compactProposal : "";
     const proposalRaw = await this.runAgent(
       "extractor",
       prompt(this.config, "extractor", extractorPacket) + retryInstructions,
