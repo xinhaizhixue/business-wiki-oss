@@ -90,6 +90,38 @@ test("bounded structural audit retains full counts and errors while bounding iss
   assert.ok(JSON.stringify(bounded).length < 30000);
 });
 
+test("a compact repair restores the verified history and unchanged scope before independent review", async () => {
+  const original = page("retained-history");
+  original.claims.push({ text: "Existing records must keep their exact evidence references.", status: "verified",
+    confidence: 0.91, evidence: [{ source_id: source, locator: "chars:60-100" }] });
+  original.applicability = { version: 1, required: true, subjects: [{ id: "topic:menu", aliases: [] }],
+    actions: [], excluded_actions: ["deploy"], excluded_subjects: [], environments: [], conditions: ["Preview only"],
+    requires: [], supersedes: [], conflicts: [], evidence: structuredClone(original.sources) };
+  new Publisher(config, store).publish(proposal([original]), "fixture");
+  const repair = page(original.slug);
+  repair.summary = "Check the documented target before preview.";
+  const roles: string[] = [];
+  const runner = { async run(role: string, text: string) {
+    roles.push(role);
+    if (role === "doctor") {
+      assert.match(text, /minified JSON/);
+      return proposal([repair]);
+    }
+    const packet = JSON.parse(text.split("<workspace_packet>\n")[1]!.split("\n</workspace_packet>")[0]!);
+    const draft = packet.proposal.pages[0];
+    assert.deepEqual(draft.claims, packet.current_pages[0].claims);
+    assert.deepEqual(draft.applicability, packet.current_pages[0].applicability);
+    assert.notEqual(store.wikiPage(original.slug)!.summary, repair.summary);
+    return { verdict: "accept", reason: "Evidence checked", unsupported_claims: [], conflicts: [], required_actions: [] };
+  } } as unknown as AgentRunner;
+  await new Doctor(config, store, runner).semantic();
+  assert.deepEqual(roles, ["doctor", "skeptic"]);
+  const result = store.wikiPage(original.slug)!;
+  assert.deepEqual(result.claims, original.claims);
+  assert.deepEqual(result.applicability, original.applicability);
+  assert.equal(result.summary, repair.summary);
+});
+
 test("Doctor charges the complete transmitted prompt and advances its cursor across publications", async () => {
   config.health = { max_prompt_chars: 80000, max_prompt_tokens: 22000, semantic_batch_pages: 1 };
   new Publisher(config, store).publish(proposal([page("a-record"), page("b-record")]), "fixture");
@@ -257,6 +289,7 @@ test("opted-in Worker reserves independent review after one corrected classifica
 
 test("an invalid adjudicator relation receives exact feedback once and cannot publish before passing it", async () => {
   const valid = page("corrected-reference");
+  valid.body = "Keep the original qualification. ".repeat(300) + "Only for local previews.";
   valid.applicability = { version: 1, required: false, subjects: [], actions: [], excluded_subjects: [], excluded_actions: [], environments: [], conditions: [],
     requires: [], supersedes: [], conflicts: [], evidence: structuredClone(valid.sources) };
   const invalid = structuredClone(valid); invalid.applicability!.requires = ["missing-related-record"];
@@ -269,6 +302,8 @@ test("an invalid adjudicator relation receives exact feedback once and cannot pu
   } } as unknown as AgentRunner;
   const result = await new Pipeline(config, store, runner).adjudicate(proposal([valid]), { verdict: "revise", reason: "Independent original review", unsupported_claims: [], conflicts: [], required_actions: [] }, {}, []);
   assert.equal(prompts.length, 2);
+  assert.match(prompts[0]!, /minified JSON/);
+  assert.ok(prompts.every(text => text.includes(valid.body)));
   assert.ok(prompts[1]!.includes("missing related page missing-related-record"));
   assert.ok(prompts[1]!.includes("adjudicator candidate rejected"));
   assert.notEqual(prompts[0], prompts[1]);

@@ -1249,6 +1249,31 @@ test("irrelevant demand cannot wake a scan, and a continuation cannot evict the 
   }
 });
 
+test("a newly eligible citation check cannot take the reserved turn of a waiting group retry", t => {
+  const rows = ["a-citation", "b-citation", "split", "fresh"].map(slug => page(slug));
+  for (const row of rows) delete row.applicability;
+  publish(rows);
+  for (const row of rows.slice(0, 2)) {
+    deferPage(store, "applicability", store.wikiPage(row.slug)!, "needs-evidence", {
+      candidate: applicability(), candidateKey: "scope-v2:" + "a".repeat(64),
+      segment: "F1", total: 2, passed: ["part"], held: [],
+    }, 21600, true);
+  }
+  deferPage(store, "applicability", store.wikiPage("split")!, "needs-evidence", {}, 120, true);
+  const later = Date.now() + 7 * 3600_000;
+  t.mock.method(Date, "now", () => later);
+  assert.equal(backlog(store, "applicability").get("a-citation")?.checkOtherCitations, true);
+  for (const slug of ["a-citation", "split", "fresh"]) {
+    const schedule = indexSchedule(new Store(config, { readOnly: false }), { limit: 1, busy: true });
+    assert.deepEqual(schedule.selected.map(row => row.slug), [slug]);
+    schedule.finish([slug], false, false);
+    if (slug === "a-citation") {
+      deferPage(store, "applicability", store.wikiPage(slug)!, "needs-evidence", { checkedFullContext: true }, 21600);
+      assert.equal(backlog(store, "applicability").get("b-citation")?.checkOtherCitations, true);
+    }
+  }
+});
+
 test("a recovered scope draft resumes unread slices despite its earlier failed attempt", () => {
   const rows = ["a-oldest", "b-complete", "c-cooling", "d-resumed", "fresh"].map(slug => page(slug));
   for (const row of rows) delete row.applicability;

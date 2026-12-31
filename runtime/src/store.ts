@@ -38,6 +38,12 @@ import {
 import { isoTimestamp, searchBlob, sha256, stableJson, utcNow, uuid5Url } from "./util.js";
 
 type Row = Record<string, SQLInputValue>;
+type ClaimOrder = {
+  preferredIds?: string[];
+  availableBy?: string | undefined;
+  expedite?: boolean;
+  rejoinBefore?: string | undefined;
+};
 
 function parseJson<T>(value: unknown, fallback: T): T {
   if (typeof value !== "string") return fallback;
@@ -732,8 +738,8 @@ export class Store {
     }
   }
 
-  claimSources(limit: number, preferredIds: string[] = [], availableBy?: string, expedite = false): QueueRow[] {
-    return this.claim("sources", limit, undefined, preferredIds, availableBy, expedite);
+  claimSources(limit: number, order: ClaimOrder = {}): QueueRow[] {
+    return this.claim("sources", limit, undefined, order);
   }
 
   claimSourceIds(ids: string[], limit = 1): QueueRow[] {
@@ -741,8 +747,8 @@ export class Store {
     return this.claim("sources", limit, ids);
   }
 
-  claimEvents(limit: number): QueueRow[] {
-    return this.claim("events", limit);
+  claimEvents(limit: number, rejoinBefore?: string): QueueRow[] {
+    return this.claim("events", limit, undefined, { rejoinBefore });
   }
 
   claimEventIds(ids: string[], limit = 4): QueueRow[] {
@@ -750,14 +756,15 @@ export class Store {
     return this.claim("events", limit, ids);
   }
 
-  private claim(table: "sources" | "events", limit: number, ids?: string[], preferredIds: string[] = [], availableBy?: string, expedite = false): QueueRow[] {
+  private claim(table: "sources" | "events", limit: number, ids?: string[], order: ClaimOrder = {}): QueueRow[] {
     if (this.readOnly) throw new Error("queue claiming requires a writable Store");
+    const { preferredIds = [], availableBy, expedite, rejoinBefore = "" } = order;
     const database = this.connect();
     try {
       database.exec("BEGIN IMMEDIATE");
       const priority = table === "sources" ? `${expedite ? "(kind='correction') DESC," : ""}${preferredIds.length ? "CASE WHEN id IN (SELECT value FROM json_each(?)) THEN 0 ELSE 1 END," : ""}` : "priority DESC,";
-      // After failing alone, rejoin this priority at the retry deadline.
-      // Older waiting work goes first and later arrivals cannot starve the retry.
+      // A single failure normally yields to work already waiting at its retry
+      // deadline. An aged retry can regain only its original place in its priority.
       const now = queueCutoff();
       // An earlier cutoff can only narrow eligibility. Select and claim under
       // one lock so a fresh retry cannot inherit another source's wait time.
@@ -766,10 +773,10 @@ export class Store {
         .prepare(
           `SELECT * FROM ${table}
            WHERE status='queued' AND available_at <= ? ${ids ? "AND id IN (SELECT value FROM json_each(?))" : ""}
-           ORDER BY ${priority} CASE WHEN attempts>0 AND error GLOB ? THEN available_at ELSE created_at END,created_at,id LIMIT ?`,
+           ORDER BY ${priority} CASE WHEN attempts>0 AND available_at>? AND error GLOB ? THEN available_at ELSE created_at END,created_at,id LIMIT ?`,
         )
         .all(cutoff, ...(ids ? [JSON.stringify(ids)] : []), ...(table === "sources" && preferredIds.length ? [JSON.stringify(preferredIds)] : []),
-          retryAlone + "*", Math.max(1, limit)) as Row[];
+          rejoinBefore, retryAlone + "*", Math.max(1, limit)) as Row[];
       const worker = this.config.worker as Record<string, unknown> | undefined;
       const requested = Number(worker?.max_compile_evidence_chars ?? 50_000);
       const budget = Number.isFinite(requested) ? Math.max(50_000, Math.min(200_000, requested)) : 50_000;

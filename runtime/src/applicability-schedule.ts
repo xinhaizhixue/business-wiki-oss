@@ -209,7 +209,9 @@ export function indexSchedule(store: Store, options: IndexOptions) {
   // leave a failed page behind thousands of unseen ones for a full sweep.
   const bySlug = new Map(ready.map(row => [row.slug, row]));
   const dueRows = [...unresolved.values()].filter(item => bySlug.has(item.slug));
-  const oldest = dueRows[0]?.slug;
+  // An hourly citation check can have a much older timestamp than the
+  // actual retries. Let it resume, but keep the reserved turn for a retry.
+  const oldest = dueRows.find(item => !item.checkOtherCitations)?.slug ?? dueRows[0]?.slug;
   // A resumed draft should not wait for an entire retry rotation between
   // slices. A promotion still owes the next turn to the oldest ready page.
   const continuation = turn === "retry" ? undefined : interrupted(dueRows, now) ??
@@ -217,7 +219,8 @@ export function indexSchedule(store: Store, options: IndexOptions) {
     // Attempts are cumulative for the page. A later valid slice can
     // leave unread neighbors even after a previous failure.
     dueRows.find(item => item.reason === "in-progress" || item.reason === "run-budget" || item.unseenSegments ||
-      (item.reason === "needs-evidence" && !item.retryAt && !item.attempts))?.slug;
+      (item.reason === "needs-evidence" && !item.retryAt && !item.attempts))?.slug ??
+    dueRows[0]?.slug;
   const due = oldest ? bySlug.get(continuation ?? oldest) : undefined;
   const fresh = specific ? rotating : rotating.filter(row => !unresolved.has(row.slug));
   const requested = priority[0] && demand.has(priority[0].slug);

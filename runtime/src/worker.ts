@@ -265,6 +265,9 @@ export class Worker {
       object(results.context_index).calls = calls.applicability;
     }
     let sourceItems = 0;
+    // Only the first batch of each kind can restore a single retry's original
+    // order, after it has waited a full ingestion reserve past its deadline.
+    const rejoinBefore = (items: number) => items ? undefined : queueCutoff(Date.now() - INGESTION_RESERVE_SECONDS * 1000);
     let earlySources = 0;
     let earlyDeferred = false;
     const ordinaryTurn = "worker.source-after-maintenance";
@@ -277,7 +280,9 @@ export class Worker {
       const priority = !turn.startsWith("regular");
       const preferred = priority ? pendingSourceCoverage(this.store).filter(item => item.status === "queued").map(item => item.source_id) : [];
       const expedite = priority && (turn !== "coverage" || !preferred.length);
-      const rows = this.store.claimSources(Math.min(2, sourceLimit - sourceItems), preferred, availableBy, expedite);
+      const rows = this.store.claimSources(Math.min(2, sourceLimit - sourceItems), {
+        preferredIds: preferred, availableBy, expedite, rejoinBefore: rejoinBefore(sourceItems),
+      });
       if (!rows.length) return false;
       const next = priority ? (expedite && rows[0]?.kind === "correction" ? "regular-before-coverage" : "regular")
         : (turn === "regular-before-coverage" ? "coverage" : "priority");
@@ -403,7 +408,7 @@ export class Worker {
       let progressed = (rounds === 0 && earlySources > 0) || await processSources();
       throwIfUpdateRequested();
       const rows = eventItems < eventLimit && Date.now() < deadline && eventBatchReady(this.config, this.store, force)
-        ? this.store.claimEvents(Math.min(eventCompileBatchLimit(this.config), eventLimit - eventItems)) : [];
+        ? this.store.claimEvents(Math.min(eventCompileBatchLimit(this.config), eventLimit - eventItems), rejoinBefore(eventItems)) : [];
       if (rows.length) {
         for (const row of rows) writeEventRaw(this.config, {
           id: row.id, event_type: String(row.event_type ?? ""), session_id: row.session_id == null ? null : String(row.session_id),
