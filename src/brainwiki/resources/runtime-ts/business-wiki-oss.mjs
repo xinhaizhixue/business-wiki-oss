@@ -66902,12 +66902,14 @@ function targetScope(store, slugs) {
 function unavailableLinkTargets(store, proposal, review) {
   const actions = review.required_actions.join("\n");
   const names = wikiLinkTargets(actions);
-  for (const page of proposal.pages)
+  for (const page of proposal.pages) {
     for (const slug of wikiLinkTargets(page.body, page.links)) names.add(slug);
+  }
   if (!names.size) return [];
-  for (const match of actions.matchAll(/`([a-z0-9][a-z0-9-]{0,79})`/g)) names.add(match[1]);
+  for (const match of actions.matchAll(/[`"'“‘]([a-z0-9][a-z0-9-]{0,79})[`"'”’]/g)) names.add(match[1]);
   for (const page of proposal.pages) names.delete(page.slug);
-  if (names.size) for (const row2 of targetRows(store, [...names])) names.delete(String(row2.slug));
+  if (!names.size) return [];
+  for (const row2 of targetRows(store, [...names])) names.delete(String(row2.slug));
   return [...names].slice(0, 40);
 }
 function repositorySnapshots(config) {

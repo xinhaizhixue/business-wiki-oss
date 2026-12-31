@@ -169,7 +169,7 @@ test("the first ruling flags unavailable draft and review links without guessing
   draft.links = ["preview-target"];
   const change = proposal([draft, page("preview-steps")]);
   const review = { verdict: "revise" as const, reason: "Clarify links", unsupported_claims: [], conflicts: [],
-    required_actions: ["See `preview-targt` and [[preview-steps]]."] };
+    required_actions: ['See `preview-targt`, "preview-tagret" and [[preview-steps]].'] };
   const before = structuredClone(change);
   const runner = { async run(role: string, input: string) {
     assert.equal(role, "adjudicator");
@@ -177,7 +177,7 @@ test("the first ruling flags unavailable draft and review links without guessing
     if (store.wikiPage("absent-guide")) {
       assert.equal(packet.unavailable_link_targets, undefined);
     } else {
-      assert.deepEqual(packet.unavailable_link_targets, ["absent-guide", "preview-targt"]);
+      assert.deepEqual(packet.unavailable_link_targets, ["absent-guide", "preview-targt", "preview-tagret"]);
     }
     assert.deepEqual(packet.skeptic_or_gate_review, review);
     assert.equal(packet.extractor_proposal.pages[0].body, draft.body);
@@ -188,7 +188,7 @@ test("the first ruling flags unavailable draft and review links without guessing
   assert.deepEqual(change, before);
   assert.throws(() => publisher.publish(result, "invalid"), /broken-link.*absent-guide/);
   assert.equal(store.wikiPage(draft.slug), null);
-  publisher.publish(proposal([page("absent-guide"), page("preview-targt")]), "new destinations");
+  publisher.publish(proposal([page("absent-guide"), page("preview-targt"), page("preview-tagret")]), "new destinations");
   publisher.publish(await pipeline.adjudicate(change, review, {}, []), "valid");
   assert.equal(store.wikiPage(draft.slug)!.body, draft.body);
 });

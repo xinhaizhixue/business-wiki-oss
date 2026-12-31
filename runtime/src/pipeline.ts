@@ -203,12 +203,14 @@ function targetScope(store: Store, slugs: string[]): string {
 function unavailableLinkTargets(store: Store, proposal: WikiProposal, review: ProposalReview): string[] {
   const actions = review.required_actions.join("\n");
   const names = wikiLinkTargets(actions);
-  for (const page of proposal.pages)
+  for (const page of proposal.pages) {
     for (const slug of wikiLinkTargets(page.body, page.links)) names.add(slug);
+  }
   if (!names.size) return [];
-  for (const match of actions.matchAll(/`([a-z0-9][a-z0-9-]{0,79})`/g)) names.add(match[1]!);
+  for (const match of actions.matchAll(/[`"'“‘]([a-z0-9][a-z0-9-]{0,79})[`"'”’]/g)) names.add(match[1]!);
   for (const page of proposal.pages) names.delete(page.slug);
-  if (names.size) for (const row of targetRows(store, [...names])) names.delete(String(row.slug));
+  if (!names.size) return [];
+  for (const row of targetRows(store, [...names])) names.delete(String(row.slug));
   return [...names].slice(0, 40);
 }
 
