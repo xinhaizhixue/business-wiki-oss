@@ -22,27 +22,39 @@ export interface ProviderFailureSummary {
 
 export type QueueSchedule = "quick" | "provider" | "cooldown" | "budget" | "review";
 
-// Only a typed output-limit failure can stamp a batch. Keep the first retry
+// Only typed output failures can stamp a batch. Keep the first retry
 // intact so a transient failure can still reuse the validated analysis.
 const roleFailure = "all configured Agent providers failed for role ";
 const providerError = "AgentInvocationFailure: " + roleFailure;
-export const outputRetry = "AgentInvocationFailure: output limit exceeded ";
+export const outputRetry = "AgentInvocationFailure: output ";
+const limited = outputRetry + "limit exceeded ";
+const rejected = outputRetry + "validation failed ";
 export const updateInterruption = "preempted by higher-priority Business Wiki update";
-export const retryAlone = outputRetry + "(retry separately). ";
-export function outputRetryHint(rows: QueueRow[]): string {
+export const retryAlone = limited + "(retry separately). ";
+const rejectedAlone = rejected + "(retry separately). ";
+const isolated = [retryAlone, rejectedAlone];
+export const isolatedOutputPatterns = isolated.map(prefix => prefix + "*");
+export function outputRetryHint(rows: QueueRow[], kind: "output-limit" | "invalid-output" = "output-limit"): string {
+  const invalid = kind === "invalid-output";
+  const alone = invalid ? rejectedAlone : retryAlone;
   // If a compact draft reached adjudication, keep using that same draft
   // request on later attempts instead of switching back to a longer one.
-  if (rows.length < 2)
-    return proposalRetry(rows[0]?.error) === "extractor" ? retryAlone + "Compact draft. " : retryAlone;
+  if (rows.length < 2) {
+    const previous = proposalRetry(rows[0]?.error);
+    if (previous === "extractor") return alone + "Compact draft. ";
+    if (invalid && previous === "adjudicator") return alone + "Compact ruling. ";
+    return alone;
+  }
   const ids = rows.map(row => row.id).sort();
   const key = createHash("sha256").update(JSON.stringify(ids)).digest("hex");
-  const batch = `${outputRetry}(batch ${key}). `;
-  return rows.every(row => String(row.error ?? "").startsWith(batch)) ? retryAlone : batch;
+  const batch = `(batch ${key}). `;
+  return rows.every(row => String(row.error ?? "").startsWith(limited + batch) ||
+    String(row.error ?? "").startsWith(rejected + batch)) ? alone : (invalid ? rejected : limited) + batch;
 }
 
 export function retryIndividually(error: unknown): boolean {
   const value = String(error ?? "");
-  if (value.startsWith(retryAlone)) return true;
+  if (isolated.some(prefix => value.startsWith(prefix))) return true;
   // Older queues have no group marker. Only isolate a provider failure
   // whose reported attempts all reached their output limits.
   if (!value.startsWith(providerError)) return false;
@@ -52,9 +64,14 @@ export function retryIndividually(error: unknown): boolean {
 
 /** Only the leading provider role identifies the failed stage. An
  * adjudication retry can keep the original extraction and review inputs. */
-export function proposalRetry(error: unknown): "extractor" | "adjudicator" | undefined {
+export function proposalRetry(error: unknown): "extractor" | "adjudicator" | "validation" | undefined {
   if (!retryIndividually(error)) return;
   const value = String(error);
+  if (value.startsWith(rejectedAlone)) {
+    if (value.startsWith(rejectedAlone + "Compact draft. ")) return "extractor";
+    if (value.startsWith(rejectedAlone + "Compact ruling. ")) return "adjudicator";
+    return "validation";
+  }
   return value.startsWith(retryAlone + roleFailure + "adjudicator: ") || value.startsWith(providerError + "adjudicator: ")
     ? "adjudicator" : "extractor";
 }
@@ -216,6 +233,7 @@ export function automaticRecheckDelaySeconds(config: BusinessWikiConfig, raw: un
 }
 
 export function recoverableAfterAgentSuccess(raw: unknown): boolean {
-  // A successful call for another record says nothing about this one's size.
-  return !String(raw ?? "").startsWith(retryAlone) && queueFailureCategory(raw).kind === "transient";
+  // Success on another record does not resolve an isolated output failure.
+  const value = String(raw ?? "");
+  return !isolated.some(prefix => value.startsWith(prefix)) && queueFailureCategory(value).kind === "transient";
 }

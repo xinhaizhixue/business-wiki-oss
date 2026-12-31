@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { AgentBudgetExhausted } from "./agent-budget.js";
-import { AgentInvocationFailure, AgentProvidersCoolingDown, AgentRunner, type AgentRunTrace } from "./agent.js";
+import { AgentInvocationFailure, AgentProvidersCoolingDown, AgentRunner, invalidAgentOutput, type AgentRunTrace } from "./agent.js";
 import { auditReviewPrompt, type AuditTransport } from "./audit-prompt.js";
 import { runWithEvidenceAliases } from "./evidence-aliases.js";
 import type {
@@ -146,14 +146,14 @@ export function retainAuthorizedVisualText(store: Store, records: EvidenceRecord
   }
 }
 
-const compactProposal = "\nRetry after an output limit. Write compact, complete JSON. For a small change aim for one short paragraph " +
+const compactProposal = "\nRetry after an output limit. Write complete minified JSON. For a small change aim for one short paragraph " +
   "and one concise claim per distinct finding. Reuse citation aliases. Omit unrelated recaps. If a full replacement " +
   "would overflow, leave the original intact and link a focused successor for new evidence. Keep all supported " +
   "changes, scope, exceptions and citations. Never choose noop or discard evidence to fit.";
 
 function rulingHint(proposal: WikiProposal, retry = false): string {
   if (retry) return compactProposal +
-    " Resolve each objection once. Keep verified claims verbatim and cite the corrections without recapping the debate.";
+    " Resolve each objection once. Keep verified claims verbatim. Cite corrections without repeating the debate or the full claim list in the body.";
   // A full replacement can already be large before the corrections. This
   // is a formatting hint only, never a limit on evidence or response size.
   if (estimatedTokenCount(JSON.stringify(proposal)) < 2_048) return "";
@@ -341,14 +341,17 @@ export class Pipeline {
       } catch {
         // Failure telemetry must never replace the original queue outcome.
       }
-      const limited = error instanceof AgentInvocationFailure && error.attempts.length > 0 &&
-        error.attempts.every(item => item.category === "output-limit");
-      const retryText = limited ? outputRetryHint(rows) + error.message : errorText;
-      // A single record that exhausts the output budget needs its own
-      // bounded retries. A pinned provider outage still costs no attempt.
-      if (error instanceof AgentInvocationFailure && error.retryAt && !(limited && rows.length === 1)) {
-        this.store.deferClaimedItems(table, ids, error.retryAt, retryText);
-        throw error;
+      let retryText = errorText;
+      if (error instanceof AgentInvocationFailure) {
+        const output = error.attempts.length > 0 && error.attempts.every(item =>
+          item.category === "output-limit" || item.category === "invalid-output");
+        if (output) retryText = outputRetryHint(rows, invalidAgentOutput(error) ? "invalid-output" : "output-limit") + error.message;
+        // A rejected answer after correction consumes one record attempt.
+        // Provider outages and shared failures still leave the attempt intact.
+        if (error.retryAt && !(output && rows.length === 1)) {
+          this.store.deferClaimedItems(table, ids, error.retryAt, retryText);
+          throw error;
+        }
       }
       this.store.failItems(
         table,
@@ -382,7 +385,7 @@ export class Pipeline {
     return { processed: ids.length, published: Boolean(result.published), requeued_after_agent_recovery: requeuedAfterRecovery, ...result };
   }
 
-  private async compile(records: EvidenceRecord[], outputRetry?: "extractor" | "adjudicator"): Promise<Record<string, unknown>> {
+  private async compile(records: EvidenceRecord[], outputRetry?: ReturnType<typeof proposalRetry>): Promise<Record<string, unknown>> {
     const snapshots = repositorySnapshots(this.config);
     const visual = visualPacket(this.config, records);
     const actions = contextActionHints(this.store, records.map(record => `${record.title}\n${record.text}`).join("\n"));
@@ -450,7 +453,7 @@ export class Pipeline {
       bindRepositoryEvidence(this.store, normalizeProposal(proposalRaw)),
     );
     const adjudicate = (objection: ProposalReview) =>
-      this.adjudicate(proposal, objection, extractorPacket, images, { outputRetry: Boolean(outputRetry) });
+      this.adjudicate(proposal, objection, extractorPacket, images, { outputRetry: outputRetry === "extractor" || outputRetry === "adjudicator" });
     try {
       validateProposal(this.config, this.store, proposal);
     } catch (error) {

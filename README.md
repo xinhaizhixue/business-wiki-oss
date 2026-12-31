@@ -6,7 +6,7 @@
 
 Suppose a print studio moves a proof to another wall. An old drawing still shows the previous location. A search should find both records. A task brief should distinguish the current rule from the old one, show that it applies only to paper samples and let you inspect the underlying note. Try the [Night Garden exercise](examples/night-garden/README.md) to follow both source revisions without a model.
 
-[Version 1.0.13](CHANGELOG.md) gives an overdue retry a turn at the start of a run, within its original priority. For large drafts the worker asks for a compact ruling from the first attempt. See how to check a claim and its sources in [the guide](docs/guide.md#recall-and-verify). If you are upgrading from 0.9.16 or earlier, [check your retention settings](docs/manual-upgrade.md#before-upgrading-to-1013).
+[Version 1.0.14](CHANGELOG.md) gives other records a turn when a model repeatedly returns invalid answers for one source or event. A pinned provider that is offline still leaves the work queued. See how to check a claim and its sources in [the guide](docs/guide.md#recall-and-verify). If you are upgrading from 0.9.16 or earlier, [check your retention settings](docs/manual-upgrade.md#before-upgrading-to-1014).
 
 Reinstalling an Agent integration preserves disabled Hooks and existing trust decisions. If setup asks for review, check the command in the Agent's [Hook settings](docs/troubleshooting.md#hooks-or-scheduling-are-inactive). A failed Git lookup now stops a scoped query before it can use the wrong project identity.
 
@@ -14,7 +14,7 @@ Reinstalling an Agent integration preserves disabled Hooks and existing trust de
 
 Use **macOS or Linux, Node.js 22.17+ and npm**. You can store and search local sources without Git, a model subscription or a collaboration account.
 
-Install the [public npm package](https://www.npmjs.com/package/business-wiki-oss) and check the running version. To pin [v1.0.13](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.13), replace `@latest` with `@1.0.13`.
+Install the [public npm package](https://www.npmjs.com/package/business-wiki-oss) and check the running version. To pin [v1.0.14](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.14), replace `@latest` with `@1.0.14`.
 
 ```sh
 npm install -g --ignore-scripts business-wiki-oss@latest --registry=https://registry.npmjs.org
@@ -40,7 +40,7 @@ Look for a source ID in the search results. The browser UI uses Chinese navigati
 
 Each library has its own policy. Run `business-wiki-oss agent --provider codex` to pin Codex, or use `claude`, `traex` or `auto`. Run `business-wiki-oss agent` to check the saved choice. In the browser, open **管理与设置 → 编译 Agent 与模型**, choose a compiler and select **保存选择**.
 
-The default `auto` policy tries TraeX, Codex and Claude Code in order, skipping unavailable clients and those in cooldown. The same material may reach more than one provider. If only one is approved, pin it before starting a Worker. A pinned client keeps pending work queued on failure. You can keep using a different frontend.
+The default `auto` policy tries TraeX, Codex and Claude Code in order, skipping unavailable clients and those in cooldown. The same material may reach more than one provider. If only one is approved, pin it before starting a Worker. When a pinned client is unavailable, pending work stays queued. You can keep using a different frontend.
 
 The Worker validates each reply before it records progress. If a reply is incomplete, it can retry or try the next approved compiler. A valid review can still conclude that no page needs to change.
 
@@ -66,7 +66,7 @@ business-wiki-oss instances
 business-wiki-oss update --check
 ```
 
-Review the target version and active workspaces before running `business-wiki-oss update`. It updates **all active registrations** for this user and distribution on this machine. To upgrade from 1.0.12 to this exact release, use `business-wiki-oss update --package-version 1.0.13`. Restart any running Web UI and verify the managed launcher with `"$HOME/.config/business-wiki-oss/bin/business-wiki-oss" version`.
+Review the target version and active workspaces before running `business-wiki-oss update`. It updates **all active registrations** for this user and distribution on this machine. To upgrade from 1.0.13 to this exact release, use `business-wiki-oss update --package-version 1.0.14`. Restart any running Web UI and verify the managed launcher with `"$HOME/.config/business-wiki-oss/bin/business-wiki-oss" version`.
 
 To undo the last managed update, review the [rollback steps](docs/manual-upgrade.md#interrupted-updates-and-rollback) and run `business-wiki-oss update --rollback`. A separately installed global npm package keeps its own version.
 

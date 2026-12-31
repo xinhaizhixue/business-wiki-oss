@@ -29,7 +29,7 @@ import {
   providerFailureBreakdown, type ProviderFailureSummary,
   queueFailureCategory,
   queueSchedule,
-  retryAlone,
+  isolatedOutputPatterns,
   retryIndividually,
   scheduleHintLength,
   updateInterruption,
@@ -773,10 +773,10 @@ export class Store {
         .prepare(
           `SELECT * FROM ${table}
            WHERE status='queued' AND available_at <= ? ${ids ? "AND id IN (SELECT value FROM json_each(?))" : ""}
-           ORDER BY ${priority} CASE WHEN attempts>0 AND available_at>? AND error GLOB ? THEN available_at ELSE created_at END,created_at,id LIMIT ?`,
+           ORDER BY ${priority} CASE WHEN attempts>0 AND available_at>? AND (error GLOB ? OR error GLOB ?) THEN available_at ELSE created_at END,created_at,id LIMIT ?`,
         )
         .all(cutoff, ...(ids ? [JSON.stringify(ids)] : []), ...(table === "sources" && preferredIds.length ? [JSON.stringify(preferredIds)] : []),
-          rejoinBefore, retryAlone + "*", Math.max(1, limit)) as Row[];
+          rejoinBefore, ...isolatedOutputPatterns, Math.max(1, limit)) as Row[];
       const worker = this.config.worker as Record<string, unknown> | undefined;
       const requested = Number(worker?.max_compile_evidence_chars ?? 50_000);
       const budget = Number.isFinite(requested) ? Math.max(50_000, Math.min(200_000, requested)) : 50_000;
@@ -1225,10 +1225,10 @@ export class Store {
           database
             .prepare(
               `UPDATE ${table} SET status='queued', attempts=0, processing_started_at=NULL,
-                 error=CASE WHEN error GLOB ? THEN error ELSE 'autonomous quarantine re-evaluation' END
+                 error=CASE WHEN error GLOB ? OR error GLOB ? THEN error ELSE 'autonomous quarantine re-evaluation' END
                WHERE status='quarantined' AND id IN (${placeholders})`,
             )
-            .run(retryAlone + "*", ...due.map((row) => text(row.id))).changes,
+            .run(...isolatedOutputPatterns, ...due.map((row) => text(row.id))).changes,
         );
       }
       return changed;

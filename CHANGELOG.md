@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.14](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.14)
+
+- When a single record exhausts its output corrections, the worker counts one failed attempt and lets other records proceed. At the configured limit it isolates the record until its next review. A pinned client that cannot sign in or connect still leaves the record queued without spending an attempt.
+- If the same batch repeatedly returns invalid answers, retry its records individually. A valid analysis, proposal or review can still be reused when the input matches.
+- JSON correction requests explain how to escape quotes inside strings. The worker keeps the full original evidence and validates the complete replacement before accepting it.
+- After an output limit, drafts and rulings request minified JSON. The ruling keeps the original draft, evidence and independent objections.
+
 ## [1.0.13](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.13)
 
 - A single source or event that hit an output limit can regain its original position within its priority after waiting 20 minutes beyond its retry time. Only the first batch of each kind in a run uses this rule. Later batches still give other waiting records a turn.
