@@ -33,14 +33,20 @@ export const updateInterruption = "preempted by higher-priority Business Wiki up
 export const retryAlone = limited + "(retry separately). ";
 const rejectedAlone = rejected + "(retry separately). ";
 const isolated = [retryAlone, rejectedAlone];
+const redraft = "Redraft for review. ";
 export const isolatedOutputPatterns = isolated.map(prefix => prefix + "*");
-export function outputRetryHint(rows: QueueRow[], kind: "output-limit" | "invalid-output" = "output-limit"): string {
+export function outputRetryHint(rows: QueueRow[], kind: "output-limit" | "ruling-limit" | "invalid-output" = "output-limit"): string {
   const invalid = kind === "invalid-output";
   const alone = invalid ? rejectedAlone : retryAlone;
   // If a compact draft reached adjudication, keep using that same draft
   // request on later attempts instead of switching back to a longer one.
   if (rows.length < 2) {
-    const previous = proposalRetry(rows[0]?.error);
+    const prior = String(rows[0]?.error ?? "");
+    const previous = proposalRetry(prior);
+    // Reuse the draft and objection for the first retry. If even the
+    // compact ruling overflowed, make a smaller draft and review it anew.
+    if (previous === "redraft" || (kind === "ruling-limit" && !prior.startsWith(rejectedAlone) &&
+        (previous === "adjudicator" || previous === "both"))) return alone + redraft;
     if (previous === "extractor" || previous === "both") return alone + "Compact draft. ";
     if (invalid && previous === "adjudicator") return alone + "Compact ruling. ";
     return alone;
@@ -64,9 +70,10 @@ export function retryIndividually(error: unknown): boolean {
 
 /** Only the leading provider role identifies the failed stage. An
  * adjudication retry can keep the original extraction and review inputs. */
-export function proposalRetry(error: unknown): "extractor" | "adjudicator" | "both" | "validation" | undefined {
+export function proposalRetry(error: unknown): "extractor" | "adjudicator" | "both" | "redraft" | "validation" | undefined {
   if (!retryIndividually(error)) return;
   const value = String(error);
+  if (isolated.some(prefix => value.startsWith(prefix + redraft))) return "redraft";
   // Preserve the compact draft request AND the need to review a new
   // no-op if that draft previously reached adjudication.
   if (isolated.some(prefix => value.startsWith(prefix + "Compact draft. " + roleFailure + "adjudicator: "))) return "both";

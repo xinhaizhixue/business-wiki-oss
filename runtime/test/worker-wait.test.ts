@@ -144,6 +144,31 @@ test("one long overdue single retry can regain its place without taking the next
   assert.equal(store.claimEventIds(["cooling"]).length, 0);
 });
 
+test("an isolated retry cannot keep taking the first slot from a longer overdue peer", async t => {
+  const { root, store, old, add } = await setup(t);
+  const sources = [await add("just retried"), await add("waiting longer"), await add("preferred")];
+  const events = ["just-retried", "waiting-longer", "lower-priority"];
+  const now = Date.now();
+  const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
+  for (const id of events) store.importSpooledEvent({ id, event_type: "UserPromptSubmit", cwd: root,
+    payload: { prompt: id }, priority: id === "lower-priority" ? 1 : 2, created_at: ago(200) });
+  const db = store.connect();
+  try {
+    db.prepare("UPDATE sources SET created_at=? WHERE id=?").run(ago(300), old);
+    for (const table of ["events", "sources"]) {
+      const failed = db.prepare(`UPDATE ${table} SET attempts=1,error=?,created_at=?,available_at=? WHERE id=?`);
+      const ids = table === "events" ? events : sources;
+      ids.forEach((id, i) => failed.run(retryAlone, ago(200 - i), ago(25 + 60 * i), id));
+    }
+  } finally { db.close(); }
+  const rejoinBefore = ago(20);
+  assert.equal(store.claimSources(1, { rejoinBefore })[0]!.id, old);
+  assert.equal(store.claimSources(1, { rejoinBefore, preferredIds: [sources[0]!] })[0]!.id, sources[0]);
+  assert.equal(store.claimSources(1, { rejoinBefore, availableBy: ago(60) })[0]!.id, sources[2]);
+  assert.deepEqual(store.claimEvents(4, rejoinBefore).map(row => row.id), ["waiting-longer"]);
+  assert.equal(store.claimEvents(1, rejoinBefore)[0]!.id, "just-retried");
+});
+
 test("a deep check due during ingestion gets the next turn after a complete source and event round", async t => {
   const { config, store, worker, pipeline, order, consume, root, ids } = await setup(t);
   config.worker = { ...(config.worker as Record<string, unknown>), max_ingestion_rounds_per_run: 4, max_events_per_compile: 2 };

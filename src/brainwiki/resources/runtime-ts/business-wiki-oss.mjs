@@ -43452,12 +43452,15 @@ var updateInterruption = "preempted by higher-priority Business Wiki update";
 var retryAlone = limited + "(retry separately). ";
 var rejectedAlone = rejected + "(retry separately). ";
 var isolated = [retryAlone, rejectedAlone];
+var redraft = "Redraft for review. ";
 var isolatedOutputPatterns = isolated.map((prefix) => prefix + "*");
 function outputRetryHint(rows, kind = "output-limit") {
   const invalid = kind === "invalid-output";
   const alone = invalid ? rejectedAlone : retryAlone;
   if (rows.length < 2) {
-    const previous = proposalRetry(rows[0]?.error);
+    const prior = String(rows[0]?.error ?? "");
+    const previous = proposalRetry(prior);
+    if (previous === "redraft" || kind === "ruling-limit" && !prior.startsWith(rejectedAlone) && (previous === "adjudicator" || previous === "both")) return alone + redraft;
     if (previous === "extractor" || previous === "both") return alone + "Compact draft. ";
     if (invalid && previous === "adjudicator") return alone + "Compact ruling. ";
     return alone;
@@ -43477,6 +43480,7 @@ function retryIndividually(error) {
 function proposalRetry(error) {
   if (!retryIndividually(error)) return;
   const value = String(error);
+  if (isolated.some((prefix) => value.startsWith(prefix + redraft))) return "redraft";
   if (isolated.some((prefix) => value.startsWith(prefix + "Compact draft. " + roleFailure + "adjudicator: "))) return "both";
   if (value.startsWith(rejectedAlone)) {
     if (value.startsWith(rejectedAlone + "Compact draft. ")) return "extractor";
@@ -47273,18 +47277,27 @@ var Store = class _Store {
       const priority = table2 === "sources" ? `${expedite ? "(kind='correction') DESC," : ""}${preferredIds.length ? "CASE WHEN id IN (SELECT value FROM json_each(?)) THEN 0 ELSE 1 END," : ""}` : "priority DESC,";
       const now = queueCutoff();
       const cutoff2 = availableBy && availableBy < now ? availableBy : now;
+      const preferred = table2 === "sources" && preferredIds.length ? [JSON.stringify(preferredIds)] : [];
+      const isolated2 = "(error GLOB ? OR error GLOB ?)";
       const candidates3 = database2.prepare(
         `SELECT * FROM ${table2}
            WHERE status='queued' AND available_at <= ? ${ids ? "AND id IN (SELECT value FROM json_each(?))" : ""}
-           ORDER BY ${priority} CASE WHEN attempts>0 AND available_at>? AND (error GLOB ? OR error GLOB ?) THEN available_at ELSE created_at END,created_at,id LIMIT ?`
+           ORDER BY ${priority} CASE WHEN attempts>0 AND available_at>? AND ${isolated2} THEN available_at ELSE created_at END,created_at,id LIMIT ?`
       ).all(
         cutoff2,
         ...ids ? [JSON.stringify(ids)] : [],
-        ...table2 === "sources" && preferredIds.length ? [JSON.stringify(preferredIds)] : [],
+        ...preferred,
         rejoinBefore,
         ...isolatedOutputPatterns,
         Math.max(1, limit)
       );
+      const first2 = candidates3[0];
+      if (!ids && rejoinBefore && first2 && text3(first2.available_at) <= rejoinBefore && retryIndividually(first2.error)) {
+        candidates3[0] = database2.prepare(
+          `SELECT * FROM ${table2} WHERE status='queued' AND available_at<=? AND (id=? OR ${isolated2})
+           ORDER BY ${priority} available_at,created_at,id LIMIT 1`
+        ).get(first2.available_at, first2.id, ...isolatedOutputPatterns, ...preferred);
+      }
       const worker = this.config.worker;
       const requested = Number(worker?.max_compile_evidence_chars ?? 5e4);
       const budget = Number.isFinite(requested) ? Math.max(5e4, Math.min(2e5, requested)) : 5e4;
@@ -67019,7 +67032,10 @@ var Pipeline = class {
       let retryText = errorText;
       if (error instanceof AgentInvocationFailure) {
         const output = error.attempts.length > 0 && error.attempts.every((item) => item.category === "output-limit" || item.category === "invalid-output");
-        if (output) retryText = outputRetryHint(rows, invalidAgentOutput(error) ? "invalid-output" : "output-limit") + error.message;
+        if (output) {
+          const kind = invalidAgentOutput(error) ? "invalid-output" : error.role === "adjudicator" && error.attempts.every((item) => item.category === "output-limit") ? "ruling-limit" : "output-limit";
+          retryText = outputRetryHint(rows, kind) + error.message;
+        }
         if (error.retryAt && !(output && rows.length === 1)) {
           this.store.deferClaimedItems(table2, ids, error.retryAt, retryText);
           throw error;
@@ -67110,7 +67126,7 @@ ${record.text}`).join("\n"));
       investigator_analysis: analysis,
       proposal_capacity: proposalCapacity(this.config, this.store, analysis.existing_pages_to_update)
     };
-    const retryInstructions = outputRetry2 === "extractor" || outputRetry2 === "both" ? compactProposal : "";
+    const retryInstructions = outputRetry2 === "redraft" ? compactProposal + " Even the compact ruling could not fit. Redraft from the full evidence for a new independent review. State each distinct change once. Keep existing pages intact where a short linked update suffices. Retain both sides of conflicts, exact identifiers, conditions and citations. Avoid duplicating long excerpts and issue lists in prose." : outputRetry2 === "extractor" || outputRetry2 === "both" ? compactProposal : "";
     const proposalRaw = await this.runAgent(
       "extractor",
       prompt(this.config, "extractor", extractorPacket) + retryInstructions,
