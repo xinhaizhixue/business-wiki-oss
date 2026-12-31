@@ -353,6 +353,53 @@ test("a review budget failure immediately halves the complete audit batch withou
   assert.equal(JSON.parse(store.getState("health_sweep_semantic")!).after_slug, "b");
 });
 
+test("a split after an objection waits for enough requests to finish adjudication", async () => {
+  config.health = { semantic_batch_pages: 4 };
+  new Publisher(config, store).publish(proposal(["a", "b", "c", "d"].map(slug => page(slug))), "fixture");
+  const original = store.getState("current_generation");
+  let size = 0;
+  const runner = { async run(role: string, text: string, _schema: string, options: { validate?: (value: Record<string, unknown>) => void }) {
+    if (role === "doctor") size = JSON.parse(text.split("<workspace_packet>\n")[1]!.split("\n</workspace_packet>")[0]!).pages.length;
+    if (size === 4 && role === "adjudicator") {
+      throw new AgentInputBudgetExceeded(role, { maxChars: 96000, maxTokens: 24000 }, 97000, 25000);
+    }
+    if (size === 4) reserveAgentCall(60); // The first provider exhausted its output limit.
+    reserveAgentCall(60);
+    const value = role === "skeptic"
+      ? { verdict: "revise", reason: "Check the evidence", unsupported_claims: [], conflicts: [], required_actions: ["Check the source"] }
+      : proposal([page("a")]);
+    options.validate?.(value as unknown as Record<string, unknown>);
+    return value;
+  } } as unknown as AgentRunner;
+  const doctor = new Doctor(config, store, runner);
+  const run = (limit: number): Promise<Record<string, unknown>> => withAgentBudget(Date.now() + 60000, limit, async budget => {
+    const result = await doctor.semantic();
+    return { ...result, calls: budget.calls };
+  });
+  const stopped = await run(6);
+  assert.equal(stopped.calls, 4);
+  assert.equal(stopped.reason, "requests");
+  assert.equal(stopped.phase, "adjudication");
+  assert.equal(stopped.retry_after_seconds, 120);
+  assert.equal((stopped.coverage as { audited_pages: number }).audited_pages, 0);
+  assert.equal((stopped.coverage as { attempted_pages: number }).attempted_pages, 4);
+  assert.equal((stopped.budget_adjustments as { next_batch_pages: number }[])[0]?.next_batch_pages, 2);
+  assert.equal(store.getState("health_batch_limit_semantic"), "2");
+  assert.equal(store.getState("current_generation"), original);
+  assert.equal(store.getState("health_sweep_semantic"), null);
+  const resumed = await run(3);
+  assert.equal(resumed.calls, 3);
+  assert.equal(resumed.status, "healthy");
+  assert.deepEqual((resumed.coverage as { audited_slugs: string[] }).audited_slugs, ["a", "b"]);
+  assert.equal(JSON.parse(store.getState("health_sweep_semantic")!).after_slug, "b");
+  store.setState("health_batch_limit_semantic", "4");
+  store.setState("health_sweep_semantic", "{}");
+  const immediate = await run(7);
+  assert.equal(immediate.calls, 7);
+  assert.equal(immediate.status, "healthy");
+  assert.deepEqual((immediate.coverage as { audited_slugs: string[] }).audited_slugs, ["a", "b"]);
+});
+
 test("an adjudication budget overflow preserves every supplied evidence record and launches no model", async () => {
   let calls = 0;
   const runner = { async run() { calls++; throw new Error("must not run"); } } as unknown as AgentRunner;

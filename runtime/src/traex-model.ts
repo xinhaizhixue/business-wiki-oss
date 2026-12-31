@@ -43,6 +43,19 @@ export function inheritedTraexModel(configPath: string, alias: string, provider:
 /** An explicit failure before a thread exists, never a model response. */
 export class TraexMetadataUnavailable extends Error {}
 
+/** A backend rejecting the transport itself, not a bad schema or model output. */
+export class TraexSchemaUnsupported extends Error {}
+
+export function rejectedTraexSchema(summary: string): boolean {
+  try {
+    const message = JSON.parse(summary)?.error?.message;
+    return typeof message === "string" &&
+      /^The parameter [\x60'"]?response_format\.type[\x60'"]?[^\r\n]{0,100}[\x60'"]?json_schema[\x60'"]? is not supported by this model\b/i.test(message);
+  } catch {
+    return false;
+  }
+}
+
 export function rejectedTraexModel(stderr: string, requested: string): boolean {
   const match = /^Error: thread\/start: thread\/start failed: model \x60([^\x60\r\n]+)\x60 is unavailable because its metadata could not be resolved(?: \(code -?\d+\))?$/.exec(stderr.trim());
   return match !== null && match[1] === requested;

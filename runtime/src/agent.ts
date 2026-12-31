@@ -1,5 +1,5 @@
 import { disabledTraexServers, privateTraexDirectory } from "./traex-isolation.js";
-import { rejectedTraexModel, TraexMetadataUnavailable } from "./traex-model.js";
+import { rejectedTraexModel, rejectedTraexSchema, TraexMetadataUnavailable, TraexSchemaUnsupported } from "./traex-model.js";
 import { readCodexRoute } from "./codex-route.js";
 import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
@@ -33,7 +33,7 @@ export function invalidAgentOutput(error: unknown): boolean {
   return retryableStructuredOutputFailure(error);
 }
 
-interface AgentAttempt { schemaName: string; started?: boolean; startedAt: number; source: string; alias: string; identity?: JsonObject; logPath?: string; redactionValues?: string[]; trace?: AgentRunTrace }
+interface AgentAttempt { schemaName: string; promptSchema?: boolean; started?: boolean; startedAt: number; source: string; alias: string; identity?: JsonObject; logPath?: string; redactionValues?: string[]; trace?: AgentRunTrace }
 
 export class AgentProvidersCoolingDown extends Error {
   readonly retryAt: string;
@@ -47,6 +47,26 @@ export class AgentProvidersCoolingDown extends Error {
 
 function sha256(value: string | Uint8Array): string {
   return createHash("sha256").update(value).digest("hex");
+}
+
+// One digest per library. Recheck the native flag after a day or on CLI,
+// settings, route or model changes. No prompt or response is cached here.
+function traexTransportKey(binary: string, model: string, selection: ReturnType<typeof agentModelSelection>, environment: string): string {
+  try {
+    const configTime = statSync(selection.user_config_path, { throwIfNoEntry: false })?.mtimeMs;
+    return sha256(JSON.stringify([binary, statSync(binary).mtimeMs, model, selection, configTime, environment]));
+  } catch {
+    return "";
+  }
+}
+
+function promptSchemaKnown(path: string, key: string): boolean {
+  try {
+    const info = statSync(path, { throwIfNoEntry: false });
+    return !!info && info.size === key.length && Date.now() - info.mtimeMs < 86_400_000 && readFileSync(path, "utf8") === key;
+  } catch {
+    return false;
+  }
 }
 
 export function providers(config: BusinessWikiConfig): Array<"traex" | "codex" | "claude"> {
@@ -378,13 +398,18 @@ export class AgentRunner {
       }
       modelLoop: for (const model of candidates) {
         let attemptPrompt = inputPrompt;
+        const transportPath = join(this.config._brain_home, "state", "traex-prompt-schema");
+        const transportKey = selected === "traex" && options.validate && !environmentPolicy.dynamic
+          ? traexTransportKey(binary, model, modelSelection, environmentPolicy.fingerprint)
+          : "";
+        let promptSchema = !!transportKey && promptSchemaKnown(transportPath, transportKey);
         const validationRetries = selected === "traex"
           ? Math.max(0, Math.min(Number(selectedConfig.output_validation_retries ?? 1), 2))
           : 0;
-        for (let attempt = 0; attempt <= validationRetries; attempt += 1) {
+        for (let attempt = 0; attempt <= validationRetries;) {
           // A user may revoke permission while waiting for a previous attempt.
           options.beforeAttempt?.();
-          const receipt: AgentAttempt = { schemaName, startedAt: Date.now(), source: modelSelection.source,
+          const receipt: AgentAttempt = { schemaName, promptSchema, startedAt: Date.now(), source: modelSelection.source,
             alias: model === "default" || inheritsTraex ? modelSelection.effective_model : model, ...(options.trace ? { trace: options.trace } : {}) };
           let previousResponse: JsonObject | undefined;
           let validationStarted = false;
@@ -437,6 +462,15 @@ export class AgentRunner {
               }
               throw error;
             }
+            // The full contract is already in the prompt. Keep the refused
+            // call on the budget and retry only with a local validator. A
+            // transport negotiation is separate from output correction.
+            if (error instanceof TraexSchemaUnsupported && options.validate && !promptSchema && !validationStarted) {
+              this.recordAttemptValidation(receipt, "not-run", error);
+              if (transportKey) atomicWrite(transportPath, transportKey);
+              promptSchema = true;
+              continue;
+            }
             const message = redactText(redactEnvironmentValues(error instanceof Error ? error.message : String(error), receipt.redactionValues ?? [])).slice(0, 4000);
             // Validation messages can quote model output. Reuse the same classification
             // for the receipt, circuit and retry instead of parsing that text again.
@@ -471,6 +505,7 @@ export class AgentRunner {
             const corrected = validationFeedbackPrompt(inputPrompt, error as Error, rejectedResponse, options.inputBudget, schemaName);
             if (!corrected) break;
             attemptPrompt = corrected;
+            attempt++;
           }
         }
       }
@@ -540,8 +575,7 @@ export class AgentRunner {
     args.push(
       "--config",
       `model_reasoning_effort="${reasoning}"`,
-      "--output-schema",
-      schemaPath,
+      ...(receipt.promptSchema ? [] : ["--output-schema", schemaPath]),
       "--output-last-message",
       outputPath,
       "--json",
@@ -681,7 +715,10 @@ export class AgentRunner {
     ).finally(() => {
       if (isolated) rmSync(isolated, { recursive: true, force: true });
     });
-    const safeStderr = redactEnvironmentValues(result.stderr, receipt.redactionValues);
+    // Configuration parser diagnostics may print entire lines from a private file.
+    const safeStderr = /^(?:error loading|failed to load) config(?:uration)?:/im.test(result.stderr)
+      ? "Could not load the Agent configuration."
+      : redactEnvironmentValues(result.stderr, receipt.redactionValues);
     const safeStdout = redactEnvironmentValues(result.stdout, receipt.redactionValues);
     const failureSummary = result.status === 0 ? "" : agentFailureSummary(safeStdout, safeStderr, result.status);
     writeFileSync(
@@ -701,6 +738,7 @@ export class AgentRunner {
           process_status: result.status === 0 ? "succeeded" : "failed",
           validation_status: "pending",
           output_schema: receipt.schemaName,
+          ...(receipt.promptSchema ? { schema_transport: "prompt" } : {}),
           schema_sha256: sha256(readFileSync(schemaPath)),
           input_chars: input.length,
           input_sha256: sha256(input),
@@ -717,11 +755,19 @@ export class AgentRunner {
       { mode: 0o600 },
     );
     if (result.status !== 0) {
+      const category = providerFailureCategory(failureSummary);
+      if (selected === "traex" && !receipt.promptSchema && !result.signal && !existsSync(outputPath) &&
+          category === "response-schema-invalid" && rejectedTraexSchema(failureSummary)) {
+        throw new TraexSchemaUnsupported(failureSummary);
+      }
       if (selected === "traex" && !result.signal && !result.stdout.trim() && !existsSync(outputPath) &&
           rejectedTraexModel(result.stderr, model === "default" ? receipt.alias : model)) {
         throw new TraexMetadataUnavailable(failureSummary);
       }
-      throw new Error(failureSummary);
+      // Preserve the original summary in the receipt. An unfamiliar diagnostic
+      // must not hide the nonzero exit from the provider's process cooldown.
+      throw new Error(category === "other"
+        ? `Agent exited ${String(result.status)}: ${failureSummary}` : failureSummary);
     }
     if (selected === "claude") {
       const envelope = images.length > 0

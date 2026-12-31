@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { structuralHealth } from "./structural-health.js";
 import { auditIssues, issueCounts, pageAudit } from "./audit-scope.js";
 import { auditTurn, ordinaryTurn, readAuditCursor } from "./audit-queue.js";
-import { AgentBudgetExhausted } from "./agent-budget.js";
+import { AgentBudgetExhausted, requireAgentCalls } from "./agent-budget.js";
 import { backlog, deferPage, progressData, progressSummary, readyForReview, resolvePage } from "./maintenance-progress.js";
 import { citationWindow, passageExcerpt } from "./review-citations.js";
 import { eventPackingLimit } from "./event-passages.js";
@@ -115,8 +115,11 @@ export class Doctor {
     const sweep = readAuditCursor(this.store, kind);
     let structural = sameRunStructural;
     for (;;) {
-      this.attempt = {};
       try {
+        // A split invalidates both earlier packets. If the last review raised
+        // an objection, leave room to diagnose, review and resolve it again.
+        if (this.budgetAdjustments.length && this.attempt.phase === "adjudication") requireAgentCalls(3);
+        this.attempt = {};
         if (!structural || structural.generation_id !== this.store.getState("current_generation")) structural = this.structural(true);
         return await this.semanticBatch(deep, structural, sweep);
       }
@@ -125,7 +128,7 @@ export class Doctor {
         if (error instanceof AgentBudgetExhausted) {
           const original = object(this.attempt.coverage);
           const report = { kind, status:"partial", reason:error.reason, phase:this.attempt.phase,
-            coverage:interruptedCoverage(original),
+            coverage:interruptedCoverage(original), budget_adjustments:this.budgetAdjustments,
             retry_after_seconds:120 };
           this.store.recordHealth(kind,report.status,report,this.store.getState("current_generation"),started);
           return report;

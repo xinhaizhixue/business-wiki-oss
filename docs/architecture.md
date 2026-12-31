@@ -429,15 +429,28 @@ requeues the Source immediately. The Worker clamps legacy seven-day schedules
 to the current policy and releases due rows in bounded batches, preventing a
 recovery stampede from starving fresh knowledge.
 
-Systemic Provider failures use a separate circuit boundary. Authentication or
-model-metadata failures open that Provider for a bounded cooldown; repeated
-timeouts and upstream failures do the same only after their threshold. A batch
+Systemic Provider failures use a separate circuit boundary. Authentication,
+model metadata and upstream failures can start a bounded cooldown. Repeated
+timeouts and process failures do so at their respective thresholds. A nonzero
+exit with an unrecognized diagnostic counts as a process failure across roles.
+The worker omits configuration parser excerpts from the error log. A batch
 deferred because every configured Provider is cooling down is returned to the
 queue without consuming another item attempt. Batch telemetry stores only the
 safe category, Provider/model labels, item count, normalized signature and
 timestamp. Raw prompts, model output, credentials and request identifiers are
 excluded. This keeps “one failed call affected four records” distinct from
 “four independent model failures”.
+
+TraeX normally receives the schema in the prompt and through the native
+output flag. A nonzero exit with no response file and an explicit backend
+rejection of `response_format.type=json_schema` can retry once without the
+flag. This requires a local validator. The model, prompt, sandbox and
+evidence checks stay the same. The retry rechecks permission and consumes
+its own request. Invalid schema definitions still trigger the usual
+cooldown. The library keeps a single digest of the affected CLI, settings,
+environment and model for up to 24 hours. A dynamic environment resolver
+disables reuse. The local receipt marks prompt delivery with
+`schema_transport: "prompt"`.
 
 ## Bounded Generation history
 
@@ -517,8 +530,13 @@ project identities, linked titles, summaries and scopes, prompt contract
 and budget. Global action counts and ranked naming suggestions remain in
 the extraction packet. They supply no evidence or permissions. Changes to
 those hints alone therefore leave the draft eligible for continued review.
-Resumption always uses the segmented path, even if a shorter hint list now
-leaves enough room for a single call.
+Once a segmented review has started it resumes on that path, even if a
+shorter hint list now leaves enough room for a single call.
+
+When a group review stops before any answer, the worker checks the input
+again and binds eligible drafts to their individual pages. Each page must
+still pass a fresh independent review of the complete input. An invalid
+answer, changed evidence or a changed binding prevents reuse.
 
 A shared objection leaves each page without an individual decision. The
 worker recognizes the short group retry delay in existing checkpoints.
@@ -769,7 +787,7 @@ again before model audits and counts the early batch toward all ordinary
 limits. A batch deferred by its smaller time or call allowance gets a
 regular turn. No new scheduler or background provider is installed.
 
-Semantic/deep selection leaves review headroom; the exact encoded diagnosis, review and adjudication inputs include their output contracts. A typed budget rejection immediately retries a smaller complete page batch without advancing the failed cursor, publishing an unreviewed repair, or dropping evidence to fit. If the encoded review or adjudication would exceed its limits, identical
+Semantic/deep selection leaves review headroom. The exact encoded diagnosis, review and adjudication inputs include their output contracts. A typed input budget rejection retries a smaller complete page batch without advancing the failed cursor, publishing an unreviewed repair, or dropping evidence to fit. When an objection reaches adjudication and the packet is too large, the smaller batch starts in the same turn only if at least three requests remain for diagnosis, review and adjudication. Otherwise the next turn uses the saved batch size. If the encoded review or adjudication would exceed its limits, identical
 fields on the same page can refer to their exact value in the full proposal.
 The original text, claims, citations and order must be recoverable, and both
 contracts and aliases count toward the final size. Different values, different

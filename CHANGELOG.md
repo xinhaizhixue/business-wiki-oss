@@ -2,11 +2,15 @@
 
 ## [1.0.9](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.9)
 
+- When a TraeX model explicitly rejects the native JSON Schema format, validated calls can retry on that same model with the full schema in the prompt. Both requests count against the budget. The worker remembers this limitation for up to a day.
 - A search for a unique full title can show a disputed page after the leading result, even when other pages mention the title repeatedly. Briefs keep the warning and the disputed status. Explicit scopes, corrections, freshness checks and filters still apply.
 - Event triage can review several proposed omissions individually in the same independent check. Only approved groups with no findings can finish early. A shared objection keeps the entire batch for compilation.
 - When a page audit or scope scan becomes due during ingestion, the scheduled worker can yield after a complete source and event round. Unclaimed items stay queued without spending an attempt.
 - Short page searches use the default brief's ranking pool when the configured scan allows it. A small result limit can still surface a specific claim among similar summaries. Close matches favor verified evidence that is still applicable.
 - Worker receipts report triage and ingestion waiting for all providers as deferred with reason `provider-cooldown`. A request that actually fails still appears as a failure. The queue recognizes retries due within the current second.
+- When an objection needs a smaller audit batch, the worker checks that it has room for diagnosis, independent review and adjudication before starting over. Otherwise it saves the smaller batch size for the next turn.
+- A group scope review interrupted before any answer can keep validated drafts for separate page reviews. Each retry checks the original evidence and permissions again. Invalid answers and changed inputs still require a new extraction.
+- Repeated nonzero Agent exits now trigger the existing process cooldown even when the CLI prints an unfamiliar diagnostic. Configuration load errors no longer copy parser excerpts into request logs.
 
 ## [1.0.8](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.8)
 

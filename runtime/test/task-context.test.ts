@@ -7,7 +7,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { beforeEach, afterEach } from "node:test";
 
-import { AgentRunner } from "../src/agent.js";
+import { AgentInvocationFailure, AgentRunner } from "../src/agent.js";
 import { AgentBudgetExhausted, reserveAgentCall } from "../src/agent-budget.js";
 import { learningFocus } from "../src/learning.js";
 import { hasIndexDemand, indexSchedule } from "../src/applicability-schedule.js";
@@ -1914,6 +1914,61 @@ test("an interrupted independent review reuses only a still-bound draft and stil
   try { db.prepare("UPDATE sources SET extracted_text=extracted_text || ' updated' WHERE id=?").run(sourceId); }
   finally { db.close(); }
   assert.deepEqual(await resume("changed"), ["extractor", "skeptic"]);
+});
+
+test("an interrupted group review splits validated drafts for independent checks on unchanged inputs", async () => {
+  const rows = ["accept", "reject", "changed"].map(slug => page(slug));
+  for (const row of rows) delete row.applicability;
+  publish(rows);
+  class Interrupted extends IndexRunner {
+    override async run(...args: Parameters<AgentRunner["run"]>) {
+      if (args[0] === "skeptic") {
+        assert.equal(args[2], "scope-review.schema.json");
+        throw new AgentInvocationFailure("skeptic", ["no answer"],
+          [{ provider: "traex", model: "", category: "output-limit", occurrences: 1 }]);
+      }
+      return super.run(...args);
+    }
+  }
+  const failed = await indexApplicability(store, { runner: new Interrupted(config), limit: 3, reportFailure: true });
+  assert.equal(failed.indexed, 0);
+  assert.deepEqual(failed.deferred.map(row => row.reason), Array(3).fill("review-unavailable"));
+  for (const row of rows) assert.equal(store.wikiPage(row.slug)?.applicability, undefined);
+  const resume = async (slug: string, reject = false) => {
+    const runner = new IndexRunner(config);
+    runner.rejectReview = reject;
+    const result = await indexApplicability(new Store(config, { readOnly: false }), { runner, pages: [slug] });
+    assert.equal(result.indexed, reject ? 0 : 1);
+    return runner.calls;
+  };
+  assert.deepEqual(await resume("accept"), ["skeptic"]);
+  assert.deepEqual(await resume("reject", true), ["skeptic"]);
+  assert.equal(store.wikiPage("reject")?.applicability, undefined);
+  assert.deepEqual(await resume("reject"), ["extractor", "skeptic"]);
+  const db = store.connect();
+  try { db.prepare("UPDATE sources SET extracted_text=extracted_text || ' updated' WHERE id=?").run(sourceId); }
+  finally { db.close(); }
+  assert.deepEqual(await resume("changed"), ["extractor", "skeptic"]);
+});
+
+test("a partial group verdict before an outage cannot be bypassed by resuming a draft", async () => {
+  const rows = ["a", "b"].map(slug => page(slug));
+  for (const row of rows) delete row.applicability;
+  publish(rows);
+  const runner = new IndexRunner(config);
+  const extract = runner.run.bind(runner);
+  runner.run = async (...args) => {
+    if (args[0] === "extractor") return extract(...args);
+    assert.throws(() => args[3]!.validate!({ reviews: [
+      { slug: "a", verdict: "dispute", reason: "Two dates", conflicts: ["Dates disagree"], unsupported_claims: [], required_actions: [] },
+    ] }));
+    throw new AgentBudgetExhausted("requests");
+  };
+  await assert.rejects(indexApplicability(store, { runner, limit: 2 }), AgentBudgetExhausted);
+  for (const row of rows) {
+    assert.equal(store.wikiPage(row.slug)?.applicability, undefined);
+    assert.equal(Object.hasOwn(progressData(store, "applicability", row.slug) as object, "candidate"), false);
+  }
 });
 
 test("a group draft never survives an individual rejection or changed evidence", async () => {
