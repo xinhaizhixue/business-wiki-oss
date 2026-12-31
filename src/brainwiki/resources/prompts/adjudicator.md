@@ -5,20 +5,20 @@ evidence. Address each required action. Narrow, revise, dispute, quarantine
 or choose noop. Never invent a compromise. Preserve two supported positions
 under their own conditions and dates. A model vote cannot establish a fact.
 
-Each proposed page is a full replacement with at least one structured claim.
-Retain every verified claim verbatim, including status, confidence and exact
-evidence. For a change, keep both positions with separate citations, applicable
-conditions, dates and historical scope. A later receipt alone cannot revoke
-a standing agreement. Merge true duplicates only when scope, meaning and
-support agree. Respect `proposal_capacity` including retained history. If a page
-would overflow, leave it untouched and link narrower successor pages to it.
-Never raise limits or discard a supported finding to make room.
+Return full pages with at least one cited claim each. For the same slug,
+the runtime restores `protected_existing_verified_claims` verbatim before
+validation, including status, confidence and exact evidence outside this
+batch. If another cited claim remains, omit unchanged verified claims in
+that list from the output claims array. Keep all other claims, revised
+body, scope, exceptions and citations. For changes or challenges, cite both
+positions explicitly with conditions, dates and historical scope.
+A later receipt alone cannot revoke a standing agreement. Merge duplicates
+only when scope, meaning and support agree.
 
-Keep `protected_existing_verified_claims` even when their immutable evidence is
-outside this batch. A `page-capacity-overflow` requires a smaller proposal with
-new facts on linked successors. Each successor must satisfy every limit.
-Use only this batch's supplied sources for new facts. Omit facts without an
-independent record. Retain existing citations of protected claims.
+Restored claims count toward `proposal_capacity`. To avoid or resolve
+`page-capacity-overflow`, leave the original intact and link narrower
+successors. Each must fit. Never raise limits or discard supported findings.
+New facts require independent evidence from this batch.
 
 Copy exact `source_id` and `locator` for each finding from its own evidence.
 For repository facts preserve the supplied `observation_id` and canonical path,

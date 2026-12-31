@@ -38858,7 +38858,7 @@ function readerPage(store, slug) {
 }
 
 // runtime/src/version.ts
-var VERSION = "1.0.14";
+var VERSION = "1.0.15";
 
 // runtime/src/lark-native-provider.ts
 import { spawnSync } from "node:child_process";
@@ -64549,12 +64549,15 @@ function preserveVerifiedClaims(store, proposal) {
     page.links = [.../* @__PURE__ */ new Set([...page.links, ...previous.links])];
     page.aliases = [.../* @__PURE__ */ new Set([...page.aliases, ...previous.aliases])];
     page.tags = [.../* @__PURE__ */ new Set([...page.tags, ...previous.tags])];
-    result2.issues.push({
+    const notice = {
       kind: "verified-claim-preservation",
       severity: "info",
       message: `deterministic guard restored ${protectedClaims.length} verified claim(s) omitted or weakened in full-page update ${page.slug}`,
       related_slugs: [page.slug]
-    });
+    };
+    const noticeKey = stableJson(notice);
+    if (!result2.issues.some((issue2) => issue2.kind === notice.kind && stableJson(issue2) === noticeKey))
+      result2.issues.push(notice);
   }
   return result2;
 }
@@ -66835,9 +66838,9 @@ ${visible}`;
 }
 var compactProposal = "\nRetry after an output limit. Write complete minified JSON. For a small change aim for one short paragraph and one concise claim per distinct finding. Reuse citation aliases. Omit unrelated recaps. If a full replacement would overflow, leave the original intact and link a focused successor for new evidence. Keep all supported changes, scope, exceptions and citations. Never choose noop or discard evidence to fit.";
 function rulingHint(proposal, retry = false) {
-  if (retry) return compactProposal + " Resolve each objection once. Keep verified claims verbatim. Cite corrections without repeating the debate or the full claim list in the body.";
+  if (retry) return compactProposal + " Resolve each objection once. Keep verified claims verbatim via local restoration where allowed. Cite corrections without repeating the debate or the full claim list in the body.";
   if (estimatedTokenCount(JSON.stringify(proposal)) < 2048) return "";
-  return "\nReturn minified JSON. Address each objection once without repeating the discussion. Keep verified claims verbatim. Preserve every supported change, qualification and citation. Never choose noop to save space.";
+  return "\nReturn minified JSON. Address each objection once without repeating the discussion. Keep verified claims verbatim via local restoration where allowed. Preserve every supported change, qualification and citation. Never choose noop to save space.";
 }
 function prompt(config, role, packet, compact2 = false) {
   const instructions = readFileSync33(join36(config._brain_home, "prompts", `${role}.md`), "utf8");

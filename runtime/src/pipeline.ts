@@ -153,12 +153,12 @@ const compactProposal = "\nRetry after an output limit. Write complete minified 
 
 function rulingHint(proposal: WikiProposal, retry = false): string {
   if (retry) return compactProposal +
-    " Resolve each objection once. Keep verified claims verbatim. Cite corrections without repeating the debate or the full claim list in the body.";
+    " Resolve each objection once. Keep verified claims verbatim via local restoration where allowed. Cite corrections without repeating the debate or the full claim list in the body.";
   // A full replacement can already be large before the corrections. This
   // is a formatting hint only, never a limit on evidence or response size.
   if (estimatedTokenCount(JSON.stringify(proposal)) < 2_048) return "";
   return "\nReturn minified JSON. Address each objection once without repeating the discussion. " +
-    "Keep verified claims verbatim. Preserve every supported change, qualification and citation. Never choose noop to save space.";
+    "Keep verified claims verbatim via local restoration where allowed. Preserve every supported change, qualification and citation. Never choose noop to save space.";
 }
 
 function prompt(config: BusinessWikiConfig, role: string, packet: Record<string, unknown>, compact = false): string {
