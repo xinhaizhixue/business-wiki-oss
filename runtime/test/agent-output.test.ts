@@ -332,7 +332,17 @@ test("output retries follow the failed group and recognize earlier unambiguous p
   assert.equal(proposalRetry(ruling + " | claude/default: timeout"), undefined);
   assert.equal(proposalRetry(header + limit + " " + ruling), "extractor");
   const compact = outputRetryHint([{ ...first[0]!, error: header + limit }]);
-  assert.equal(proposalRetry(compact + ruling.slice("AgentInvocationFailure: ".length)), "extractor");
+  const both = compact + ruling.slice("AgentInvocationFailure: ".length);
+  assert.equal(proposalRetry(both), "both");
+  assert.equal(outputRetryHint([{ ...first[0]!, error: both }]), compact);
+  assert.equal(proposalRetry(compact + header.slice("AgentInvocationFailure: ".length) + limit), "extractor");
+  const malformed = outputRetryHint(first, "invalid-output");
+  assert.equal(retryIndividually(malformed), false);
+  const grouped = first.map(row => ({ ...row, error: malformed }));
+  assert.equal(proposalRetry(outputRetryHint(grouped, "invalid-output")), "validation");
+  assert.equal(retryIndividually(outputRetryHint(grouped)), true);
+  assert.equal(proposalRetry(outputRetryHint([{ ...first[0]!, error: compact }], "invalid-output")), "extractor");
+  assert.equal(proposalRetry(outputRetryHint([{ ...first[0]!, error: ruling }], "invalid-output")), "adjudicator");
 });
 
 for (const table of ["sources", "events"] as const) {
@@ -412,7 +422,10 @@ for (const table of ["sources", "events"] as const) {
   });
 }
 
-test("a single output limit charges the record and leaves earlier waiting sources eligible", async t => {
+test("a single output limit charges the record and leaves earlier waiting sources eligible", t => checkSingleFailure(t, "output-limit"));
+test("exhausted corrections charge one record attempt and leave waiting sources eligible", t => checkSingleFailure(t, "invalid-output"));
+
+async function checkSingleFailure(t: test.TestContext, failure: "output-limit" | "invalid-output") {
   const store = new Store(config, { readOnly: false });
   store.initialize();
   config.worker = { agent_timeout_seconds: 10, max_attempts: 2, base_retry_seconds: 1 };
@@ -427,14 +440,17 @@ test("a single output limit charges the record and leaves earlier waiting source
   const analysis = { ...emptyAnalysis, summary: "A possible finding.", durable_items: [
     { finding: "Original record", evidence_locators: [id] },
   ] };
+  const invalid = failure === "invalid-output";
   useTraex(binary("limited", `
     if (input.includes("analysis.schema.json")) writeFileSync(output, JSON.stringify(${JSON.stringify(analysis)}));
-    else { console.error("Maximum output tokens exceeded"); process.exit(1); }`), 0);
+    else if (${invalid}) writeFileSync(output, '{"reason":"Check "draft" text"}');
+    else { console.error("Maximum output tokens exceeded"); process.exit(1); }`), invalid ? 1 : 0);
   const pipeline = new Pipeline(config, store);
   const fail = async (rows: typeof original) => {
     assert.deepEqual(rows.map(row => row.id), [id]);
     await assert.rejects(pipeline.processItems("sources", rows), error => {
       assert.ok(error instanceof AgentInvocationFailure);
+      assert.deepEqual(error.attempts.map(item => item.category), invalid ? [failure, failure] : [failure]);
       now = Date.parse(error.retryAt!) - 1;
       return true;
     });
@@ -456,9 +472,13 @@ test("a single output limit charges the record and leaves earlier waiting source
   assert.ok(retryIndividually(resumed[0]?.error));
   const requests = readFileSync(join(root, "requests.jsonl"), "utf8").trim().split("\n")
     .map(line => JSON.parse(line).input as string).filter(input => input.includes("proposal.schema.json"));
-  assert.equal(requests.length, 2);
+  assert.equal(requests.length, invalid ? 4 : 2);
   assert.doesNotMatch(requests[0]!, /Retry after an output limit/);
-  assert.match(requests[1]!, /Retry after an output limit/);
+  if (invalid) {
+    assert.ok(requests.every(input => !input.includes("Retry after an output limit")));
+    assert.equal(requests[0], requests[2]);
+    assert.match(requests[1]!, /Escape embedded double quotes/);
+  } else assert.match(requests[1]!, /Retry after an output limit/);
   assert.ok(requests.every(input => input.includes("Original record")));
   useTraex(binary("shorter", `const answer=input.includes("analysis.schema.json")?${JSON.stringify(analysis)}:
     input.includes("review.schema.json")?${JSON.stringify(acceptedReview)}:${JSON.stringify(deliberateNoop)};
@@ -466,6 +486,73 @@ test("a single output limit charges the record and leaves earlier waiting source
   assert.equal((await new Pipeline(config, store).processItems("sources", resumed)).decision, "noop");
   assert.match(readFileSync(join(root, "requests.jsonl"), "utf8").trim().split("\n").at(-1)!, /review.schema.json/);
   assert.equal(store.evidenceRecords([id, other]).length, 2);
+}
+
+test("event retries distinguish rejected answers from provider outages by typed attempts", async t => {
+  const store = new Store(config, { readOnly: false });
+  store.initialize();
+  const pipeline = new Pipeline(config, store);
+  const now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const retryAt = new Date(now + 120_000).toISOString();
+  for (const last of ["agent-auth", "output-limit", "invalid-output"]) {
+    const id = "evt-rejected-" + last;
+    store.importSpooledEvent({ id, event_type: "UserPromptSubmit", cwd: root, priority: 1,
+      created_at: "2020-01-01T00:00:00Z", payload: { prompt: "A new preview." } });
+    const rows = store.claimEvents(1);
+    assert.equal(rows[0]?.id, id);
+    pipeline.runner.run = async role => {
+      throw new AgentInvocationFailure(role, ["validation quoted a login error"], ["invalid-output", last].map(category =>
+        ({ provider: "traex", model: "default", category, occurrences: 1 })), retryAt);
+    };
+    await assert.rejects(pipeline.processItems("events", rows), AgentInvocationFailure);
+    assert.equal(store.getState("event-coverage:" + id), null);
+    const db = store.connect();
+    try {
+      const queued = db.prepare("SELECT attempts,error,available_at FROM events WHERE status='queued' AND id=?").get(id)!;
+      assert.equal(queued.attempts, last === "agent-auth" ? 0 : 1);
+      assert.ok(Date.parse(String(queued.available_at)) >= Date.parse(retryAt));
+      assert.equal(retryIndividually(queued.error), last !== "agent-auth");
+    } finally { db.close(); }
+  }
+});
+
+test("a refreshed analysis cannot silently drop a disputed update on retry", async () => {
+  const store = new Store(config, { readOnly: false });
+  store.initialize();
+  const pipeline = new Pipeline(config, store);
+  const limit = "AgentInvocationFailure: all configured Agent providers failed for role ";
+  for (const [stage, issue, review] of [
+    ["adjudicator", false, true], ["extractor", true, true], ["extractor", false, false],
+  ] as const) {
+    const id = "evt-refresh-" + stage + "-" + issue;
+    store.importSpooledEvent({ id, event_type: "UserPromptSubmit", cwd: root, priority: 1,
+      payload: { prompt: "Clarify the preview exception." }, created_at: "2020-01-01T00:00:00Z" });
+    const [row] = store.claimEvents(1);
+    const calls: string[] = [];
+    pipeline.runner.run = async (role, input) => {
+      calls.push(role);
+      if (role === "investigator") return emptyAnalysis;
+      if (role === "extractor") return { ...deliberateNoop, issues: issue ? [
+        { kind: "scope", severity: "warning", message: "Verify the preview exception.", related_slugs: [] },
+      ] : [] };
+      assert.match(input, /Clarify the preview exception/);
+      assert.equal(store.getState("event-coverage:" + id), null);
+      if (role === "skeptic") return { ...acceptedReview, verdict: "revise", required_actions: ["Need evidence"] };
+      assert.equal(role, "adjudicator");
+      assert.match(input, /Need evidence/);
+      throw new AgentInvocationFailure(role, ["Maximum output tokens exceeded"], [
+        { provider: "traex", model: "default", category: "output-limit", occurrences: 1 },
+      ]);
+    };
+    const result = pipeline.processItems("events", [{ ...row!, attempts: 1,
+      error: limit + stage + ": traex/default: Maximum output tokens exceeded" }]);
+    if (review) {
+      await assert.rejects(result, AgentInvocationFailure);
+      assert.equal(store.getState("event-coverage:" + id), null);
+    } else assert.equal((await result).decision, "noop");
+    assert.deepEqual(calls, review ? ["investigator", "extractor", "skeptic", "adjudicator"] : ["investigator", "extractor"]);
+  }
 });
 
 test("an adjudication output limit retries just the ruling with the original evidence and independent objection", async t => {
@@ -504,6 +591,10 @@ test("an adjudication output limit retries just the ruling with the original evi
   assert.equal(requests.length, 5);
   assert.doesNotMatch(requests[3]!, /Retry after an output limit/);
   assert.match(requests[4]!, /Retry after an output limit/);
+  assert.match(requests[4]!, /minified JSON/);
+  assert.match(requests[4]!, /Keep verified claims verbatim/);
+  const packet = (input: string) => JSON.parse(input.split("<workspace_packet>")[1]!.split("</workspace_packet>")[0]!);
+  assert.deepEqual(packet(requests[4]!), packet(requests[3]!));
   for (const input of requests.slice(3)) {
     assert.match(input, /Check links before previewing documentation/);
     assert.match(input, /Clarify the preview exception/);
@@ -737,6 +828,8 @@ test("single-quoted objects stay invalid and receive a precise correction reques
   const corrected=validationFeedbackPrompt(full,error,previous)!;
   assert.match(full,/ASCII double quotes/);
   assert.ok(corrected.indexOf("single-quoted keys")>corrected.indexOf("</validation_feedback>"));
+  const compact = corrected.slice(0,corrected.indexOf("</validation_feedback>") + "</validation_feedback>".length);
+  assert.equal(validationFeedbackPrompt(full,error,previous,{maxChars:compact.length}),compact);
   assert.equal(JSON.parse(corrected.split("<validation_feedback>\n")[1]!.split("\n</validation_feedback>")[0]!).untrusted_previous_response_text,previous);
   assert.equal(validationFeedbackPrompt(full,error,previous,{maxChars:full.length}),null);
   const python=JSON.stringify(proposal()).replaceAll('"',"'");

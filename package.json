@@ -2,7 +2,7 @@
   "name": "business-wiki-oss",
   "description": "Local-first autonomous evidence-backed Wiki for AI agents",
   "private": false,
-  "version": "1.0.13",
+  "version": "1.0.14",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/xinhaizhixue/business-wiki-oss.git"

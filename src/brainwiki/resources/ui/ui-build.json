@@ -3,7 +3,7 @@
   "source_language": "typescript",
   "runtime_dependencies": 0,
   "inputs": {
-    "package.json": "a9395834dc84656e8ab22fb555dd8d231ce1b8a95218d31b9124a51d430f61b5",
+    "package.json": "535a5a14ca1329d75b8a87f9a2a47b34b888f801505bafca54ac1637b1d7cf10",
     "vite.config.ts": "5760d8750caf32cbbc6c8bce2cfe74a3a801d128257f62370ee88b5dd492af6d",
     "index.html": "1d528e6fa5a08dec079cfe5b4bb1f64319862f859ede699d443adbe8ae4ee26c",
     "docs.html": "158917951190a78039ca411f0a0c1cf10234f2314a72598ea70f339251d97dcc",

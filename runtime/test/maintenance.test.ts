@@ -4,7 +4,7 @@ import { AgentInvocationFailure, invalidAgentOutput, type AgentRunner } from "..
 import { AgentInputBudgetExceeded, agentInputPrompt } from "../src/agent-output.js";
 import type { BusinessWikiConfig, WikiPage } from "../src/contracts.js";
 import { boundedStructuralAudit, Doctor, healthDue, semanticPromptLimits } from "../src/doctor.js";
-import { backlog, progressData, progressSummary } from "../src/maintenance-progress.js";
+import { backlog, deferPage, progressData, progressSummary } from "../src/maintenance-progress.js";
 import { crossSection } from "../src/review-continuation.js";
 import { reviewSegments } from "../src/segment-review.js";
 import { checkedPosition, citationRange, positionToken } from "../src/citation-range.js";
@@ -182,6 +182,29 @@ test("output exhaustion splits the same batch, isolates a failing singleton and 
   assert.deepEqual(await slugs(), ["c", "d"]);
   assert.equal(store.getState("health_batch_limit_semantic"), "4");
   assert.ok(backlog(store, "semantic").has("a"));
+});
+
+test("a successful first page cannot regroup the rest of a split audit before review", async () => {
+  config.health = { semantic_batch_pages: 3 };
+  const publisher = new Publisher(config, store);
+  publisher.publish(proposal(["a", "b", "c", "d", "e"].map(page)), "fixture");
+  const failure = new AgentInvocationFailure("doctor", ["output limit exceeded"],
+    [{ provider: "traex", model: "default", category: "output-limit", occurrences: 1 }]);
+  const runner = { async run() { throw failure; } } as unknown as AgentRunner;
+  await assert.rejects(new Doctor(config, store, runner).semantic(), failure);
+  const next = async () => {
+    const result = await new Doctor(config, store, segmentRunner(() => {})).semantic();
+    return (result.coverage as { audited_slugs: string[] }).audited_slugs;
+  };
+  publisher.publish(proposal([page("z")]), "later evidence");
+  deferPage(store, "semantic", store.wikiPage("z")!, "in-progress");
+  assert.deepEqual(await next(), ["a"]);
+  assert.deepEqual(await next(), ["z"]);
+  assert.deepEqual(await next(), ["b"]);
+  assert.deepEqual(await next(), ["c"]);
+  assert.deepEqual(await next(), ["d", "e"]);
+  assert.equal(store.getState("health_batch_limit_semantic"), "3");
+  assert.equal(store.getState("health_batch_limit_deep"), null);
 });
 
 test("source roles separate claim evidence, scope evidence and further reading without changing references", async () => {
