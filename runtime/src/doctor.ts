@@ -103,6 +103,8 @@ export class Doctor {
   readonly runner: AgentRunner;
   readonly publisher: Publisher;
   private attempt: JsonObject = {};
+  // Private page-bound notes must stay out of health reports.
+  private interruptedReview: JsonObject = {};
   private budgetAdjustments: JsonObject[] = [];
 
   constructor(config: BusinessWikiConfig, store: Store, runner?: AgentRunner, readonly fresh = false) {
@@ -127,6 +129,7 @@ export class Doctor {
         // an objection, leave room to diagnose, review and resolve it again.
         if (this.budgetAdjustments.length && this.attempt.phase === "adjudication") requireAgentCalls(3);
         this.attempt = {};
+        this.interruptedReview = {};
         if (!structural || structural.generation_id !== this.store.getState("current_generation")) structural = this.structural(true);
         return await this.semanticBatch(deep, structural, sweep);
       }
@@ -159,7 +162,7 @@ export class Doctor {
         if (audited === 1 && Array.isArray(attempted.audited_slugs) && (inputFailure || /invalid JSON|not valid JSON/i.test(message))) {
           const failed = this.store.wikiPage(String(attempted.audited_slugs[0]));
           if (failed) {
-            deferPage(this.store,kind,failed,"isolated-single-page", {phase:this.attempt.phase,error:message},120,true);
+            deferPage(this.store,kind,failed,"isolated-single-page", {phase:this.attempt.phase,error:message,...this.interruptedReview},120,true);
             this.store.setState(`health_sweep_${kind}`,stableJson({generation_id:attempted.generation_id,
               after_slug:failed.slug,scan_complete:attempted.remaining_pages===0,
               single_until: splitBoundary(sweep, failed.slug, attempted.remaining_pages === 0),
@@ -389,16 +392,18 @@ export class Doctor {
       } catch (error) {
         // Multi-page batches still halve. Never publish an unreviewed draft,
         // retry its oversized packet, or count the abandoned repair as coverage.
-        if (!(error instanceof AgentInputBudgetExceeded) || selected.length !== 1) throw error;
-        if (this.store.getState("current_generation") !== generation) throw new Error("health repair snapshot changed during audit");
+        if (selected.length !== 1 || isUpdatePreempted(error)) throw error;
         const page = selected[0]!;
         const stage = this.attempt.phase;
-        this.budgetAdjustments.push({ stage, attempted_pages: 1, reason: "review-needs-split",
-          actual_chars: error.actualChars, estimated_tokens: error.actualTokens });
-        deferPage(this.store, kind, page, "review-needs-split", {
+        this.interruptedReview = {
           reviewPage: sha256(stableJson(page)),
           reviewNotes: redactText(stableJson({ stage, reason: proposal.reason, issues: proposal.issues, review })),
-        });
+        };
+        if (!(error instanceof AgentInputBudgetExceeded)) throw error;
+        if (this.store.getState("current_generation") !== generation) throw new Error("health repair snapshot changed during audit");
+        this.budgetAdjustments.push({ stage, attempted_pages: 1, reason: "review-needs-split",
+          actual_chars: error.actualChars, estimated_tokens: error.actualTokens });
+        deferPage(this.store, kind, page, "review-needs-split", this.interruptedReview);
         return segment(page, page.slug, complete, inputBudget);
       }
       if (this.store.getState("current_generation") !== generation) throw new Error("health repair snapshot changed during audit");

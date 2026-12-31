@@ -85,6 +85,36 @@ test("nonzero startup exits cool down across roles and keep configuration excerp
   assert.equal((providerCircuitStatus(config).traex as { consecutive_failures: number }).consecutive_failures, 0);
 });
 
+test("a pinned login failure shares its retry deadline across roles and resets after recovery", async (t) => {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const fail = binary("sign-in", "console.error('401 Unauthorized'); process.exit(1);");
+  useTraex(fail, 0);
+  const invoke = (role: string) => new AgentRunner(config).run(role, "fixture", "probe.schema.json", { fresh: true });
+  const state = () => providerCircuitStatus(config).traex as { retry_at: string; consecutive_failures: number };
+  const reject = async (seconds: number) => {
+    await assert.rejects(invoke("extractor"), (error) => {
+      assert.ok(error instanceof AgentInvocationFailure);
+      assert.equal(error.attempts[0]?.category, "agent-auth");
+      assert.equal(Date.parse(state().retry_at), now + seconds * 1000);
+      assert.equal(error.retryAt, state().retry_at);
+      return true;
+    });
+  };
+  for (const seconds of [900, 900, 900, 900, 960, 1920, 3600, 3600]) {
+    await reject(seconds);
+    now = Date.parse(state().retry_at) - 1;
+    await assert.rejects(invoke("doctor"), AgentProvidersCoolingDown);
+    now++;
+  }
+  assert.equal(receipts().length, 8);
+  useTraex(binary("ready", `writeFileSync(output, '{"ok":true}');`));
+  assert.equal((await invoke("doctor")).ok, true);
+  assert.equal(state().consecutive_failures, 0);
+  useTraex(fail, 0);
+  await reject(900);
+});
+
 const unsupported = JSON.stringify({ error: { message: "The parameter 'response_format.type' specified in the request is not valid: 'json_schema' is not supported by this model." } });
 const rejectNative = `if(args.includes('--output-schema')){
   console.log(JSON.stringify({type:'turn.failed',error:{message:${JSON.stringify(unsupported)}}}));process.exit(1);

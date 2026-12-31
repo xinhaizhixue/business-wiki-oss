@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.18](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.18)
+
+- With a pinned Agent, consecutive login failures now slow retries across background tasks. The default delay grows from 15 minutes to one hour. After signing in again, use `probe-models` for an immediate login check or let the next scheduled attempt run. Custom intervals and automatic selection keep their existing behavior.
+- An adjudicator can return a same-page reference for an unchanged long draft body. The Wiki restores the exact text before validation. Changed bodies still require the full text and all existing evidence checks.
+- A single-page repair interrupted during review keeps the unresolved findings for the later segmented check. The notes apply only to the matching page snapshot. The abandoned draft stays unpublished.
+- Fixed the upgrade links in the English README and manual.
+
 ## [1.0.17](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.17)
 
 - Before resolving a disputed draft, the Wiki checks link destinations against local pages and pages proposed together. The first ruling can flag a missing destination or a misspelling in a review request without another round. The Wiki never guesses a replacement. Publication still rejects broken links.

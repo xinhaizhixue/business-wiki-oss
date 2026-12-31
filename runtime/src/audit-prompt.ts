@@ -52,7 +52,8 @@ export function auditReviewPrompt(
   const adjudicating = stage === "adjudicator";
   const key = adjudicating ? "extractor_proposal" : "proposal";
   const schema = adjudicating ? "proposal.schema.json" : "review.schema.json";
-  const encode = (text: string) => agentInputPrompt(config, aliasCompilerPrompt(text).prompt, schema);
+  const ruling = adjudicating ? { config, budget } : undefined;
+  const encode = (text: string) => agentInputPrompt(config, aliasCompilerPrompt(text, ruling).prompt, schema);
   const full = render(packet);
   const original = encode(full);
   if (withinAgentInputBudget(original, budget)) return full;

@@ -67,6 +67,37 @@ test("invalid or absent init provider value fails before writing any workspace s
   }
 });
 
+test("an explicit probe checks the pinned login once before resuming other roles", t => {
+  const root = mkdtempSync(join(tmpdir(), "compiler-login-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const home = String(initializeWorkspace(root, { rootsMode: "none", agentProvider: "traex" }).brain_home);
+  const file = join(home, "config.json");
+  const settings = JSON.parse(readFileSync(file, "utf8"));
+  const binary = join(root, "adapter");
+  const count = join(root, "calls");
+  const script = "#!" + process.execPath + "\nconst fs=require('fs');fs.readFileSync(0);fs.appendFileSync(" + JSON.stringify(count) + ",'x');";
+  writeFileSync(binary, script + "console.error('login required');process.exit(1);", { mode: 0o700 });
+  settings.traex.executable = binary;
+  settings.traex.roles = { doctor: {}, extractor: {} };
+  writeFileSync(file, JSON.stringify(settings));
+  const circuit = join(home, "state", "provider-circuits.json");
+  const waiting = { category: "agent-auth", consecutive_failures: 7, retry_at: new Date(Date.now() + 3600000).toISOString() };
+  writeFileSync(circuit, JSON.stringify({ traex: waiting }));
+  writeFileSync(file, JSON.stringify({ ...settings, worker: { ...settings.worker, provider_auth_cooldown_seconds: 3600 } }));
+  assert.equal(run(root, "probe-models").status, 1);
+  assert.equal(existsSync(count), false);
+  writeFileSync(file, JSON.stringify(settings));
+  assert.equal(run(root, "probe-models").status, 1);
+  assert.equal(readFileSync(count, "utf8"), "x");
+  assert.equal(JSON.parse(readFileSync(circuit, "utf8")).traex.consecutive_failures, 8);
+  writeFileSync(binary, script + `fs.writeFileSync(process.argv[process.argv.indexOf('--output-last-message')+1], '{"ok":true,"message":"ready"}');`);
+  const probe = run(root, "probe-models");
+  assert.equal(probe.status, 0, probe.stderr + probe.stdout);
+  assert.deepEqual(JSON.parse(probe.stdout).providers_used, ["traex"]);
+  assert.equal(readFileSync(count, "utf8"), "xxx");
+  assert.equal(JSON.parse(readFileSync(circuit, "utf8")).traex.consecutive_failures, 0);
+});
+
 test("an automatic model probe reports the actual fallback, including per-role attribution",t=>{
   const root=mkdtempSync(join(tmpdir(),"compiler-probe-"));
   t.after(()=>rmSync(root,{recursive:true,force:true}));
@@ -80,9 +111,14 @@ test("an automatic model probe reports the actual fallback, including per-role a
   settings.codex.executable=accept;
   settings.claude.executable=join(root,"absent");
   writeFileSync(file,JSON.stringify(settings));
+  const circuit = join(home, "state", "provider-circuits.json");
+  writeFileSync(circuit, JSON.stringify({ traex: { category: "agent-auth", consecutive_failures: 7 } }));
+  const started = Date.now();
   const probe=run(root,"probe-models");
   assert.equal(probe.status,0,probe.stderr+probe.stdout);
   const result=JSON.parse(probe.stdout);
+  const retry = Date.parse(JSON.parse(readFileSync(circuit, "utf8")).traex.retry_at);
+  assert.ok(retry >= started + 900000 && retry <= Date.now() + 900000);
   assert.equal(result.configured,"auto");
   assert.equal(result.selected,"traex");
   assert.equal(result.provider,"codex");
