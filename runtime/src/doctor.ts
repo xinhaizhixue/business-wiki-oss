@@ -27,9 +27,9 @@ function object(value: unknown): JsonObject {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as JsonObject) : {};
 }
 
-// A single successful page says nothing about the remaining pages in
-// the same oversized response. Keep the reduced size to the end of that group.
-function singlePageBoundary(sweep: JsonObject, after: string, complete: boolean): string | undefined {
+// Keep the smaller batch until the cursor clears the group that overflowed.
+// Retain the original cursor key so in-progress sweeps survive upgrades.
+function splitBoundary(sweep: JsonObject, after: string, complete: boolean): string | undefined {
   const end = sweep.single_until;
   return !complete && typeof end === "string" && after.localeCompare(end) < 0 ? end : undefined;
 }
@@ -152,7 +152,7 @@ export class Doctor {
           continue; // No publication or coverage advance happened; retry a smaller complete batch.
         }
         const attempted = object(this.attempt.coverage);
-        if (exhausted && nextBatch === 1 && Array.isArray(attempted.audited_slugs)) {
+        if (exhausted && nextBatch && Array.isArray(attempted.audited_slugs)) {
           this.store.setState(`health_sweep_${kind}`, stableJson({ ...sweep, single_until: attempted.audited_slugs.at(-1) }));
         }
         let isolated = false;
@@ -162,7 +162,7 @@ export class Doctor {
             deferPage(this.store,kind,failed,"isolated-single-page", {phase:this.attempt.phase,error:message},120,true);
             this.store.setState(`health_sweep_${kind}`,stableJson({generation_id:attempted.generation_id,
               after_slug:failed.slug,scan_complete:attempted.remaining_pages===0,
-              single_until: singlePageBoundary(sweep, failed.slug, attempted.remaining_pages === 0),
+              single_until: splitBoundary(sweep, failed.slug, attempted.remaining_pages === 0),
               ...ordinaryTurn(sweep, Number(attempted.pending_pages)>0)}));
             isolated = true;
           }
@@ -225,7 +225,7 @@ export class Doctor {
           scan_complete:scanDone,sweep_complete:done,next_offset:done ? 0:position,remaining_pages:Math.max(0,pages.length-position),
           pending_pages:debt.pending, segmented:true } };
       this.store.setState(stateKey, stableJson({ generation_id:generation,after_slug:done?"":cursor,scan_complete:scanDone,
-        single_until: singlePageBoundary(sweep, cursor, scanDone),
+        single_until: splitBoundary(sweep, cursor, scanDone),
         ...(turn.deferred ? turn.deferredState : turn.ordinaryState) }));
       this.store.recordHealth(kind,status,report,generation,started);
       return report;
@@ -412,8 +412,8 @@ export class Doctor {
     }
     const debt = progressSummary(this.store,kind);
     coverage.pending_pages = debt.pending;
-    const singleUntil = singlePageBoundary(sweep, selected.at(-1)?.slug ?? "", complete);
-    const grow = !singleUntil && acceptable && !this.budgetAdjustments.length && adaptive < configuredPages &&
+    const splitUntil = splitBoundary(sweep, selected.at(-1)?.slug ?? "", complete);
+    const grow = !splitUntil && acceptable && !this.budgetAdjustments.length && adaptive < configuredPages &&
       selected.length === pageLimit && Number(inputBudget.prompt_chars) < limits.chars * 0.75 &&
       Number(inputBudget.estimated_prompt_tokens) < limits.tokens * 0.75;
     if (grow) {
@@ -439,7 +439,7 @@ export class Doctor {
       runtime: "typescript",
     };
     this.store.setState(stateKey, stableJson({ generation_id: published.generation_id, offset: complete ? 0 : nextOffset,
-      single_until: singleUntil,
+      single_until: splitUntil,
       after_slug: complete ? debt.pending ? pages.at(-1)?.slug ?? "" : "" : selected.at(-1)?.slug ?? "", ...turn.ordinaryState, scan_complete:complete }));
     this.store.recordHealth(kind, report.status, report, String(report.generation_id ?? "") || null, started);
     return report;

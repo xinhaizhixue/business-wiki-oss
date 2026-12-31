@@ -4,6 +4,7 @@
 
 - When updating a page, the extractor can omit unchanged verified claims if the draft includes another cited claim. The Wiki restores the originals and their exact evidence before review and counts them toward the page limits.
 - The extractor now sees how many claims on each suggested page are verified. It must still provide the full body, new evidence and separate citations for both sides of any change or dispute.
+- After an audit hits the output limit, the Wiki keeps the smaller batch size through the affected group. Completing the first half no longer pulls extra pages into the second half.
 
 ## [1.0.15](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.15)
 
