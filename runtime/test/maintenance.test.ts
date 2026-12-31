@@ -161,6 +161,38 @@ test("a compact ruling keeps the revised scope and restores same-page evidence o
   assert.deepEqual(result.issues, draft.issues);
 });
 
+test("the first ruling flags unavailable draft and review links without guessing replacements", async () => {
+  const publisher = new Publisher(config, store);
+  publisher.publish(proposal([page("preview-target")]), "fixture");
+  const draft = page("preview-guide");
+  draft.body += " [[preview-target|Preview]] [[preview-steps]] [[absent-guide]]";
+  draft.links = ["preview-target"];
+  const change = proposal([draft, page("preview-steps")]);
+  const review = { verdict: "revise" as const, reason: "Clarify links", unsupported_claims: [], conflicts: [],
+    required_actions: ["See `preview-targt` and [[preview-steps]]."] };
+  const before = structuredClone(change);
+  const runner = { async run(role: string, input: string) {
+    assert.equal(role, "adjudicator");
+    const packet = JSON.parse(input.split("<workspace_packet>\n")[1]!.split("\n</workspace_packet>")[0]!);
+    if (store.wikiPage("absent-guide")) {
+      assert.equal(packet.unavailable_link_targets, undefined);
+    } else {
+      assert.deepEqual(packet.unavailable_link_targets, ["absent-guide", "preview-targt"]);
+    }
+    assert.deepEqual(packet.skeptic_or_gate_review, review);
+    assert.equal(packet.extractor_proposal.pages[0].body, draft.body);
+    return packet.extractor_proposal; // A model ignoring the finding still cannot publish.
+  } } as unknown as AgentRunner;
+  const pipeline = new Pipeline(config, store, runner);
+  const result = await pipeline.adjudicate(change, review, {}, []);
+  assert.deepEqual(change, before);
+  assert.throws(() => publisher.publish(result, "invalid"), /broken-link.*absent-guide/);
+  assert.equal(store.wikiPage(draft.slug), null);
+  publisher.publish(proposal([page("absent-guide"), page("preview-targt")]), "new destinations");
+  publisher.publish(await pipeline.adjudicate(change, review, {}, []), "valid");
+  assert.equal(store.wikiPage(draft.slug)!.body, draft.body);
+});
+
 test("a compact repair restores the verified history and unchanged scope before independent review", async () => {
   const original = page("retained-history");
   original.claims.push({ text: "Existing records must keep their exact evidence references.", status: "verified",

@@ -51,6 +51,12 @@ function realPathExists(path: string): boolean {
   }
 }
 
+export function wikiLinkTargets(body: string, links: string[] = []): Set<string> {
+  const targets = new Set(links);
+  for (const match of body.matchAll(WIKI_LINK)) targets.add(match[1]!);
+  return targets;
+}
+
 export function structuralReport(store: Store, pages: Map<string, WikiPage>): StructuralReport {
   const errors: StructuralIssue[] = [];
   const warnings: StructuralIssue[] = [];
@@ -68,8 +74,7 @@ export function structuralReport(store: Store, pages: Map<string, WikiPage>): St
   for (const [slug, page] of pages) {
     const normalizedTitle = page.title.trim().toLocaleLowerCase();
     titles.set(normalizedTitle, [...(titles.get(normalizedTitle) ?? []), slug]);
-    const bodyLinks = [...page.body.matchAll(WIKI_LINK)].map((match) => match[1]).filter((value): value is string => Boolean(value));
-    const links = new Set([...bodyLinks, ...page.links]);
+    const links = wikiLinkTargets(page.body, page.links);
     outbound.set(slug, links.size);
     for (const target of links) {
       if (!pages.has(target)) errors.push({ kind: "broken-link", page: slug, message: `missing target ${target}` });
