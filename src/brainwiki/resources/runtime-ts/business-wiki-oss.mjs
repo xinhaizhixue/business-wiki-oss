@@ -47277,18 +47277,27 @@ var Store = class _Store {
       const priority = table2 === "sources" ? `${expedite ? "(kind='correction') DESC," : ""}${preferredIds.length ? "CASE WHEN id IN (SELECT value FROM json_each(?)) THEN 0 ELSE 1 END," : ""}` : "priority DESC,";
       const now = queueCutoff();
       const cutoff2 = availableBy && availableBy < now ? availableBy : now;
+      const preferred = table2 === "sources" && preferredIds.length ? [JSON.stringify(preferredIds)] : [];
+      const isolated2 = "(error GLOB ? OR error GLOB ?)";
       const candidates3 = database2.prepare(
         `SELECT * FROM ${table2}
            WHERE status='queued' AND available_at <= ? ${ids ? "AND id IN (SELECT value FROM json_each(?))" : ""}
-           ORDER BY ${priority} CASE WHEN attempts>0 AND available_at>? AND (error GLOB ? OR error GLOB ?) THEN available_at ELSE created_at END,created_at,id LIMIT ?`
+           ORDER BY ${priority} CASE WHEN attempts>0 AND available_at>? AND ${isolated2} THEN available_at ELSE created_at END,created_at,id LIMIT ?`
       ).all(
         cutoff2,
         ...ids ? [JSON.stringify(ids)] : [],
-        ...table2 === "sources" && preferredIds.length ? [JSON.stringify(preferredIds)] : [],
+        ...preferred,
         rejoinBefore,
         ...isolatedOutputPatterns,
         Math.max(1, limit)
       );
+      const first2 = candidates3[0];
+      if (!ids && rejoinBefore && first2 && text3(first2.available_at) <= rejoinBefore && retryIndividually(first2.error)) {
+        candidates3[0] = database2.prepare(
+          `SELECT * FROM ${table2} WHERE status='queued' AND available_at<=? AND (id=? OR ${isolated2})
+           ORDER BY ${priority} available_at,created_at,id LIMIT 1`
+        ).get(first2.available_at, first2.id, ...isolatedOutputPatterns, ...preferred);
+      }
       const worker = this.config.worker;
       const requested = Number(worker?.max_compile_evidence_chars ?? 5e4);
       const budget = Number.isFinite(requested) ? Math.max(5e4, Math.min(2e5, requested)) : 5e4;

@@ -769,14 +769,26 @@ export class Store {
       // An earlier cutoff can only narrow eligibility. Select and claim under
       // one lock so a fresh retry cannot inherit another source's wait time.
       const cutoff = availableBy && availableBy < now ? availableBy : now;
+      const preferred = table === "sources" && preferredIds.length ? [JSON.stringify(preferredIds)] : [];
+      const isolated = "(error GLOB ? OR error GLOB ?)";
       const candidates = database
         .prepare(
           `SELECT * FROM ${table}
            WHERE status='queued' AND available_at <= ? ${ids ? "AND id IN (SELECT value FROM json_each(?))" : ""}
-           ORDER BY ${priority} CASE WHEN attempts>0 AND available_at>? AND (error GLOB ? OR error GLOB ?) THEN available_at ELSE created_at END,created_at,id LIMIT ?`,
+           ORDER BY ${priority} CASE WHEN attempts>0 AND available_at>? AND ${isolated} THEN available_at ELSE created_at END,created_at,id LIMIT ?`,
         )
-        .all(cutoff, ...(ids ? [JSON.stringify(ids)] : []), ...(table === "sources" && preferredIds.length ? [JSON.stringify(preferredIds)] : []),
+        .all(cutoff, ...(ids ? [JSON.stringify(ids)] : []), ...preferred,
           rejoinBefore, ...isolatedOutputPatterns, Math.max(1, limit)) as Row[];
+      // Only an overdue retry that already won the first slot can yield it.
+      // A fresh failure moves behind peers whose retry deadlines came first,
+      // even if its original creation time is older than all of theirs.
+      const first = candidates[0];
+      if (!ids && rejoinBefore && first && text(first.available_at) <= rejoinBefore && retryIndividually(first.error)) {
+        candidates[0] = database.prepare(
+          `SELECT * FROM ${table} WHERE status='queued' AND available_at<=? AND (id=? OR ${isolated})
+           ORDER BY ${priority} available_at,created_at,id LIMIT 1`,
+        ).get(first.available_at!, first.id!, ...isolatedOutputPatterns, ...preferred) as Row;
+      }
       const worker = this.config.worker as Record<string, unknown> | undefined;
       const requested = Number(worker?.max_compile_evidence_chars ?? 50_000);
       const budget = Number.isFinite(requested) ? Math.max(50_000, Math.min(200_000, requested)) : 50_000;
