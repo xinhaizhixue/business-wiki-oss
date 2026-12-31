@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { beforeEach, afterEach } from "node:test";
 
-import { AgentRunner } from "../src/agent.js";
+import { AgentInvocationFailure, AgentProvidersCoolingDown, AgentRunner, providerCircuitStatus } from "../src/agent.js";
+import { AgentBudgetExhausted, withAgentBudget } from "../src/agent-budget.js";
 import { AgentOutputSyntaxError, agentInputPrompt, validationFeedbackPrompt } from "../src/agent-output.js";
 import { initializeWorkspace } from "../src/bootstrap.js";
 import { loadConfig } from "../src/config.js";
@@ -55,6 +56,91 @@ function validate(value: Record<string, unknown>): void {
 function receipts(): Array<Record<string, any>> {
   return readdirSync(join(config._brain_home, "logs")).map(name => JSON.parse(readFileSync(join(config._brain_home, "logs", name), "utf8")));
 }
+
+test("nonzero startup exits cool down across roles and keep configuration excerpts out of receipts", async (t) => {
+  config.worker = { agent_timeout_seconds: 20 };
+  const invoke = (role: string) => new AgentRunner(config).run(role, "synthetic request", "probe.schema.json", { fresh: true });
+  for (const role of ["doctor", "skeptic", "extractor"]) {
+    const diagnostic = role === "doctor" ? "unexpected startup failure" : "Error loading config:\nprivate-setting-example";
+    useTraex(binary("startup-failed", `console.error(${JSON.stringify(diagnostic)}); process.exitCode = 1;`));
+    await assert.rejects(invoke(role), (e) => {
+      assert.ok(e instanceof AgentInvocationFailure);
+      assert.equal(e.attempts[0]?.category, "process-failed");
+      assert.doesNotMatch(e.message, /private-setting-example/);
+      return true;
+    });
+  }
+  const circuit = providerCircuitStatus(config).traex as { retry_at: string; consecutive_failures: number };
+  assert.equal(circuit.consecutive_failures, 3);
+  assert.ok(Date.parse(circuit.retry_at) > Date.now());
+  useTraex(binary("recovered", `writeFileSync(output, '{"ok":true}');`));
+  await assert.rejects(invoke("doctor"), AgentProvidersCoolingDown);
+  const logs = receipts();
+  assert.equal(logs.length, 3);
+  assert.ok(logs.every(row => row.validation_error_category === "process-failed"));
+  assert.doesNotMatch(JSON.stringify(logs), /private-setting-example/);
+  t.mock.method(Date, "now", () => Date.parse(circuit.retry_at));
+  assert.equal((await invoke("doctor")).ok, true);
+  assert.equal((providerCircuitStatus(config).traex as { consecutive_failures: number }).consecutive_failures, 0);
+});
+
+const unsupported = JSON.stringify({ error: { message: "The parameter 'response_format.type' specified in the request is not valid: 'json_schema' is not supported by this model." } });
+const rejectNative = `if(args.includes('--output-schema')){
+  console.log(JSON.stringify({type:'turn.failed',error:{message:${JSON.stringify(unsupported)}}}));process.exit(1);
+}`;
+
+test("an explicit TraeX transport rejection retries the same validated request and remembers the model only briefly", async (t) => {
+  useTraex(binary("no-schema-transport", `${rejectNative}
+if(!args.includes('--json')||!args.includes('--output-last-message')||args[args.indexOf('--sandbox')+1]!=='read-only'||
+   !args.includes('--ephemeral')||!args.includes('--ignore-rules')||!args.includes('features.plugin_hooks=false'))process.exit(2);
+writeFileSync(output,JSON.stringify(${JSON.stringify(proposal())}));`), 0);
+  let checked = 0;
+  const invoke = () => new AgentRunner(config).run("extractor", "Synthetic prerequisite", "proposal.schema.json",
+    { fresh: true, validate, beforeAttempt: () => { checked++; } });
+  await withAgentBudget(Date.now() + 60_000, 2, async budget => {
+    await invoke();
+    assert.equal(budget.calls, 2);
+  });
+  assert.equal(checked, 2);
+  await invoke();
+  const logs = receipts();
+  assert.equal(logs.length, 3);
+  assert.equal(logs.filter(row => row.validation_error_category === "response-schema-invalid").length, 1);
+  assert.equal(logs.filter(row => row.schema_transport === "prompt" && row.outcome === "validated").length, 2);
+  assert.equal(new Set(logs.map(row => [row.provider, row.model, row.model_alias, row.input_sha256, row.schema_sha256].join("/"))).size, 1);
+  config.agent = { provider: "traex", models: { traex: { mode: "explicit", model: "another-model" } } };
+  await invoke();
+  assert.equal(receipts().filter(row => row.model === "another-model").length, 2);
+  const later = Date.now() + 86_401_000;
+  t.mock.method(Date, "now", () => later);
+  await invoke();
+  assert.equal(receipts().length, 7);
+  await assert.rejects(new AgentRunner(config).run("extractor", "No validator", "proposal.schema.json"), /not supported by this model/);
+  assert.equal(receipts().length, 8);
+});
+
+test("a rejected schema request consumes budget and prompt delivery still enforces the nested contract", async () => {
+  const incomplete = proposal();
+  delete incomplete.pages[0].applicability.excluded_subjects;
+  useTraex(binary("incomplete-contract", `${rejectNative}
+writeFileSync(output,JSON.stringify(${JSON.stringify(incomplete)}));`), 0);
+  const invoke = () => new AgentRunner(config).run("extractor", "Synthetic prerequisite", "proposal.schema.json", { validate });
+  await withAgentBudget(Date.now() + 60_000, 1, async budget => {
+    await assert.rejects(invoke(), AgentBudgetExhausted);
+    assert.equal(budget.calls, 1);
+  });
+  assert.equal(receipts().length, 1);
+  await assert.rejects(invoke(), /missing required property excluded_subjects/);
+  assert.equal(receipts().length, 2);
+  assert.ok(receipts().some(row => row.schema_transport === "prompt" && row.outcome === "invalid-output"));
+});
+
+test("TraeX keeps the native schema cooldown for ordinary schema errors", async () => {
+  useTraex(binary("invalid-schema", `console.error('Invalid schema for response_format: missing required property');process.exit(1);`));
+  await assert.rejects(new AgentRunner(config).run("extractor", "Synthetic task", "proposal.schema.json", { validate }), /Invalid schema/);
+  assert.equal(receipts().length, 1);
+  assert.ok((providerCircuitStatus(config).traex as { retry_at: string }).retry_at);
+});
 
 test("a CLI which ignores the schema flag still receives the full nested output contract on stdin", async () => {
   const path = binary("ignores-schema-flag", `const schema=JSON.parse(input.split('<output_schema>\\n')[1].split('\\n</output_schema>')[0]);

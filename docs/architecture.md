@@ -429,15 +429,28 @@ requeues the Source immediately. The Worker clamps legacy seven-day schedules
 to the current policy and releases due rows in bounded batches, preventing a
 recovery stampede from starving fresh knowledge.
 
-Systemic Provider failures use a separate circuit boundary. Authentication or
-model-metadata failures open that Provider for a bounded cooldown; repeated
-timeouts and upstream failures do the same only after their threshold. A batch
+Systemic Provider failures use a separate circuit boundary. Authentication,
+model metadata and upstream failures can start a bounded cooldown. Repeated
+timeouts and process failures do so at their respective thresholds. A nonzero
+exit with an unrecognized diagnostic counts as a process failure across roles.
+The worker omits configuration parser excerpts from the error log. A batch
 deferred because every configured Provider is cooling down is returned to the
 queue without consuming another item attempt. Batch telemetry stores only the
 safe category, Provider/model labels, item count, normalized signature and
 timestamp. Raw prompts, model output, credentials and request identifiers are
 excluded. This keeps “one failed call affected four records” distinct from
 “four independent model failures”.
+
+TraeX normally receives the schema in the prompt and through the native
+output flag. A nonzero exit with no response file and an explicit backend
+rejection of `response_format.type=json_schema` can retry once without the
+flag. This requires a local validator. The model, prompt, sandbox and
+evidence checks stay the same. The retry rechecks permission and consumes
+its own request. Invalid schema definitions still trigger the usual
+cooldown. The library keeps a single digest of the affected CLI, settings,
+environment and model for up to 24 hours. A dynamic environment resolver
+disables reuse. The local receipt marks prompt delivery with
+`schema_transport: "prompt"`.
 
 ## Bounded Generation history
 

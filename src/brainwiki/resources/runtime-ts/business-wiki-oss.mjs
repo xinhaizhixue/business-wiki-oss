@@ -42692,6 +42692,16 @@ function inheritedTraexModel(configPath, alias, provider) {
 }
 var TraexMetadataUnavailable = class extends Error {
 };
+var TraexSchemaUnsupported = class extends Error {
+};
+function rejectedTraexSchema(summary) {
+  try {
+    const message = JSON.parse(summary)?.error?.message;
+    return typeof message === "string" && /^The parameter [\x60'"]?response_format\.type[\x60'"]?[^\r\n]{0,100}[\x60'"]?json_schema[\x60'"]? is not supported by this model\b/i.test(message);
+  } catch {
+    return false;
+  }
+}
 function rejectedTraexModel(stderr, requested) {
   const match = /^Error: thread\/start: thread\/start failed: model \x60([^\x60\r\n]+)\x60 is unavailable because its metadata could not be resolved(?: \(code -?\d+\))?$/.exec(stderr.trim());
   return match !== null && match[1] === requested;
@@ -43813,6 +43823,22 @@ var AgentProvidersCoolingDown = class extends Error {
 function sha2562(value) {
   return createHash4("sha256").update(value).digest("hex");
 }
+function traexTransportKey(binary, model, selection, environment) {
+  try {
+    const configTime = statSync2(selection.user_config_path, { throwIfNoEntry: false })?.mtimeMs;
+    return sha2562(JSON.stringify([binary, statSync2(binary).mtimeMs, model, selection, configTime, environment]));
+  } catch {
+    return "";
+  }
+}
+function promptSchemaKnown(path, key2) {
+  try {
+    const info = statSync2(path, { throwIfNoEntry: false });
+    return !!info && info.size === key2.length && Date.now() - info.mtimeMs < 864e5 && readFileSync13(path, "utf8") === key2;
+  } catch {
+    return false;
+  }
+}
 function providers(config) {
   const requested = String(config.agent?.provider ?? "auto");
   if (requested === "traex" || requested === "codex" || requested === "claude") return [requested];
@@ -44088,11 +44114,15 @@ var AgentRunner = class {
       }
       modelLoop: for (const model of candidates3) {
         let attemptPrompt = inputPrompt;
+        const transportPath = join16(this.config._brain_home, "state", "traex-prompt-schema");
+        const transportKey = selected === "traex" && options2.validate && !environmentPolicy.dynamic ? traexTransportKey(binary, model, modelSelection, environmentPolicy.fingerprint) : "";
+        let promptSchema = !!transportKey && promptSchemaKnown(transportPath, transportKey);
         const validationRetries = selected === "traex" ? Math.max(0, Math.min(Number(selectedConfig.output_validation_retries ?? 1), 2)) : 0;
-        for (let attempt = 0; attempt <= validationRetries; attempt += 1) {
+        for (let attempt = 0; attempt <= validationRetries; ) {
           options2.beforeAttempt?.();
           const receipt = {
             schemaName,
+            promptSchema,
             startedAt: Date.now(),
             source: modelSelection.source,
             alias: model === "default" || inheritsTraex ? modelSelection.effective_model : model,
@@ -44150,6 +44180,12 @@ var AgentRunner = class {
               }
               throw error;
             }
+            if (error instanceof TraexSchemaUnsupported && options2.validate && !promptSchema && !validationStarted) {
+              this.recordAttemptValidation(receipt, "not-run", error);
+              if (transportKey) atomicWrite(transportPath, transportKey);
+              promptSchema = true;
+              continue;
+            }
             const message = redactText(redactEnvironmentValues(error instanceof Error ? error.message : String(error), receipt.redactionValues ?? [])).slice(0, 4e3);
             const invalid = validationStarted || retryableStructuredOutputFailure(error);
             const category = invalid ? "invalid-output" : providerFailureCategory(error);
@@ -44173,6 +44209,7 @@ var AgentRunner = class {
             const corrected = validationFeedbackPrompt(inputPrompt, error, rejectedResponse, options2.inputBudget, schemaName);
             if (!corrected) break;
             attemptPrompt = corrected;
+            attempt++;
           }
         }
       }
@@ -44220,8 +44257,7 @@ var AgentRunner = class {
     args.push(
       "--config",
       `model_reasoning_effort="${reasoning}"`,
-      "--output-schema",
-      schemaPath,
+      ...receipt.promptSchema ? [] : ["--output-schema", schemaPath],
       "--output-last-message",
       outputPath,
       "--json",
@@ -44374,7 +44410,7 @@ var AgentRunner = class {
     ).finally(() => {
       if (isolated) rmSync4(isolated, { recursive: true, force: true });
     });
-    const safeStderr = redactEnvironmentValues(result2.stderr, receipt.redactionValues);
+    const safeStderr = /^(?:error loading|failed to load) config(?:uration)?:/im.test(result2.stderr) ? "Could not load the Agent configuration." : redactEnvironmentValues(result2.stderr, receipt.redactionValues);
     const safeStdout = redactEnvironmentValues(result2.stdout, receipt.redactionValues);
     const failureSummary = result2.status === 0 ? "" : agentFailureSummary(safeStdout, safeStderr, result2.status);
     writeFileSync4(
@@ -44394,6 +44430,7 @@ var AgentRunner = class {
           process_status: result2.status === 0 ? "succeeded" : "failed",
           validation_status: "pending",
           output_schema: receipt.schemaName,
+          ...receipt.promptSchema ? { schema_transport: "prompt" } : {},
           schema_sha256: sha2562(readFileSync13(schemaPath)),
           input_chars: input.length,
           input_sha256: sha2562(input),
@@ -44411,10 +44448,14 @@ var AgentRunner = class {
       { mode: 384 }
     );
     if (result2.status !== 0) {
+      const category = providerFailureCategory(failureSummary);
+      if (selected === "traex" && !receipt.promptSchema && !result2.signal && !existsSync10(outputPath) && category === "response-schema-invalid" && rejectedTraexSchema(failureSummary)) {
+        throw new TraexSchemaUnsupported(failureSummary);
+      }
       if (selected === "traex" && !result2.signal && !result2.stdout.trim() && !existsSync10(outputPath) && rejectedTraexModel(result2.stderr, model === "default" ? receipt.alias : model)) {
         throw new TraexMetadataUnavailable(failureSummary);
       }
-      throw new Error(failureSummary);
+      throw new Error(category === "other" ? `Agent exited ${String(result2.status)}: ${failureSummary}` : failureSummary);
     }
     if (selected === "claude") {
       const envelope = images.length > 0 ? result2.stdout.trim().split(/\r?\n/).filter(Boolean).map((line) => parseAgentOutput(line)).reverse().find((value) => value.type === "result") : parseAgentOutput(result2.stdout);
