@@ -160,6 +160,41 @@ test("a disputed title remains a caution after the leading result even when its 
   assert.ok(buildSearchContext(store, named, { ...options, filters: { status: "verified" } }).pages.every(p => p.slug !== "trial"));
 });
 
+test("a small vector advantage alone does not put a disputed partial match above a verified one", () => {
+  publish(...[55, 235].map(n => {
+    const summary = "上传应复核审批记录、版本和前置条件，保留来源。ticket" + n;
+    const status = n === 55 ? "verified" : "disputed";
+    return page("guide-" + String(n).padStart(6, "0"), other, {
+      title: "上传流程 " + n, summary, aliases: ["recipe-" + n], tags: ["guide", "release"],
+      body: summary + " release-" + n + " 记录正文 " + "跨项目核查".repeat(12), status,
+      claims: [{ text: summary, status, confidence: 0.9, evidence: [ref(other)] }],
+    });
+  }));
+  const hits = buildSearchContext(store, "ticket5 上传", { cwd: root, limit: 2, record: false });
+  assert.deepEqual(hits.pages.map(p => p.status), ["verified", "disputed"]);
+});
+
+test("short searches still score the matching claim when many summaries repeat the query", () => {
+  const query = "Amber glaze temperature";
+  for (let batch = 0; batch < 2; batch++) {
+    publish(...Array.from({ length: 12 }, (_, n) => {
+      const i = batch * 12 + n;
+      const match = i === 5;
+      const label = query + " " + i;
+      return page(match ? "calibration" : "guide-" + i, other, {
+        title: label, summary: label, body: match ? query + " calibration" : label.repeat(4),
+        claims: [{ text: match ? query + " is set after calibration." : "General background",
+          status: "verified", confidence: 0.9, evidence: [ref(other)] }],
+      });
+    }));
+  }
+  for (const limit of [12, 10, 5, 2, 1]) {
+    const result = buildSearchContext(store, query, { cwd: root, limit, record: false });
+    assert.equal(result.pages.length, limit);
+    assert.equal(result.pages[0]?.slug, "calibration", "limit " + limit);
+  }
+});
+
 test("exact names migrate on writable open and follow changes without trusting stale rows", () => {
   publish(page("manual", other, { title: "《Amber map》", aliases: ["A-17", "a-17"] }), page("other", other));
   const lookup = (s: Store, name: string) => {

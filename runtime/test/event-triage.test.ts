@@ -9,7 +9,10 @@ import { initializeWorkspace } from "../src/bootstrap.js";
 import { loadConfig } from "../src/config.js";
 import { decodeTriageValue, encodeEventTriage, triageQueuedEvents, type TriageRow } from "../src/event-triage.js";
 import { finishEventWindow, prepareEventWindow } from "../src/event-coverage.js";
+import { Pipeline } from "../src/pipeline.js";
 import { Store } from "../src/store.js";
+import { Worker } from "../src/worker.js";
+import { workerReceipt } from "../src/worker-receipt.js";
 
 let root: string; let store: Store;
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), "wiki-event-triage-")); store = new Store(loadConfig(String(initializeWorkspace(root, { rootsMode: "none" }).brain_home)), { readOnly: false }); store.initialize(); });
@@ -23,6 +26,41 @@ function fake(accept: boolean, omit = false): AgentRunner {
     options.validate?.(value); return value;
   } } as unknown as AgentRunner;
 }
+
+test("a provider cooldown defers triage and compilation without reporting a failed batch", async t => {
+  const config = store.config;
+  config.agent = { provider: "traex" };
+  config.traex = { executable: join(root, "unused") };
+  store.setState("event-triage.enabled", "1");
+  event("evt-wait", { prompt: "Progress" });
+  const retry = Math.trunc(Date.now() / 1000) * 1000 + 900_500;
+  writeFileSync(join(config._brain_home, "state", "provider-circuits.json"),
+    JSON.stringify({ traex: { category: "agent-auth", retry_at: new Date(retry).toISOString() } }));
+  const receipt = workerReceipt(await new Worker(config, store).runOnce({ runHealth: false }));
+  assert.ok("ingestion" in receipt);
+  assert.equal(receipt.agent_budget.calls, 0);
+  assert.deepEqual(receipt.failures, {});
+  assert.equal(receipt.event_triage?.reason, "provider-cooldown");
+  assert.ok("deferred" in receipt.event_triage && receipt.event_triage.deferred === true);
+  assert.equal(receipt.ingestion.events.failed, 0);
+  assert.equal(receipt.ingestion.events.deferred, 1);
+  assert.deepEqual(receipt.ingestion.events.reasons, { "provider-cooldown": 1 });
+  assert.equal(store.queueFailureSummary().actual_failed_batches, 0);
+  assert.equal(store.queueCounts()["events.queued"], 1);
+  assert.equal(store.readyWorkCount(), 0);
+
+  let now = retry - 1;
+  t.mock.method(Date, "now", () => now);
+  assert.equal(store.readyWorkCount(), 0);
+  assert.equal(store.eventBatchStats().count, 0);
+  assert.deepEqual(store.claimEvents(1), []);
+  now = retry;
+  assert.equal(store.readyWorkCount(), 1);
+  assert.equal(store.eventBatchStats().count, 1);
+  const resumed = new Worker(config, store, new Pipeline(config, store, fake(true)));
+  await resumed.runOnce({ runHealth: false });
+  assert.equal(store.queueCounts()["events.done"], 1);
+});
 
 test("event transport is lossless across Unicode, repeated boilerplate and reserved-looking user objects", () => {
   const payload = { prompt: ("保留换行与 Unicode 😀 é\r\n".repeat(200)), nested: { type: "shared_text", fragments: ["T900"] }, array: [null, 5, true], turn_id: "one" };

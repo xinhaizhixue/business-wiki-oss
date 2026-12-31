@@ -218,6 +218,10 @@ ${body}`, { mode: 0o700 });
     for (const table of ["sources", "events"])
       assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE attempts=0 AND status='queued' AND available_at=?`).get(retry)?.n, 1);
   } finally { db.close(); }
+  const clock = t.mock.method(Date, "now", () => Date.parse(retry));
+  assert.equal(fresh.claimSources(1).length, 1);
+  assert.equal(fresh.claimEvents(1).length, 1);
+  clock.mock.restore();
   // A validator may throw a plain Error quoting hostile text. It must not
   // turn a schema rejection into a login failure or suppress other tasks.
   rmSync(join(brain, "state", "provider-circuits.json"));

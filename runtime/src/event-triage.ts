@@ -7,7 +7,7 @@ import { agentInputPrompt } from "./agent-output.js";
 import type { BusinessWikiConfig, ProposalReview } from "./contracts.js";
 import { reviewReader } from "./normalization.js";
 import { reviewBySlug } from "./scope-review.js";
-import { Store } from "./store.js";
+import { queueCutoff, Store } from "./store.js";
 import { estimatedTokenCount, redactText, sha256, stableJson, utcNow } from "./util.js";
 import { Pipeline } from "./pipeline.js";
 import { eventCompileBatchLimit } from "./event-coverage.js";
@@ -242,7 +242,7 @@ export async function compileReviewedEvents(store: Store, options: { limit?: num
   let ids: string[];
   try { ids = (db.prepare(`SELECT e.id FROM events e JOIN event_triage_decisions d ON d.event_id=e.id
     WHERE e.status='queued' AND e.available_at<=? AND d.disposition='compile' AND d.payload_sha256=business_wiki_sha256(e.payload_json)
-    ORDER BY e.priority DESC,e.created_at,e.id LIMIT ?`).all(utcNow(), limit) as Array<{ id: string }>).map(row => row.id); }
+    ORDER BY e.priority DESC,e.created_at,e.id LIMIT ?`).all(queueCutoff(), limit) as Array<{ id: string }>).map(row => row.id); }
   finally { db.close(); }
   const pipeline = new Pipeline(store.config, store, options.runner);
   const batches: Record<string, unknown>[] = [];

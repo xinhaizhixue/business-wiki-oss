@@ -1,5 +1,5 @@
 import { AgentBudgetExhausted, withAgentBudget } from "./agent-budget.js";
-import { providersCoolingDown } from "./agent.js";
+import { AgentProvidersCoolingDown, providersCoolingDown } from "./agent.js";
 import { assertLocalInstance } from "./local-instance.js";
 import { existsSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
@@ -15,9 +15,9 @@ import { indexRecovery } from "./applicability-schedule.js";
 import { buildSearchContext } from "./intelligence.js";
 import { replayLearning } from "./learning.js";
 import { assessKnowledgeUse } from "./knowledge-outcomes.js";
-import { Store } from "./store.js";
+import { queueCutoff, Store } from "./store.js";
 import { pendingSourceCoverage, reconcileSourceCoverage, sourceCoverageReport } from "./source-coverage.js";
-import { ensureWakeSignal, isoTimestamp, redactText, utcNow } from "./util.js";
+import { ensureWakeSignal, redactText, utcNow } from "./util.js";
 import { applyPageTierPlan, applyPhysicalStoragePlan, pageTierPlan, physicalStoragePlan } from "./physical-storage.js";
 import { maintainGenerationHistory } from "./history-compaction.js";
 import { ensureSemanticIndex } from "./semantic.js";
@@ -35,6 +35,12 @@ type JsonObject = Record<string, unknown>;
 
 const INGESTION_RESERVE_SECONDS = 1200;
 const INGESTION_RESERVE_CALLS = 8;
+
+function deferralReason(error: unknown) {
+  if (error instanceof AgentBudgetExhausted) return error.reason;
+  if (error instanceof AgentProvidersCoolingDown) return "provider-cooldown";
+  return undefined;
+}
 
 function object(value: unknown): JsonObject {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as JsonObject) : {};
@@ -312,7 +318,7 @@ export class Worker {
         const start = Date.now();
         const slice = ingestionReserve * 1000;
         await withAgentBudget(start + slice, reservedCalls, async scope => {
-          await processSources(isoTimestamp(start - slice));
+          await processSources(queueCutoff(start - slice));
           calls.early_sources = scope.calls;
         });
         // Move only the consumed part of the reserve. The parent budget
@@ -360,7 +366,9 @@ export class Worker {
           triageQueuedEvents(this.store, { run: true, apply: true, limit, runner: this.pipeline.runner }));
       } catch (error) {
         if (isUpdatePreempted(error)) throw error;
-        results.event_triage = error instanceof AgentBudgetExhausted ? { deferred: true, reason: error.reason } : { error: redactText(error instanceof Error ? error.message : String(error)).slice(0, 1000) };
+        const reason = deferralReason(error);
+        results.event_triage = reason ? { deferred: true, reason }
+          : { error: redactText(error instanceof Error ? error.message : String(error)).slice(0, 1000) };
       }
     }
     if (Date.now() >= deadline) { results.timed_out = true; results.stop_reason = "max_run_seconds"; }
@@ -488,7 +496,8 @@ export class Worker {
       return await this.pipeline.processItems(table, rows);
     } catch (error) {
       if (isUpdatePreempted(error)) throw error;
-      if (error instanceof AgentBudgetExhausted) return { processed:0,deferred:rows.length,published:false,reason:error.reason };
+      const reason = deferralReason(error);
+      if (reason) return { processed: 0, deferred: rows.length, published: false, reason };
       return {
         processed: rows.length,
         published: false,
