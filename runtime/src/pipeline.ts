@@ -23,7 +23,7 @@ import {
 } from "./normalization.js";
 import { contextActionHints, evidenceContextSubjects } from "./context-identity.js";
 import { learningFocus } from "./learning.js";
-import { Publisher } from "./publisher.js";
+import { Publisher, wikiLinkTargets } from "./publisher.js";
 import { formatContext, search } from "./retrieval.js";
 import { automaticRecheckDelaySeconds, outputRetryHint, proposalRetry, updateInterruption } from "./retry-policy.js";
 import { authorizeSource, plaintextDeclaration } from "./storage-policy.js";
@@ -180,20 +180,38 @@ function relevantContext(store: Store, records: EvidenceRecord[]): string {
 // which did not yet exist. Bind cached answers to those targets as well.
 function targets(proposal: WikiProposal): string[] {
   return [
-    ...proposal.pages.flatMap(p => [p.slug, ...p.links, ...(p.applicability?.requires ?? []),
+    ...proposal.pages.flatMap(p => [p.slug, ...wikiLinkTargets(p.body, p.links), ...(p.applicability?.requires ?? []),
       ...(p.applicability?.conflicts ?? []), ...(p.applicability?.supersedes ?? [])]),
     ...proposal.issues.flatMap(issue => issue.related_slugs),
   ];
 }
 
-function targetScope(store: Store, slugs: string[]): string {
-  if (!slugs.length) return "none";
+function targetRows(store: Store, slugs: string[]) {
   const db = store.connect();
   try {
-    const rows = db.prepare("SELECT slug,content_hash FROM pages WHERE slug IN (SELECT value FROM json_each(?)) ORDER BY slug")
+    return db.prepare("SELECT slug,content_hash FROM pages WHERE slug IN (SELECT value FROM json_each(?)) ORDER BY slug")
       .all(JSON.stringify(slugs));
-    return sha256(stableJson([slugs, rows]));
   } finally { store.release(db); }
+}
+
+function targetScope(store: Store, slugs: string[]): string {
+  return slugs.length ? sha256(stableJson([slugs, targetRows(store, slugs)])) : "none";
+}
+
+// A review can introduce a misspelling even when the draft links are correct.
+// Report absence only. Never infer a replacement or edit the candidate locally.
+function unavailableLinkTargets(store: Store, proposal: WikiProposal, review: ProposalReview): string[] {
+  const actions = review.required_actions.join("\n");
+  const names = wikiLinkTargets(actions);
+  for (const page of proposal.pages) {
+    for (const slug of wikiLinkTargets(page.body, page.links)) names.add(slug);
+  }
+  if (!names.size) return [];
+  for (const match of actions.matchAll(/[`"'“‘]([a-z0-9][a-z0-9-]{0,79})[`"'”’]/g)) names.add(match[1]!);
+  for (const page of proposal.pages) names.delete(page.slug);
+  if (!names.size) return [];
+  for (const row of targetRows(store, [...names])) names.delete(String(row.slug));
+  return [...names].slice(0, 40);
 }
 
 function repositorySnapshots(config: BusinessWikiConfig): Array<Record<string, unknown>> {
@@ -537,10 +555,15 @@ export class Pipeline {
       ? { maxChars: limits.maxChars ?? Number.POSITIVE_INFINITY,
           ...(limits.maxTokens !== undefined ? { maxTokens: limits.maxTokens } : {}) }
       : undefined;
+    const unavailable = budget ? [] : unavailableLinkTargets(this.store, proposal, review);
+    if (unavailable.length) packet.unavailable_link_targets = unavailable;
     const adjudicatorPrompt = budget
       ? auditReviewPrompt(this.config, packet, "adjudicator", budget,
           (value) => prompt(this.config, "adjudicator", value, true), limits.recordTransport)
-      : prompt(this.config, "adjudicator", packet) + rulingHint(proposal, limits.outputRetry);
+      : prompt(this.config, "adjudicator", packet) + rulingHint(proposal, limits.outputRetry) +
+        (unavailable.length ? "\nNames in unavailable_link_targets are missing as Wiki destinations only. " +
+          "Keep valid links exactly spelled. Use existing or jointly proposed targets in links and [[...]]. " +
+          "Preserve supported text and code. Never guess a replacement." : "");
     let rejected: { proposal: WikiProposal; error: ValidationError } | null = null;
     const analysis = context.investigator_analysis as InvestigatorAnalysis | undefined;
     let raw: JsonObject;

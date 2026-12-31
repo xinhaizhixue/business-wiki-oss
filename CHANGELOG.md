@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.0.17](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.17)
+
+- Before resolving a disputed draft, the Wiki checks link destinations against local pages and pages proposed together. The first ruling can flag a missing destination or a misspelling in a review request without another round. The Wiki never guesses a replacement. Publication still rejects broken links.
+- Cached proposals also track destinations mentioned only in the page body, including links beyond the structured list.
+
 ## [1.0.16](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.16)
 
 - When updating a page, the extractor can omit unchanged verified claims if the draft includes another cited claim. The Wiki restores the originals and their exact evidence before review and counts them toward the page limits.

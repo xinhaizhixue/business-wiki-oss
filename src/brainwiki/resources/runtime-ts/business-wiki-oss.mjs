@@ -38858,7 +38858,7 @@ function readerPage(store, slug) {
 }
 
 // runtime/src/version.ts
-var VERSION = "1.0.16";
+var VERSION = "1.0.17";
 
 // runtime/src/lark-native-provider.ts
 import { spawnSync } from "node:child_process";
@@ -45758,6 +45758,11 @@ function realPathExists(path) {
     return false;
   }
 }
+function wikiLinkTargets(body2, links = []) {
+  const targets2 = new Set(links);
+  for (const match of body2.matchAll(WIKI_LINK)) targets2.add(match[1]);
+  return targets2;
+}
 function structuralReport(store, pages) {
   const errors = [];
   const warnings = [];
@@ -45775,8 +45780,7 @@ function structuralReport(store, pages) {
   for (const [slug, page] of pages) {
     const normalizedTitle = page.title.trim().toLocaleLowerCase();
     titles.set(normalizedTitle, [...titles.get(normalizedTitle) ?? [], slug]);
-    const bodyLinks = [...page.body.matchAll(WIKI_LINK)].map((match) => match[1]).filter((value) => Boolean(value));
-    const links = /* @__PURE__ */ new Set([...bodyLinks, ...page.links]);
+    const links = wikiLinkTargets(page.body, page.links);
     outbound.set(slug, links.size);
     for (const target of links) {
       if (!pages.has(target)) errors.push({ kind: "broken-link", page: slug, message: `missing target ${target}` });
@@ -66876,7 +66880,7 @@ function targets(proposal) {
   return [
     ...proposal.pages.flatMap((p) => [
       p.slug,
-      ...p.links,
+      ...wikiLinkTargets(p.body, p.links),
       ...p.applicability?.requires ?? [],
       ...p.applicability?.conflicts ?? [],
       ...p.applicability?.supersedes ?? []
@@ -66884,15 +66888,29 @@ function targets(proposal) {
     ...proposal.issues.flatMap((issue2) => issue2.related_slugs)
   ];
 }
-function targetScope(store, slugs) {
-  if (!slugs.length) return "none";
+function targetRows(store, slugs) {
   const db = store.connect();
   try {
-    const rows = db.prepare("SELECT slug,content_hash FROM pages WHERE slug IN (SELECT value FROM json_each(?)) ORDER BY slug").all(JSON.stringify(slugs));
-    return sha256(stableJson([slugs, rows]));
+    return db.prepare("SELECT slug,content_hash FROM pages WHERE slug IN (SELECT value FROM json_each(?)) ORDER BY slug").all(JSON.stringify(slugs));
   } finally {
     store.release(db);
   }
+}
+function targetScope(store, slugs) {
+  return slugs.length ? sha256(stableJson([slugs, targetRows(store, slugs)])) : "none";
+}
+function unavailableLinkTargets(store, proposal, review) {
+  const actions = review.required_actions.join("\n");
+  const names = wikiLinkTargets(actions);
+  for (const page of proposal.pages) {
+    for (const slug of wikiLinkTargets(page.body, page.links)) names.add(slug);
+  }
+  if (!names.size) return [];
+  for (const match of actions.matchAll(/[`"'“‘]([a-z0-9][a-z0-9-]{0,79})[`"'”’]/g)) names.add(match[1]);
+  for (const page of proposal.pages) names.delete(page.slug);
+  if (!names.size) return [];
+  for (const row2 of targetRows(store, [...names])) names.delete(String(row2.slug));
+  return [...names].slice(0, 40);
 }
 function repositorySnapshots(config) {
   const roots2 = Array.isArray(config.roots) ? config.roots : [];
@@ -67206,6 +67224,8 @@ ${record.text}`).join("\n"));
       maxChars: limits.maxChars ?? Number.POSITIVE_INFINITY,
       ...limits.maxTokens !== void 0 ? { maxTokens: limits.maxTokens } : {}
     } : void 0;
+    const unavailable = budget ? [] : unavailableLinkTargets(this.store, proposal, review);
+    if (unavailable.length) packet.unavailable_link_targets = unavailable;
     const adjudicatorPrompt = budget ? auditReviewPrompt(
       this.config,
       packet,
@@ -67213,7 +67233,7 @@ ${record.text}`).join("\n"));
       budget,
       (value) => prompt(this.config, "adjudicator", value, true),
       limits.recordTransport
-    ) : prompt(this.config, "adjudicator", packet) + rulingHint(proposal, limits.outputRetry);
+    ) : prompt(this.config, "adjudicator", packet) + rulingHint(proposal, limits.outputRetry) + (unavailable.length ? "\nNames in unavailable_link_targets are missing as Wiki destinations only. Keep valid links exactly spelled. Use existing or jointly proposed targets in links and [[...]]. Preserve supported text and code. Never guess a replacement." : "");
     let rejected2 = null;
     const analysis = context2.investigator_analysis;
     let raw;
