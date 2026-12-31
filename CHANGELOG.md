@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.0.15](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.15)
+
+- A final review can omit unchanged verified claims from its reply when it returns another cited claim on the same page. The Wiki restores the original claims and exact citations before validation. Changes, exceptions and both sides of a dispute still need explicit support. Restored history still counts toward page limits.
+- A draft and its final review now share one identical restoration notice. Distinct warnings and objections remain visible.
+
 ## [1.0.14](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.14)
 
 - When a single record exhausts its output corrections, the worker counts one failed attempt and lets other records proceed. At the configured limit it isolates the record until its next review. A pinned client that cannot sign in or connect still leaves the record queued without spending an attempt.

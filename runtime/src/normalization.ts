@@ -375,12 +375,16 @@ export function preserveVerifiedClaims(store: Store, proposal: WikiProposal): Wi
     page.links = [...new Set([...page.links, ...previous.links])];
     page.aliases = [...new Set([...page.aliases, ...previous.aliases])];
     page.tags = [...new Set([...page.tags, ...previous.tags])];
-    result.issues.push({
+    const notice: WikiProposal["issues"][number] = {
       kind: "verified-claim-preservation",
       severity: "info",
       message: `deterministic guard restored ${protectedClaims.length} verified claim(s) omitted or weakened in full-page update ${page.slug}`,
       related_slugs: [page.slug],
-    });
+    };
+    // An adjudicator may return the notice already attached to the draft.
+    const noticeKey = stableJson(notice);
+    if (!result.issues.some(issue => issue.kind === notice.kind && stableJson(issue) === noticeKey))
+      result.issues.push(notice);
   }
   return result;
 }

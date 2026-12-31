@@ -90,6 +90,38 @@ test("bounded structural audit retains full counts and errors while bounding iss
   assert.ok(JSON.stringify(bounded).length < 30000);
 });
 
+test("a compact ruling keeps the revised scope and restores same-page evidence once", async () => {
+  const original = page("menu-history");
+  const history = { text: "Existing records must keep their exact evidence references.", status: "verified" as const,
+    confidence: 0.91, evidence: [{ source_id: source, locator: "chars:60-100" }] };
+  original.claims.push(history);
+  new Publisher(config, store).publish(proposal([original]), "fixture");
+  const update = page(original.slug);
+  update.applicability = { version: 1, required: true, subjects: [{ id: "topic:menu", aliases: [] }],
+    actions: [], excluded_actions: ["deploy"], excluded_subjects: [], environments: [], conditions: ["Preview only"],
+    requires: [], supersedes: [], conflicts: [], evidence: structuredClone(update.sources) };
+  const draft = preserveVerifiedClaims(store, proposal([update]));
+  const note = draft.issues[0]!;
+  draft.issues.push({ ...note, severity: "warning" });
+  const runner = { run: async (role: string, prompt: string) => {
+    assert.equal(role, "adjudicator");
+    assert.match(prompt, /omit unchanged verified claims/);
+    const packet = JSON.parse(prompt.split("<workspace_packet>\n")[1]!.split("\n</workspace_packet>")[0]!);
+    assert.equal(packet.protected_existing_verified_claims[0].claims[0].text, history.text);
+    const response = packet.extractor_proposal;
+    response.pages[0].claims = response.pages[0].claims.filter((claim: { status: string }) => claim.status !== "verified");
+    response.pages[0].body += " For preview only.";
+    return response;
+  } } as unknown as AgentRunner;
+  const result = await new Pipeline(config, store, runner).adjudicate(draft, {
+    verdict: "revise", reason: "Scope", unsupported_claims: [], conflicts: [], required_actions: ["Clarify preview only."],
+  }, { evidence: store.evidenceRecords([source]), evidence_batch: [source] }, [], { outputRetry: true });
+  assert.deepEqual(result.pages[0]!.claims, original.claims);
+  assert.deepEqual(result.pages[0]!.applicability, update.applicability);
+  assert.match(result.pages[0]!.body, /For preview only/);
+  assert.deepEqual(result.issues, draft.issues);
+});
+
 test("a compact repair restores the verified history and unchanged scope before independent review", async () => {
   const original = page("retained-history");
   original.claims.push({ text: "Existing records must keep their exact evidence references.", status: "verified",
