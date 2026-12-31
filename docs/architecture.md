@@ -769,7 +769,7 @@ again before model audits and counts the early batch toward all ordinary
 limits. A batch deferred by its smaller time or call allowance gets a
 regular turn. No new scheduler or background provider is installed.
 
-Semantic/deep selection leaves review headroom; the exact encoded diagnosis, review and adjudication inputs include their output contracts. A typed budget rejection immediately retries a smaller complete page batch without advancing the failed cursor, publishing an unreviewed repair, or dropping evidence to fit. If the encoded review or adjudication would exceed its limits, identical
+Semantic/deep selection leaves review headroom. The exact encoded diagnosis, review and adjudication inputs include their output contracts. A typed input budget rejection retries a smaller complete page batch without advancing the failed cursor, publishing an unreviewed repair, or dropping evidence to fit. When an objection reaches adjudication and the packet is too large, the smaller batch starts in the same turn only if at least three requests remain for diagnosis, review and adjudication. Otherwise the next turn uses the saved batch size. If the encoded review or adjudication would exceed its limits, identical
 fields on the same page can refer to their exact value in the full proposal.
 The original text, claims, citations and order must be recoverable, and both
 contracts and aliases count toward the final size. Different values, different

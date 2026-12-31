@@ -7,6 +7,7 @@
 - When a page audit or scope scan becomes due during ingestion, the scheduled worker can yield after a complete source and event round. Unclaimed items stay queued without spending an attempt.
 - Short page searches use the default brief's ranking pool when the configured scan allows it. A small result limit can still surface a specific claim among similar summaries. Close matches favor verified evidence that is still applicable.
 - Worker receipts report triage and ingestion waiting for all providers as deferred with reason `provider-cooldown`. A request that actually fails still appears as a failure. The queue recognizes retries due within the current second.
+- When an objection needs a smaller audit batch, the worker checks that it has room for diagnosis, independent review and adjudication before starting over. Otherwise it saves the smaller batch size for the next turn.
 
 ## [1.0.8](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.8)
 

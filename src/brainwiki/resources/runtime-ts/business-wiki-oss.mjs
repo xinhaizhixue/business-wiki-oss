@@ -67599,8 +67599,9 @@ var Doctor = class {
     const sweep = readAuditCursor(this.store, kind);
     let structural = sameRunStructural;
     for (; ; ) {
-      this.attempt = {};
       try {
+        if (this.budgetAdjustments.length && this.attempt.phase === "adjudication") requireAgentCalls(3);
+        this.attempt = {};
         if (!structural || structural.generation_id !== this.store.getState("current_generation")) structural = this.structural(true);
         return await this.semanticBatch(deep, structural, sweep);
       } catch (error) {
@@ -67613,6 +67614,7 @@ var Doctor = class {
             reason: error.reason,
             phase: this.attempt.phase,
             coverage: interruptedCoverage(original),
+            budget_adjustments: this.budgetAdjustments,
             retry_after_seconds: 120
           };
           this.store.recordHealth(kind, report.status, report, this.store.getState("current_generation"), started);
