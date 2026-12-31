@@ -729,6 +729,13 @@ Automatic version notices never install a package. Select a trusted registry or 
 
 Queue claims bound the aggregate source/event window text to 50,000 UTF-16 characters by default; unclaimed records keep their original bytes, status and attempts. The Worker alternates sources with events, reserves alternating source turns for unfinished document coverage, and finishes at most four ingestion rounds before returning to its scheduler. Existing per-run item limits remain upper bounds. Normal compilation uses a 20,000-character Wiki context budget. These controls are configurable through `worker.max_compile_evidence_chars` (50,000–200,000), `compile_context_chars` (8,000–50,000), and `max_ingestion_rounds_per_run` (1–1,000).
 
+After claiming an event window, the compiler assigns citations to the original
+offsets. If the selected text contains long repeated passages, each outgoing
+request can carry the literal text once and reference it at every occurrence.
+This also works inside one event. It preserves the order of the original text,
+including escapes and numeric tokens. The evidence budget, queue position and
+review checkpoints use the original windows.
+
 Due structural, semantic and deep audits normally run before ingestion.
 When the Worker can reserve the full 1,200 seconds and eight calls, one
 source batch that has been eligible for at least that long may use its

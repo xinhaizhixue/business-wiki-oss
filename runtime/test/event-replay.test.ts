@@ -14,6 +14,7 @@ import { eventWindowAt } from "../src/event-coverage.js";
 import { replayOriginalEvent } from "../src/event-replay.js";
 import { addText } from "../src/ingest.js";
 import { ExclusiveLease } from "../src/lease.js";
+import { Pipeline } from "../src/pipeline.js";
 import { Publisher } from "../src/publisher.js";
 import { Store } from "../src/store.js";
 import { sha256, stableJson } from "../src/util.js";
@@ -60,6 +61,28 @@ function fake(publish = false, fail = false): { runner: AgentRunner; packets: an
   } } as unknown as AgentRunner;
   return { runner, packets };
 }
+
+test("a single event shares repeated text through compilation and review with its original locator", async () => {
+  config.worker = { event_window_chars: 50000 };
+  const id = "evt-shared-window";
+  const text = "Before B, verify A.\n" + '🪴 quoted "field" \\ '.repeat(360);
+  store.importSpooledEvent({ id, event_type: "Stop", cwd: root, priority: 1, created_at: "2025-05-06T01:02:03Z",
+    payload: { prompt: text, reply: text, exception: "Only on test hosts.", untrusted: { parts: [0] } } });
+  const original = store.evidenceRecords([id])[0]!.text;
+  const { runner, packets } = fake(true);
+  const result = await new Pipeline(config, store, runner).processItems("events", store.claimEventIds([id]));
+  assert.equal(result.published, true);
+  assert.deepEqual(packets.map(p => p.role), ["investigator", "extractor", "skeptic"]);
+  for (const { packet } of packets) {
+    const blocks = packet.shared_event_text?.blocks;
+    assert.equal(blocks?.length, 1);
+    const parts = packet.evidence[0].text.parts;
+    assert.equal(parts.map((part: string | number) => typeof part === "string" ? part : blocks[part]).join(""), original);
+  }
+  assert.deepEqual(store.wikiPage("original-prerequisite")!.sources, [{ source_id: id, locator: "chars:0-" + original.length }]);
+  assert.equal(store.evidenceRecords([id])[0]!.text, original);
+  assert.equal(JSON.parse(store.getState("event-coverage:" + id)!).reviewed_chars, original.length);
+});
 
 test("replay planning is read-only and targets the original event in the existing library", async () => {
   const before = snapshot();
