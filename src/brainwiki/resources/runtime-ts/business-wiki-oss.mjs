@@ -38858,7 +38858,7 @@ function readerPage(store, slug) {
 }
 
 // runtime/src/version.ts
-var VERSION = "1.0.10";
+var VERSION = "1.0.11";
 
 // runtime/src/lark-native-provider.ts
 import { spawnSync } from "node:child_process";
@@ -43595,7 +43595,7 @@ function automaticRecheckDelaySeconds(config, raw) {
   return Math.round(minutes * 60);
 }
 function recoverableAfterAgentSuccess(raw) {
-  return queueFailureCategory(raw).kind === "transient";
+  return !String(raw ?? "").startsWith(retryAlone) && queueFailureCategory(raw).kind === "transient";
 }
 
 // runtime/src/update-intent.ts
@@ -44831,6 +44831,7 @@ async function assessKnowledgeUse(store, options2 = {}) {
   const rotation = object3(parse2(store.getState("knowledge-value.scan")));
   const windows = object3(rotation.windows);
   let unavailable = 0;
+  let nextScan;
   const database2 = store.connect();
   try {
     const events = database2.prepare(`WITH eligible AS (
@@ -44879,17 +44880,24 @@ async function assessKnowledgeUse(store, options2 = {}) {
         if (query.input_hash !== hash) candidates3.set(id2, { packet, eventId: String(event.id), hash });
       }
     }
-    store.setState("knowledge-value.scan", JSON.stringify({ before: events.at(-1).seq, windows: Object.fromEntries(Object.entries(windows).slice(-128)) }));
+    nextScan = JSON.stringify({ before: events.at(-1).seq, windows: Object.fromEntries(Object.entries(windows).slice(-128)) });
   } finally {
     database2.close();
   }
-  store.setState("knowledge-value.last-run", (/* @__PURE__ */ new Date()).toISOString());
+  const started = (/* @__PURE__ */ new Date()).toISOString();
   const cursor = store.getState("knowledge-value.cursor") ?? "";
   const ids = [...candidates3.keys()].sort();
   const rotating = [...ids.filter((id2) => id2 > cursor), ...ids.filter((id2) => id2 <= cursor)];
   const selected = rotating.slice(0, limit).map((id2) => candidates3.get(id2));
-  if (selected.length) store.setState("knowledge-value.cursor", selected.at(-1).packet.query_id);
-  if (!selected.length) return { assessed: 0, reason: "no-new-linked-evidence", unavailable_transcripts: unavailable };
+  const advance = () => {
+    store.setState("knowledge-value.scan", nextScan);
+    store.setState("knowledge-value.last-run", started);
+    if (selected.length) store.setState("knowledge-value.cursor", selected.at(-1).packet.query_id);
+  };
+  if (!selected.length) {
+    advance();
+    return { assessed: 0, reason: "no-new-linked-evidence", unavailable_transcripts: unavailable };
+  }
   const runner = options2.runner ?? new AgentRunner(store.config);
   const instructions = readFileSync14(join17(runner.config._brain_home, "prompts", "knowledge-outcomes.md"), "utf8");
   const packets = selected.map((item) => item.packet);
@@ -44919,9 +44927,13 @@ ${JSON.stringify(modelPackets)}
   } catch (error) {
     if (isUpdatePreempted(error)) throw error;
     const retained = partial2;
-    if (!retained) throw error;
+    if (!retained) {
+      advance();
+      throw error;
+    }
     raw = retained.raw;
   }
+  advance();
   const { outcomes, rejected, errors } = checkedOutcomeBatch(raw, packets, runner.config);
   const db = store.connect();
   try {
@@ -47225,14 +47237,20 @@ var Store = class _Store {
     const database2 = this.connect();
     try {
       database2.exec("BEGIN IMMEDIATE");
-      const order = table2 === "sources" ? `${expedite ? "(kind='correction') DESC," : ""}${preferredIds.length ? "CASE WHEN id IN (SELECT value FROM json_each(?)) THEN 0 ELSE 1 END," : ""} created_at ASC,id` : "priority DESC, created_at ASC,id";
+      const priority = table2 === "sources" ? `${expedite ? "(kind='correction') DESC," : ""}${preferredIds.length ? "CASE WHEN id IN (SELECT value FROM json_each(?)) THEN 0 ELSE 1 END," : ""}` : "priority DESC,";
       const now = queueCutoff();
       const cutoff2 = availableBy && availableBy < now ? availableBy : now;
       const candidates3 = database2.prepare(
         `SELECT * FROM ${table2}
            WHERE status='queued' AND available_at <= ? ${ids ? "AND id IN (SELECT value FROM json_each(?))" : ""}
-           ORDER BY ${order} LIMIT ?`
-      ).all(cutoff2, ...ids ? [JSON.stringify(ids)] : [], ...table2 === "sources" && preferredIds.length ? [JSON.stringify(preferredIds)] : [], Math.max(1, limit));
+           ORDER BY ${priority} CASE WHEN attempts>0 AND error GLOB ? THEN available_at ELSE created_at END,created_at,id LIMIT ?`
+      ).all(
+        cutoff2,
+        ...ids ? [JSON.stringify(ids)] : [],
+        ...table2 === "sources" && preferredIds.length ? [JSON.stringify(preferredIds)] : [],
+        retryAlone + "*",
+        Math.max(1, limit)
+      );
       const worker = this.config.worker;
       const requested = Number(worker?.max_compile_evidence_chars ?? 5e4);
       const budget = Number.isFinite(requested) ? Math.max(5e4, Math.min(2e5, requested)) : 5e4;
@@ -47324,7 +47342,7 @@ var Store = class _Store {
       this.release(database2);
     }
   }
-  failItems(table2, rows, errorText, maxAttempts, baseDelaySeconds, quarantineDelaySeconds = 30 * 60) {
+  failItems(table2, rows, errorText, maxAttempts, baseDelaySeconds, quarantineDelaySeconds = 30 * 60, notBefore) {
     if (this.readOnly) throw new Error("queue failure requires a writable Store");
     const database2 = this.connect();
     try {
@@ -47332,9 +47350,8 @@ var Store = class _Store {
       for (const row2 of rows) {
         const attempts = Number(row2.attempts ?? 0) + 1;
         const quarantined = attempts >= maxAttempts;
-        const available = isoTimestamp(
-          Date.now() + (quarantined ? Math.max(1, quarantineDelaySeconds) * 1e3 : baseDelaySeconds * 1e3 * 2 ** Math.max(0, attempts - 1))
-        );
+        const retry = Date.now() + (quarantined ? Math.max(1, quarantineDelaySeconds) * 1e3 : baseDelaySeconds * 1e3 * 2 ** Math.max(0, attempts - 1));
+        const available = notBefore ? queueCutoff(Math.max(retry, Date.parse(notBefore))) : isoTimestamp(retry);
         if (table2 === "sources") {
           database2.prepare(
             `UPDATE sources
@@ -47589,9 +47606,9 @@ var Store = class _Store {
         changed2 += Number(
           database2.prepare(
             `UPDATE ${table2} SET status='queued', attempts=0, processing_started_at=NULL,
-                 error='autonomous quarantine re-evaluation'
+                 error=CASE WHEN error GLOB ? THEN error ELSE 'autonomous quarantine re-evaluation' END
                WHERE status='quarantined' AND id IN (${placeholders})`
-          ).run(...due.map((row2) => text3(row2.id))).changes
+          ).run(retryAlone + "*", ...due.map((row2) => text3(row2.id))).changes
         );
       }
       return changed2;
@@ -66931,7 +66948,7 @@ var Pipeline = class {
         for (const record of records) eventWindows.push(prepareEventWindow(this.store, record));
         records = eventWindows.map((window2) => window2.record);
       }
-      result2 = await this.compile(records);
+      result2 = await this.compile(records, rows.length === 1 && retryIndividually(rows[0].error));
     } catch (error) {
       if (isUpdatePreempted(error)) {
         this.store.requeueClaimedItems(table2, ids, "preempted by higher-priority Business Wiki update", true);
@@ -66951,8 +66968,9 @@ var Pipeline = class {
         this.store.recordQueueFailure(table2, rows, errorText, error instanceof AgentInvocationFailure ? error.attempts : void 0);
       } catch {
       }
-      const retryText = error instanceof AgentInvocationFailure && error.attempts.length > 0 && error.attempts.every((item) => item.category === "output-limit") ? outputRetryHint(rows) + error.message : errorText;
-      if (error instanceof AgentInvocationFailure && error.retryAt) {
+      const limited = error instanceof AgentInvocationFailure && error.attempts.length > 0 && error.attempts.every((item) => item.category === "output-limit");
+      const retryText = limited ? outputRetryHint(rows) + error.message : errorText;
+      if (error instanceof AgentInvocationFailure && error.retryAt && !(limited && rows.length === 1)) {
         this.store.deferClaimedItems(table2, ids, error.retryAt, retryText);
         throw error;
       }
@@ -66962,7 +66980,8 @@ var Pipeline = class {
         retryText,
         Number(worker.max_attempts ?? 5),
         Number(worker.base_retry_seconds ?? 60),
-        automaticRecheckDelaySeconds(this.config, errorText)
+        automaticRecheckDelaySeconds(this.config, errorText),
+        error instanceof AgentInvocationFailure ? error.retryAt : void 0
       );
       throw error;
     }
@@ -66990,7 +67009,7 @@ var Pipeline = class {
     }
     return { processed: ids.length, published: Boolean(result2.published), requeued_after_agent_recovery: requeuedAfterRecovery, ...result2 };
   }
-  async compile(records) {
+  async compile(records, outputRetry2 = false) {
     const snapshots = repositorySnapshots(this.config);
     const visual = visualPacket(this.config, records);
     const actions = contextActionHints(this.store, records.map((record) => `${record.title}
@@ -67040,9 +67059,10 @@ ${record.text}`).join("\n"));
       investigator_analysis: analysis,
       proposal_capacity: proposalCapacity(this.config, this.store, analysis.existing_pages_to_update)
     };
+    const retryInstructions = outputRetry2 ? "\nRetry after an output limit. Write compact, complete JSON. For a small change aim for one short paragraph and one concise claim per distinct finding. Reuse citation aliases. Omit unrelated recaps. If a full replacement would overflow, leave the original intact and link a focused successor for new evidence. Keep all supported changes, scope, exceptions and citations. Never choose noop or discard evidence to fit." : "";
     const proposalRaw = await this.runAgent(
       "extractor",
-      prompt(this.config, "extractor", extractorPacket),
+      prompt(this.config, "extractor", extractorPacket) + retryInstructions,
       "proposal.schema.json",
       {
         images,
@@ -67059,7 +67079,7 @@ ${record.text}`).join("\n"));
     );
     proposal = await this.validateOrRepair(proposal, extractorPacket, "extractor validation", images);
     let review = null;
-    if (needsReview(this.config, proposal, analysis)) {
+    if (needsReview(this.config, proposal, analysis) || outputRetry2 && analysis.durable_items.length > 0) {
       const reviewPacket = {
         ...extractorPacket,
         proposal,
@@ -71156,6 +71176,7 @@ var Worker = class {
           results.lark_collector = { status: "error", error: redactText(error instanceof Error ? error.message : String(error)).slice(0, 1e3) };
         }
       } else results.lark_collector = { status: "interval-not-due", last_run: this.store.getState("lark.automatic.last-run") };
+      throwIfUpdateRequested();
     }
     let structural;
     const canReview = () => !providersCoolingDown(this.config);
@@ -71178,10 +71199,11 @@ var Worker = class {
     const newDemand = indexing && (!Number.isFinite(indexedAt) || Date.now() - indexedAt >= 6e4) && hasIndexDemand(this.store, Number.isFinite(indexedAt) ? indexedAt : 0);
     const recovery = indexing && available >= 2 && !indexDue && !newDemand ? indexRecovery(this.store, indexedAt, interval2) : void 0;
     const indexWindow = indexing && Date.now() + 3e4 < maintenanceDeadline;
-    const canIndex = indexWindow && (indexDue || newDemand || recovery !== void 0);
-    const busy = canIndex && (this.store.readyWorkCount() > 0 || pendingSpoolCount(this.config) > 0);
-    if (canIndex && !(recovery?.split && busy)) {
-      this.store.setState(recovery ? "context-index.last-recovery" : "context-index.last-run", utcNow());
+    const indexRequested = indexWindow && (indexDue || newDemand || recovery !== void 0);
+    const busy = indexRequested && (this.store.readyWorkCount() > 0 || pendingSpoolCount(this.config) > 0);
+    const runIndex = indexRequested && !(recovery?.split && busy);
+    if (runIndex) {
+      const started = utcNow();
       try {
         await service("applicability", recovery?.split ? 2 : 5, async (budget) => {
           const runner = this.pipeline.runner;
@@ -71193,6 +71215,7 @@ var Worker = class {
             reportFailure: true,
             ...recovery ? { pages: [recovery.slug] } : {}
           });
+          this.store.setState(recovery ? "context-index.last-recovery" : "context-index.last-run", started);
           results.context_index = first2;
           published ||= Boolean(first2.published);
           const held = first2.deferred[0];
@@ -71301,6 +71324,7 @@ var Worker = class {
           }
           if (saved.error !== report.error) this.store.recordHealth(kind, "error", report, this.store.getState("current_generation"), utcNow());
           results.health.push(saved.error === report.error ? saved : report);
+          waitingAudits.push(kind);
         }
       }
     }
@@ -71328,7 +71352,7 @@ var Worker = class {
     const roundLimit = Number.isFinite(requestedRounds) ? Math.max(1, Math.min(1e3, Math.trunc(requestedRounds))) : 4;
     let eventItems = 0;
     let rounds = 0;
-    const maintenanceDue = () => waitingAudits.some((kind) => healthDue(this.config, this.store, kind)) || indexWindow && !canIndex && (Date.now() - indexedAt >= interval2 || indexRecovery(this.store, indexedAt, interval2)?.split === false);
+    const maintenanceDue = () => waitingAudits.some((kind) => healthDue(this.config, this.store, kind)) || indexWindow && !runIndex && (Date.now() - indexedAt >= interval2 || indexRecovery(this.store, indexedAt, interval2)?.split === false);
     while (!results.timed_out && rounds < roundLimit && Date.now() < deadline) {
       if (rounds && runHealth && !force && this.store.readyWorkCount() && canReview() && maintenanceDue()) {
         results.stop_reason = "maintenance-due";

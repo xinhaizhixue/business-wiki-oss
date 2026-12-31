@@ -299,6 +299,7 @@ export async function assessKnowledgeUse(store: Store, options: { runner?: Agent
   const rotation = object(parse(store.getState("knowledge-value.scan")));
   const windows = object(rotation.windows);
   let unavailable = 0;
+  let nextScan: string;
   const database = store.connect();
   try {
     // Narrow to sessions which can have a receipt before bounding the work.
@@ -350,16 +351,25 @@ export async function assessKnowledgeUse(store: Store, options: { runner?: Agent
         if (query.input_hash !== hash) candidates.set(id, { packet, eventId: String(event.id), hash });
       }
     }
-    store.setState("knowledge-value.scan", JSON.stringify({ before: events.at(-1)!.seq, windows: Object.fromEntries(Object.entries(windows).slice(-128)) }));
+    nextScan = JSON.stringify({ before: events.at(-1)!.seq, windows: Object.fromEntries(Object.entries(windows).slice(-128)) });
   } finally { database.close(); }
-  store.setState("knowledge-value.last-run", new Date().toISOString());
+  const started = new Date().toISOString();
   // Rotate bounded scans so older receipts also get a turn under continuous use.
   const cursor = store.getState("knowledge-value.cursor") ?? "";
   const ids = [...candidates.keys()].sort();
   const rotating = [...ids.filter(id => id > cursor), ...ids.filter(id => id <= cursor)];
   const selected = rotating.slice(0, limit).map(id => candidates.get(id)!);
-  if (selected.length) store.setState("knowledge-value.cursor", selected.at(-1)!.packet.query_id);
-  if (!selected.length) return { assessed: 0, reason: "no-new-linked-evidence", unavailable_transcripts: unavailable };
+  // Keep the window available if the Worker yields to a package update.
+  // Ordinary model failures still rotate so one bad case cannot block others.
+  const advance = () => {
+    store.setState("knowledge-value.scan", nextScan);
+    store.setState("knowledge-value.last-run", started);
+    if (selected.length) store.setState("knowledge-value.cursor", selected.at(-1)!.packet.query_id);
+  };
+  if (!selected.length) {
+    advance();
+    return { assessed: 0, reason: "no-new-linked-evidence", unavailable_transcripts: unavailable };
+  }
   const runner = options.runner ?? new AgentRunner(store.config);
   const instructions = readFileSync(join(runner.config._brain_home, "prompts", "knowledge-outcomes.md"), "utf8");
   const packets = selected.map(item => item.packet);
@@ -383,9 +393,13 @@ export async function assessKnowledgeUse(store: Store, options: { runner?: Agent
     // Bounded provider correction may still leave one case invalid. Independently
     // checked cases remain useful; never persist the rejected case as a success.
     const retained = partial as { raw: ObjectValue; valid: number } | null;
-    if (!retained) throw error;
+    if (!retained) {
+      advance();
+      throw error;
+    }
     raw = retained.raw;
   }
+  advance();
   const { outcomes, rejected, errors } = checkedOutcomeBatch(raw, packets, runner.config);
   const db = store.connect();
   try {

@@ -322,7 +322,10 @@ test("update preemption never persists a partial evaluation after yielding the W
   const runner=new OutcomeRunner(store.config),run=runner.run.bind(runner),preempt=new Error('update requested');preempt.name='UpdatePreempted';
   runner.run=async(...args:Parameters<AgentRunner['run']>)=>{try{return await run(...args);}catch{throw preempt;}};
   await assert.rejects(assessKnowledgeUse(store,{runner,force:true,limit:2}),error=>error===preempt);
+  for (const key of ["last-run", "cursor", "scan"]) assert.equal(store.getState("knowledge-value." + key), null);
   const check=store.connect();try{assert.equal((check.prepare('SELECT count(*) n FROM query_outcomes').get() as {n:number}).n,0);}finally{check.close();}
+  const resumed = await assessKnowledgeUse(store, { runner: new OutcomeRunner(store.config), limit: 2 });
+  assert.deepEqual([resumed.assessed, resumed.rejected], [1, 1]);
 });
 
 test("older traces survive busy libraries, oversized answers and rotating transcript windows", async () => {

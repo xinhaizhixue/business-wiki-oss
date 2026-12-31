@@ -557,13 +557,20 @@ without making a request, its worker receipt records a deferral with
 reason `provider-cooldown`. The queue keeps its retry time and attempt
 budget. A failed request that opens the circuit still counts as a failure.
 
-Between ingestion rounds the worker rechecks page audits and scope
-maintenance that were still waiting at the initial scheduling decision.
+Between ingestion rounds the worker rechecks pending page audits and
+scope scans. An audit that failed in this run is eligible again once
+its recorded retry delay expires.
 If one becomes due and a provider is available, the worker can return
 `maintenance-due` before claiming the next items. The pending queue keeps
 the usual wake signal. The next run uses the same review gates and budgets.
-Idle-only split reviews, forced runs and runs without health checks do
-not trigger this handoff.
+Skipping an idle-only review leaves the regular scan pending. The skipped
+review alone never triggers a handoff. Forced runs and runs without health
+checks continue as usual.
+
+If an update interrupts an assessment or the first scope batch, the
+worker keeps that window due. A returned first batch records its start
+time even if the update interrupts an optional second batch. Normal
+provider failures keep their existing rotation and backoff.
 
 An older key must match the SHA-256 of the original encoded input and
 evidence stamp. For incomplete catalogs, recovery can also reconstruct the
@@ -684,6 +691,15 @@ provider errors reporting only output limits also resume individually.
 The claim still respects the retry time, priority and evidence windows.
 Splitting a group can cost additional calls, all charged to the usual
 budget. It never advances coverage or bypasses review.
+
+An output limit on a single record counts toward its retry limit, even
+when the provider is pinned. Its next turn follows records of equal
+priority waiting before its retry deadline. A provider outage still
+preserves the retry budget. Success on another record cannot release a
+quarantined output failure early. Scheduled rechecks keep it separate.
+The extractor receives the same evidence with a request for concise
+output. If the investigator found durable knowledge, even a low-risk
+proposal to skip the update requires independent review on this retry.
 
 ## Update coordinator
 

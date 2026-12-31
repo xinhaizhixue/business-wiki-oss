@@ -26,7 +26,7 @@ export type QueueSchedule = "quick" | "provider" | "cooldown" | "budget" | "revi
 // intact so a transient failure can still reuse the validated analysis.
 const providerError = "AgentInvocationFailure: all configured Agent providers failed for role ";
 const outputRetry = "AgentInvocationFailure: output limit exceeded ";
-const retryAlone = outputRetry + "(retry separately). ";
+export const retryAlone = outputRetry + "(retry separately). ";
 export function outputRetryHint(rows: QueueRow[]): string {
   if (rows.length < 2) return retryAlone;
   const ids = rows.map(row => row.id).sort();
@@ -202,5 +202,6 @@ export function automaticRecheckDelaySeconds(config: BusinessWikiConfig, raw: un
 }
 
 export function recoverableAfterAgentSuccess(raw: unknown): boolean {
-  return queueFailureCategory(raw).kind === "transient";
+  // A successful call for another record says nothing about this one's size.
+  return !String(raw ?? "").startsWith(retryAlone) && queueFailureCategory(raw).kind === "transient";
 }

@@ -28,6 +28,7 @@ import {
   providerFailureBreakdown, type ProviderFailureSummary,
   queueFailureCategory,
   queueSchedule,
+  retryAlone,
   retryIndividually,
   scheduleHintLength,
   recoverableAfterAgentSuccess,
@@ -752,7 +753,9 @@ export class Store {
     const database = this.connect();
     try {
       database.exec("BEGIN IMMEDIATE");
-      const order = table === "sources" ? `${expedite ? "(kind='correction') DESC," : ""}${preferredIds.length ? "CASE WHEN id IN (SELECT value FROM json_each(?)) THEN 0 ELSE 1 END," : ""} created_at ASC,id` : "priority DESC, created_at ASC,id";
+      const priority = table === "sources" ? `${expedite ? "(kind='correction') DESC," : ""}${preferredIds.length ? "CASE WHEN id IN (SELECT value FROM json_each(?)) THEN 0 ELSE 1 END," : ""}` : "priority DESC,";
+      // After failing alone, rejoin this priority at the retry deadline.
+      // Older waiting work goes first and later arrivals cannot starve the retry.
       const now = queueCutoff();
       // An earlier cutoff can only narrow eligibility. Select and claim under
       // one lock so a fresh retry cannot inherit another source's wait time.
@@ -761,9 +764,10 @@ export class Store {
         .prepare(
           `SELECT * FROM ${table}
            WHERE status='queued' AND available_at <= ? ${ids ? "AND id IN (SELECT value FROM json_each(?))" : ""}
-           ORDER BY ${order} LIMIT ?`,
+           ORDER BY ${priority} CASE WHEN attempts>0 AND error GLOB ? THEN available_at ELSE created_at END,created_at,id LIMIT ?`,
         )
-        .all(cutoff, ...(ids ? [JSON.stringify(ids)] : []), ...(table === "sources" && preferredIds.length ? [JSON.stringify(preferredIds)] : []), Math.max(1, limit)) as Row[];
+        .all(cutoff, ...(ids ? [JSON.stringify(ids)] : []), ...(table === "sources" && preferredIds.length ? [JSON.stringify(preferredIds)] : []),
+          retryAlone + "*", Math.max(1, limit)) as Row[];
       const worker = this.config.worker as Record<string, unknown> | undefined;
       const requested = Number(worker?.max_compile_evidence_chars ?? 50_000);
       const budget = Number.isFinite(requested) ? Math.max(50_000, Math.min(200_000, requested)) : 50_000;
@@ -874,6 +878,7 @@ export class Store {
     maxAttempts: number,
     baseDelaySeconds: number,
     quarantineDelaySeconds = 30 * 60,
+    notBefore?: string,
   ): void {
     if (this.readOnly) throw new Error("queue failure requires a writable Store");
     const database = this.connect();
@@ -882,10 +887,9 @@ export class Store {
       for (const row of rows) {
         const attempts = Number(row.attempts ?? 0) + 1;
         const quarantined = attempts >= maxAttempts;
-        const available = isoTimestamp(
-          Date.now() +
-            (quarantined ? Math.max(1, quarantineDelaySeconds) * 1_000 : baseDelaySeconds * 1000 * 2 ** Math.max(0, attempts - 1)),
-        );
+        const retry = Date.now() +
+          (quarantined ? Math.max(1, quarantineDelaySeconds) * 1_000 : baseDelaySeconds * 1000 * 2 ** Math.max(0, attempts - 1));
+        const available = notBefore ? queueCutoff(Math.max(retry, Date.parse(notBefore))) : isoTimestamp(retry);
         if (table === "sources") {
           database
             .prepare(
@@ -1191,10 +1195,10 @@ export class Store {
           database
             .prepare(
               `UPDATE ${table} SET status='queued', attempts=0, processing_started_at=NULL,
-                 error='autonomous quarantine re-evaluation'
+                 error=CASE WHEN error GLOB ? THEN error ELSE 'autonomous quarantine re-evaluation' END
                WHERE status='quarantined' AND id IN (${placeholders})`,
             )
-            .run(...due.map((row) => text(row.id))).changes,
+            .run(retryAlone + "*", ...due.map((row) => text(row.id))).changes,
         );
       }
       return changed;

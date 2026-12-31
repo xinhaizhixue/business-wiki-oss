@@ -389,6 +389,62 @@ for (const table of ["sources", "events"] as const) {
   });
 }
 
+test("a single output limit charges the record and leaves earlier waiting sources eligible", async t => {
+  const store = new Store(config, { readOnly: false });
+  store.initialize();
+  config.worker = { agent_timeout_seconds: 10, max_attempts: 2, base_retry_seconds: 1 };
+  const id = (await addText(config, store, "Original record", "First", "chat-record")).source_id;
+  const original = store.claimSources(1);
+  const other = (await addText(config, store, "Waiting record", "Second", "chat-record")).source_id;
+  const db = store.connect();
+  try { db.prepare("UPDATE sources SET created_at='2020-01-01T00:00:00Z' WHERE id=?").run(id); }
+  finally { db.close(); }
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const analysis = { ...emptyAnalysis, summary: "A possible finding.", durable_items: [
+    { finding: "Original record", evidence_locators: [id] },
+  ] };
+  useTraex(binary("limited", `
+    if (input.includes("analysis.schema.json")) writeFileSync(output, JSON.stringify(${JSON.stringify(analysis)}));
+    else { console.error("Maximum output tokens exceeded"); process.exit(1); }`), 0);
+  const pipeline = new Pipeline(config, store);
+  const fail = async (rows: typeof original) => {
+    assert.deepEqual(rows.map(row => row.id), [id]);
+    await assert.rejects(pipeline.processItems("sources", rows), error => {
+      assert.ok(error instanceof AgentInvocationFailure);
+      now = Date.parse(error.retryAt!) - 1;
+      return true;
+    });
+    assert.equal(store.claimSourceIds([id]).length, 0);
+    now++;
+  };
+  await fail(original);
+  const next = store.claimSources(2);
+  assert.deepEqual(next.map(row => row.id), [other]);
+  store.finishItems("sources", [other]);
+  const retry = store.claimSources(1);
+  assert.equal(retry[0]?.attempts, 1);
+  await fail(retry);
+  assert.equal(store.requeueRecoverableQuarantined("sources"), 0);
+  assert.equal(store.requeueDueQuarantined(), 0);
+  now += 3600_000;
+  assert.equal(store.requeueDueQuarantined(), 1);
+  const resumed = store.claimSources(1);
+  assert.ok(retryIndividually(resumed[0]?.error));
+  const requests = readFileSync(join(root, "requests.jsonl"), "utf8").trim().split("\n")
+    .map(line => JSON.parse(line).input as string).filter(input => input.includes("proposal.schema.json"));
+  assert.equal(requests.length, 2);
+  assert.doesNotMatch(requests[0]!, /Retry after an output limit/);
+  assert.match(requests[1]!, /Retry after an output limit/);
+  assert.ok(requests.every(input => input.includes("Original record")));
+  useTraex(binary("shorter", `const answer=input.includes("analysis.schema.json")?${JSON.stringify(analysis)}:
+    input.includes("review.schema.json")?${JSON.stringify(acceptedReview)}:${JSON.stringify(deliberateNoop)};
+    writeFileSync(output,JSON.stringify(answer));`), 0);
+  assert.equal((await new Pipeline(config, store).processItems("sources", resumed)).decision, "noop");
+  assert.match(readFileSync(join(root, "requests.jsonl"), "utf8").trim().split("\n").at(-1)!, /review.schema.json/);
+  assert.equal(store.evidenceRecords([id, other]).length, 2);
+});
+
 test("fresh replay calls bypass cached responses and retain their operation provenance", async () => {
   useTraex(binary("fresh-replay", `writeFileSync(output,JSON.stringify(${JSON.stringify(proposal())}));`));
   const runner = new AgentRunner(config);
