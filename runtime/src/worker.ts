@@ -185,6 +185,8 @@ export class Worker {
           results.lark_collector = { status: "error", error: redactText(error instanceof Error ? error.message : String(error)).slice(0, 1000) };
         }
       } else results.lark_collector = { status: "interval-not-due", last_run: this.store.getState("lark.automatic.last-run") };
+      // The collector also reports update preemption as a busy result.
+      throwIfUpdateRequested();
     }
     let structural: JsonObject | undefined;
     // A preceding stage can open a provider circuit. Leave the next
@@ -219,7 +221,7 @@ export class Worker {
     // eligible to become due before the next round.
     const runIndex = indexRequested && !(recovery?.split && busy);
     if (runIndex) {
-      this.store.setState(recovery ? "context-index.last-recovery" : "context-index.last-run", utcNow());
+      const started = utcNow();
       try {
         await service("applicability", recovery?.split ? 2 : 5, async budget => {
           const runner = this.pipeline.runner;
@@ -227,6 +229,9 @@ export class Worker {
           const first = await indexApplicability(this.store, {
             limit: indexBatch, busy, runner, reportFailure: true, ...(recovery ? { pages: [recovery.slug] } : {}),
           });
+          // An update can interrupt the first batch. Keep its turn due until
+          // it returns a result, even if an optional second batch is cut short.
+          this.store.setState(recovery ? "context-index.last-recovery" : "context-index.last-run", started);
           results.context_index = first;
           published ||= Boolean(first.published);
           // A spare page slot is not a spare extraction and review. A

@@ -44831,6 +44831,7 @@ async function assessKnowledgeUse(store, options2 = {}) {
   const rotation = object3(parse2(store.getState("knowledge-value.scan")));
   const windows = object3(rotation.windows);
   let unavailable = 0;
+  let nextScan;
   const database2 = store.connect();
   try {
     const events = database2.prepare(`WITH eligible AS (
@@ -44879,17 +44880,24 @@ async function assessKnowledgeUse(store, options2 = {}) {
         if (query.input_hash !== hash) candidates3.set(id2, { packet, eventId: String(event.id), hash });
       }
     }
-    store.setState("knowledge-value.scan", JSON.stringify({ before: events.at(-1).seq, windows: Object.fromEntries(Object.entries(windows).slice(-128)) }));
+    nextScan = JSON.stringify({ before: events.at(-1).seq, windows: Object.fromEntries(Object.entries(windows).slice(-128)) });
   } finally {
     database2.close();
   }
-  store.setState("knowledge-value.last-run", (/* @__PURE__ */ new Date()).toISOString());
+  const started = (/* @__PURE__ */ new Date()).toISOString();
   const cursor = store.getState("knowledge-value.cursor") ?? "";
   const ids = [...candidates3.keys()].sort();
   const rotating = [...ids.filter((id2) => id2 > cursor), ...ids.filter((id2) => id2 <= cursor)];
   const selected = rotating.slice(0, limit).map((id2) => candidates3.get(id2));
-  if (selected.length) store.setState("knowledge-value.cursor", selected.at(-1).packet.query_id);
-  if (!selected.length) return { assessed: 0, reason: "no-new-linked-evidence", unavailable_transcripts: unavailable };
+  const advance = () => {
+    store.setState("knowledge-value.scan", nextScan);
+    store.setState("knowledge-value.last-run", started);
+    if (selected.length) store.setState("knowledge-value.cursor", selected.at(-1).packet.query_id);
+  };
+  if (!selected.length) {
+    advance();
+    return { assessed: 0, reason: "no-new-linked-evidence", unavailable_transcripts: unavailable };
+  }
   const runner = options2.runner ?? new AgentRunner(store.config);
   const instructions = readFileSync14(join17(runner.config._brain_home, "prompts", "knowledge-outcomes.md"), "utf8");
   const packets = selected.map((item) => item.packet);
@@ -44919,9 +44927,13 @@ ${JSON.stringify(modelPackets)}
   } catch (error) {
     if (isUpdatePreempted(error)) throw error;
     const retained = partial2;
-    if (!retained) throw error;
+    if (!retained) {
+      advance();
+      throw error;
+    }
     raw = retained.raw;
   }
+  advance();
   const { outcomes, rejected, errors } = checkedOutcomeBatch(raw, packets, runner.config);
   const db = store.connect();
   try {
@@ -71156,6 +71168,7 @@ var Worker = class {
           results.lark_collector = { status: "error", error: redactText(error instanceof Error ? error.message : String(error)).slice(0, 1e3) };
         }
       } else results.lark_collector = { status: "interval-not-due", last_run: this.store.getState("lark.automatic.last-run") };
+      throwIfUpdateRequested();
     }
     let structural;
     const canReview = () => !providersCoolingDown(this.config);
@@ -71182,7 +71195,7 @@ var Worker = class {
     const busy = indexRequested && (this.store.readyWorkCount() > 0 || pendingSpoolCount(this.config) > 0);
     const runIndex = indexRequested && !(recovery?.split && busy);
     if (runIndex) {
-      this.store.setState(recovery ? "context-index.last-recovery" : "context-index.last-run", utcNow());
+      const started = utcNow();
       try {
         await service("applicability", recovery?.split ? 2 : 5, async (budget) => {
           const runner = this.pipeline.runner;
@@ -71194,6 +71207,7 @@ var Worker = class {
             reportFailure: true,
             ...recovery ? { pages: [recovery.slug] } : {}
           });
+          this.store.setState(recovery ? "context-index.last-recovery" : "context-index.last-run", started);
           results.context_index = first2;
           published ||= Boolean(first2.published);
           const held = first2.deferred[0];

@@ -566,6 +566,11 @@ Skipping an idle-only review leaves the regular scan pending. The skipped
 review alone never triggers a handoff. Forced runs and runs without health
 checks continue as usual.
 
+If an update interrupts an assessment or the first scope batch, the
+worker keeps that window due. A returned first batch records its start
+time even if the update interrupts an optional second batch. Normal
+provider failures keep their existing rotation and backoff.
+
 An older key must match the SHA-256 of the original encoded input and
 evidence stamp. For incomplete catalogs, recovery can also reconstruct the
 previous 32 smaller totals while keeping every other field identical and

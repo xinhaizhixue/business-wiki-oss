@@ -3,6 +3,7 @@
 ## [1.0.11](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.11)
 
 - A busy worker that skips an optional single-page review now yields after a complete ingestion round when the regular scope scan becomes due. The next run observes the same provider cooldowns, budgets and review rules.
+- When an update interrupts a scope scan or a knowledge use assessment, the next worker can resume the unfinished work without waiting for the next interval. Completed batches retain their normal schedule.
 
 ## [1.0.10](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.10)
 

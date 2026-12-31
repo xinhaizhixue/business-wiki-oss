@@ -9,6 +9,7 @@ import { addText } from "../src/ingest.js";
 import { deferPage } from "../src/maintenance-progress.js";
 import { Pipeline } from "../src/pipeline.js";
 import { Publisher } from "../src/publisher.js";
+import { UpdatePreempted } from "../src/update-intent.js";
 import { sha256, stableJson } from "../src/util.js";
 import { Worker } from "../src/worker.js";
 import { workerReceipt } from "../src/worker-receipt.js";
@@ -155,6 +156,24 @@ test("a deep check due during ingestion gets the next turn after a complete sour
   assert.deepEqual(order, ["structure", "deep", "events"]);
   assert.equal(new Set(ids).size, 5);
   assert.equal(store.readyWorkCount(), 0);
+});
+
+test("an update interrupting a scope scan leaves the same page due on the next run", async t => {
+  const { config, store, worker, pipeline, page } = await setup(t);
+  config.retrieval = { ...config.retrieval, applicability_backfill_batch: 1 };
+  new Publisher(config, store).publish(proposal([page("legacy")]), "fixture");
+  const requests: string[] = [];
+  pipeline.runner.run = async (role, input) => {
+    requests.push(role);
+    assert.match(input, /legacy/);
+    throw new UpdatePreempted({ format: 1, pid: process.pid, nonce: "fixture", created_at: new Date().toISOString() });
+  };
+  for (let i = 0; i < 2; i++) {
+    assert.equal((await worker.runOnce()).reason, "update-preempted");
+    assert.equal(store.getState("context-index.last-run"), null);
+    assert.equal(store.getState("context-index.priority-turn"), null);
+  }
+  assert.deepEqual(requests, ["extractor", "extractor"]);
 });
 
 test("a busy worker that skips group recovery yields to a newly due scope scan after cooldown", async t => {
