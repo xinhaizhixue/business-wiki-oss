@@ -3,7 +3,9 @@
 ## [1.0.13](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.13)
 
 - A single source or event that hit an output limit can regain its original position within its priority after waiting 20 minutes beyond its retry time. Only the first batch of each kind in a run uses this rule. Later batches still give other waiting records a turn.
+- When an old scope review becomes eligible for an extra citation check, the worker can resume it without taking the turn reserved for the oldest ready retry.
 - For large ingestion drafts, the adjudicator now gets a request for compact JSON on the first attempt. It still sees the full draft, evidence and objections, and the same validation rules apply.
+- Semantic and deep audits can use the existing restoration of unchanged verified claims and applicability to shorten a repair. The independent reviewer receives the complete proposal before any publication.
 - Fixed the link to the upgrade steps in the manual.
 
 ## [1.0.12](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.12)

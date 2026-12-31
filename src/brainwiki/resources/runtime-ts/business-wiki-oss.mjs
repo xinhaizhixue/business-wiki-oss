@@ -64171,10 +64171,10 @@ function indexSchedule(store, options2) {
   const priority = !slots ? [] : rotating.map((row2) => ({ row: row2, score: score(row2) })).filter((entry) => entry.score).sort((a, b) => b.score - a.score).slice(0, slots).map((entry) => entry.row);
   const bySlug = new Map(ready.map((row2) => [row2.slug, row2]));
   const dueRows = [...unresolved.values()].filter((item) => bySlug.has(item.slug));
-  const oldest = dueRows[0]?.slug;
+  const oldest = dueRows.find((item) => !item.checkOtherCitations)?.slug ?? dueRows[0]?.slug;
   const continuation = turn === "retry" ? void 0 : interrupted(dueRows, now) ?? dueRows.find((item) => item.priorityReview)?.slug ?? // Attempts are cumulative for the page. A later valid slice can
   // leave unread neighbors even after a previous failure.
-  dueRows.find((item) => item.reason === "in-progress" || item.reason === "run-budget" || item.unseenSegments || item.reason === "needs-evidence" && !item.retryAt && !item.attempts)?.slug;
+  dueRows.find((item) => item.reason === "in-progress" || item.reason === "run-budget" || item.unseenSegments || item.reason === "needs-evidence" && !item.retryAt && !item.attempts)?.slug ?? dueRows[0]?.slug;
   const due = oldest ? bySlug.get(continuation ?? oldest) : void 0;
   const fresh = specific ? rotating : rotating.filter((row2) => !unresolved.has(row2.slug));
   const requested = priority[0] && demand.has(priority[0].slug);

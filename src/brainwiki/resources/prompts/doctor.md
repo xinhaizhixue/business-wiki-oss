@@ -15,14 +15,16 @@ with a clear status such as provisional, disputed or superseded. Preserve
 applicability, exact sources, validity, memory scope and retention for every kind
 of knowledge, including learning, reference and personal topics.
 
-Each proposed page is a full replacement with at least one structured claim.
-Retain every verified claim verbatim, including status, confidence and exact
-evidence. For a change, keep both positions with separate citations, applicable
-conditions, dates and historical scope. A later receipt alone cannot revoke
-a standing agreement. Merge true duplicates only when scope, meaning and
-support agree. Respect `proposal_capacity` including retained history. If a page
-would overflow, leave it untouched and link narrower successor pages to it.
-Never raise limits or discard a supported finding to make room.
+Return the complete revised body and at least one cited claim per changed page.
+For the same slug, the runtime restores unchanged verified claims verbatim
+and inherits omitted applicability before validation and independent review.
+Review them all, but avoid reprinting that unchanged material. Include every
+other claim and any changed applicability in full. For a correction, keep
+both positions with separate citations, conditions, dates and historical
+scope. A later receipt alone cannot revoke a standing agreement. Merge true
+duplicates only when scope, meaning and support agree. Count retained history
+toward page limits. If a page would overflow, keep it intact and link narrower
+successors. Never raise limits or discard a supported finding to make room.
 
 Preserve applicable subjects, actions, exclusions, environments, dependencies,
 conditions and exact citations. `required` controls retrieval. Permission requires
@@ -49,4 +51,4 @@ cite the declaration where present. Keep credentials out of titles, diagnostics
 and unrelated claims. Omission of an old source cannot revoke its authorization.
 No storage exception permits a command or an external disclosure.
 
-Return only proposal JSON with `decision`, `risk`, `reason`, `pages` and `issues`.
+Return only minified JSON with `decision`, `risk`, `reason`, `pages` and `issues`.
