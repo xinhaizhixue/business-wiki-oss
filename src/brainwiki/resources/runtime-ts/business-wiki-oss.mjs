@@ -38858,7 +38858,7 @@ function readerPage(store, slug) {
 }
 
 // runtime/src/version.ts
-var VERSION = "1.0.15";
+var VERSION = "1.0.16";
 
 // runtime/src/lark-native-provider.ts
 import { spawnSync } from "node:child_process";
@@ -66765,6 +66765,7 @@ function proposalCapacity(config, store, requestedSlugs) {
     slug: page.slug,
     title: page.title,
     claims: page.claims.length,
+    verified_claims: page.claims.filter((claim) => claim.status === "verified").length,
     sources: page.sources.length,
     remaining_claims: Math.max(0, limits.claims_per_page - page.claims.length),
     remaining_sources: Math.max(0, limits.sources_per_page - page.sources.length),
@@ -66775,7 +66776,7 @@ function proposalCapacity(config, store, requestedSlugs) {
   }).slice(0, 50);
   return {
     hard_limits: limits,
-    rollover_rule: "A page is a full replacement and existing verified claims are append-only. If retained claims or sources plus new material would exceed either hard limit, leave the existing page unchanged and put the new supported claims in one or more narrowly scoped successor pages with links back to the original.",
+    rollover_rule: "Count all restored verified claims and sources toward the limits. If an update would overflow, leave the original intact and link narrowly scoped successor pages back to it.",
     existing_pages_near_capacity: pages
   };
 }
@@ -67646,7 +67647,7 @@ function auditTurn(sweep, pages, hashes, outstanding, now = Date.now()) {
 function object10(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
 }
-function singlePageBoundary(sweep, after2, complete) {
+function splitBoundary(sweep, after2, complete) {
   const end = sweep.single_until;
   return !complete && typeof end === "string" && after2.localeCompare(end) < 0 ? end : void 0;
 }
@@ -67784,7 +67785,7 @@ var Doctor = class {
           continue;
         }
         const attempted = object10(this.attempt.coverage);
-        if (exhausted && nextBatch === 1 && Array.isArray(attempted.audited_slugs)) {
+        if (exhausted && nextBatch && Array.isArray(attempted.audited_slugs)) {
           this.store.setState(`health_sweep_${kind}`, stableJson({ ...sweep, single_until: attempted.audited_slugs.at(-1) }));
         }
         let isolated2 = false;
@@ -67796,7 +67797,7 @@ var Doctor = class {
               generation_id: attempted.generation_id,
               after_slug: failed.slug,
               scan_complete: attempted.remaining_pages === 0,
-              single_until: singlePageBoundary(sweep, failed.slug, attempted.remaining_pages === 0),
+              single_until: splitBoundary(sweep, failed.slug, attempted.remaining_pages === 0),
               ...ordinaryTurn(sweep, Number(attempted.pending_pages) > 0)
             }));
             isolated2 = true;
@@ -67898,7 +67899,7 @@ var Doctor = class {
         generation_id: generation2,
         after_slug: done ? "" : cursor,
         scan_complete: scanDone,
-        single_until: singlePageBoundary(sweep, cursor, scanDone),
+        single_until: splitBoundary(sweep, cursor, scanDone),
         ...turn.deferred ? turn.deferredState : turn.ordinaryState
       }));
       this.store.recordHealth(kind, status, report2, generation2, started);
@@ -68115,8 +68116,8 @@ var Doctor = class {
     }
     const debt = progressSummary(this.store, kind);
     coverage.pending_pages = debt.pending;
-    const singleUntil = singlePageBoundary(sweep, selected.at(-1)?.slug ?? "", complete);
-    const grow = !singleUntil && acceptable && !this.budgetAdjustments.length && adaptive < configuredPages && selected.length === pageLimit && Number(inputBudget.prompt_chars) < limits.chars * 0.75 && Number(inputBudget.estimated_prompt_tokens) < limits.tokens * 0.75;
+    const splitUntil = splitBoundary(sweep, selected.at(-1)?.slug ?? "", complete);
+    const grow = !splitUntil && acceptable && !this.budgetAdjustments.length && adaptive < configuredPages && selected.length === pageLimit && Number(inputBudget.prompt_chars) < limits.chars * 0.75 && Number(inputBudget.estimated_prompt_tokens) < limits.tokens * 0.75;
     if (grow) {
       const small = proposal.decision === "noop" && Number(inputBudget.prompt_chars) < limits.chars / 2 && Number(inputBudget.estimated_prompt_tokens) < limits.tokens / 2;
       this.store.setState(`health_batch_limit_${kind}`, String(Math.min(configuredPages, small ? adaptive * 2 : adaptive + 1)));
@@ -68140,7 +68141,7 @@ var Doctor = class {
     this.store.setState(stateKey, stableJson({
       generation_id: published.generation_id,
       offset: complete ? 0 : nextOffset,
-      single_until: singleUntil,
+      single_until: splitUntil,
       after_slug: complete ? debt.pending ? pages.at(-1)?.slug ?? "" : "" : selected.at(-1)?.slug ?? "",
       ...turn.ordinaryState,
       scan_complete: complete

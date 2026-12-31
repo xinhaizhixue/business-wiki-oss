@@ -90,6 +90,45 @@ test("bounded structural audit retains full counts and errors while bounding iss
   assert.ok(JSON.stringify(bounded).length < 30000);
 });
 
+test("an extractor can return just the new claim without hiding verified history from review", async () => {
+  const previous = page("menu-history");
+  previous.claims[0]!.status = "verified";
+  new Publisher(config, store).publish(proposal([previous]), "fixture");
+  const id = "evt-preview-rule";
+  const rule = "For preview, confirm the region too.";
+  store.importSpooledEvent({ id, event_type: "Stop", cwd: root, payload: { message: rule },
+    priority: 1, created_at: "2026-01-01T00:00:00Z" });
+  const roles: string[] = [];
+  const runner = { async run(role: string, text: string) {
+    roles.push(role);
+    if (role === "investigator") return { summary: rule, risk: "low", existing_pages_to_update: [previous.slug],
+      durable_items: [], contradictions: [], ignored_material: [] };
+    const packet = JSON.parse(text.split("<workspace_packet>\n")[1]!.split("\n</workspace_packet>")[0]!);
+    if (role === "extractor") {
+      const [target] = packet.proposal_capacity.existing_pages_near_capacity;
+      assert.equal(target.slug, previous.slug);
+      assert.equal(target.verified_claims, 1);
+      assert.match(text, /omit unchanged verified claims/);
+      const change = page(previous.slug);
+      change.body += " " + rule;
+      change.sources = packet.evidence[0].citation_references;
+      change.claims = [{ text: rule, status: "provisional", confidence: 0.7, evidence: change.sources }];
+      return proposal([change]);
+    }
+    assert.equal(role, "skeptic");
+    const draft = packet.proposal.pages[0];
+    assert.deepEqual(draft.claims.map((c: { text: string }) => c.text), [rule, previous.claims[0]!.text]);
+    assert.equal(store.wikiPage(previous.slug)!.body, previous.body);
+    return { verdict: "accept", reason: "Separate requirements", unsupported_claims: [], conflicts: [], required_actions: [] };
+  } } as unknown as AgentRunner;
+  await new Pipeline(config, store, runner).processItems("events", store.claimEventIds([id]));
+  assert.deepEqual(roles, ["investigator", "extractor", "skeptic"]);
+  const published = store.wikiPage(previous.slug)!;
+  assert.deepEqual(published.claims.filter(c => c.status === "verified"), previous.claims);
+  assert.equal(published.claims.find(c => c.text === rule)?.evidence[0]?.source_id, id);
+  assert.equal(published.body, previous.body + " " + rule);
+});
+
 test("a compact ruling keeps the revised scope and restores same-page evidence once", async () => {
   const original = page("menu-history");
   const history = { text: "Existing records must keep their exact evidence references.", status: "verified" as const,
@@ -216,28 +255,31 @@ test("output exhaustion splits the same batch, isolates a failing singleton and 
   assert.ok(backlog(store, "semantic").has("a"));
 });
 
-test("a successful first page cannot regroup the rest of a split audit before review", async () => {
-  config.health = { semantic_batch_pages: 3 };
-  const publisher = new Publisher(config, store);
-  publisher.publish(proposal(["a", "b", "c", "d", "e"].map(page)), "fixture");
-  const failure = new AgentInvocationFailure("doctor", ["output limit exceeded"],
-    [{ provider: "traex", model: "default", category: "output-limit", occurrences: 1 }]);
-  const runner = { async run() { throw failure; } } as unknown as AgentRunner;
-  await assert.rejects(new Doctor(config, store, runner).semantic(), failure);
-  const next = async () => {
-    const result = await new Doctor(config, store, segmentRunner(() => {})).semantic();
-    return (result.coverage as { audited_slugs: string[] }).audited_slugs;
-  };
-  publisher.publish(proposal([page("z")]), "later evidence");
-  deferPage(store, "semantic", store.wikiPage("z")!, "in-progress");
-  assert.deepEqual(await next(), ["a"]);
-  assert.deepEqual(await next(), ["z"]);
-  assert.deepEqual(await next(), ["b"]);
-  assert.deepEqual(await next(), ["c"]);
-  assert.deepEqual(await next(), ["d", "e"]);
-  assert.equal(store.getState("health_batch_limit_semantic"), "3");
-  assert.equal(store.getState("health_batch_limit_deep"), null);
-});
+for (const { size, groups } of [
+  { size: 3, groups: [["a"], ["b"], ["c"], ["d", "e"]] },
+  { size: 4, groups: [["a", "b"], ["c", "d"], ["e", "f", "g", "h"]] },
+]) {
+  test(`a split audit of ${size} pages stays reduced until the original group is covered`, async () => {
+    config.health = { semantic_batch_pages: size };
+    const publisher = new Publisher(config, store);
+    publisher.publish(proposal(groups.flat().map(page)), "fixture");
+    const failure = new AgentInvocationFailure("doctor", ["output limit exceeded"],
+      [{ provider: "traex", model: "default", category: "output-limit", occurrences: 1 }]);
+    const runner = { async run() { throw failure; } } as unknown as AgentRunner;
+    await assert.rejects(new Doctor(config, store, runner).semantic(), failure);
+    const next = async () => {
+      const result = await new Doctor(config, store, segmentRunner(() => {})).semantic();
+      return (result.coverage as { audited_slugs: string[] }).audited_slugs;
+    };
+    publisher.publish(proposal([page("z")]), "later evidence");
+    deferPage(store, "semantic", store.wikiPage("z")!, "in-progress");
+    assert.deepEqual(await next(), groups[0]);
+    assert.deepEqual(await next(), ["z"]);
+    for (const group of groups.slice(1)) assert.deepEqual(await next(), group);
+    assert.equal(store.getState("health_batch_limit_semantic"), String(size));
+    assert.equal(store.getState("health_batch_limit_deep"), null);
+  });
+}
 
 test("source roles separate claim evidence, scope evidence and further reading without changing references", async () => {
   const p = page("source-roles");

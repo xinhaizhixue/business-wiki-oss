@@ -8,14 +8,15 @@ distinct scope or capacity overflow. Use lowercase ASCII kebab-case slugs.
 Link existing or proposed pages with [[slug]]. Keep source and event IDs out of
 Wiki links. Cite every claim independently and in the page sources.
 
-Each proposed page is a full replacement with at least one structured claim.
-Retain every verified claim verbatim, including status, confidence and exact
-evidence. For a change, keep both positions with separate citations, applicable
-conditions, dates and historical scope. A later receipt alone cannot revoke
-a standing agreement. Merge true duplicates only when scope, meaning and
-support agree. Respect `proposal_capacity` including retained history. If a page
-would overflow, leave it untouched and link narrower successor pages to it.
-Never raise limits or discard a supported finding to make room.
+Return a full replacement with at least one cited claim per page. For the same
+slug, if another cited claim remains, omit unchanged verified claims from the
+claims array. Before review the runtime restores them verbatim with status,
+confidence and exact evidence, even outside this batch. Keep the full body,
+scope, other claims and new support. For changes or challenges cite both
+positions separately with conditions, dates and historical scope. A later
+receipt alone cannot revoke a standing agreement. Merge duplicates only when
+scope, meaning and support agree. Respect `proposal_capacity` including restored
+history. Never raise limits or discard a supported finding to make room.
 
 Copy exact `source_id` and `locator` for each finding from its own evidence.
 For repository facts preserve the supplied `observation_id` and canonical path,

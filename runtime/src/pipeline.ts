@@ -71,6 +71,7 @@ function proposalCapacity(config: BusinessWikiConfig, store: Store, requestedSlu
       slug: page.slug,
       title: page.title,
       claims: page.claims.length,
+      verified_claims: page.claims.filter(claim => claim.status === "verified").length,
       sources: page.sources.length,
       remaining_claims: Math.max(0, limits.claims_per_page - page.claims.length),
       remaining_sources: Math.max(0, limits.sources_per_page - page.sources.length),
@@ -84,7 +85,7 @@ function proposalCapacity(config: BusinessWikiConfig, store: Store, requestedSlu
   return {
     hard_limits: limits,
     rollover_rule:
-      "A page is a full replacement and existing verified claims are append-only. If retained claims or sources plus new material would exceed either hard limit, leave the existing page unchanged and put the new supported claims in one or more narrowly scoped successor pages with links back to the original.",
+      "Count all restored verified claims and sources toward the limits. If an update would overflow, leave the original intact and link narrowly scoped successor pages back to it.",
     existing_pages_near_capacity: pages,
   };
 }
