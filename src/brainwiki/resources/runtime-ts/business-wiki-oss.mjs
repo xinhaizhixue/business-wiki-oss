@@ -38858,7 +38858,7 @@ function readerPage(store, slug) {
 }
 
 // runtime/src/version.ts
-var VERSION = "1.0.12";
+var VERSION = "1.0.13";
 
 // runtime/src/lark-native-provider.ts
 import { spawnSync } from "node:child_process";
@@ -47228,22 +47228,23 @@ var Store = class _Store {
       this.release(database2);
     }
   }
-  claimSources(limit, preferredIds = [], availableBy, expedite = false) {
-    return this.claim("sources", limit, void 0, preferredIds, availableBy, expedite);
+  claimSources(limit, order = {}) {
+    return this.claim("sources", limit, void 0, order);
   }
   claimSourceIds(ids, limit = 1) {
     if (!ids.length) return [];
     return this.claim("sources", limit, ids);
   }
-  claimEvents(limit) {
-    return this.claim("events", limit);
+  claimEvents(limit, rejoinBefore) {
+    return this.claim("events", limit, void 0, { rejoinBefore });
   }
   claimEventIds(ids, limit = 4) {
     if (!ids.length) return [];
     return this.claim("events", limit, ids);
   }
-  claim(table2, limit, ids, preferredIds = [], availableBy, expedite = false) {
+  claim(table2, limit, ids, order = {}) {
     if (this.readOnly) throw new Error("queue claiming requires a writable Store");
+    const { preferredIds = [], availableBy, expedite, rejoinBefore = "" } = order;
     const database2 = this.connect();
     try {
       database2.exec("BEGIN IMMEDIATE");
@@ -47253,11 +47254,12 @@ var Store = class _Store {
       const candidates3 = database2.prepare(
         `SELECT * FROM ${table2}
            WHERE status='queued' AND available_at <= ? ${ids ? "AND id IN (SELECT value FROM json_each(?))" : ""}
-           ORDER BY ${priority} CASE WHEN attempts>0 AND error GLOB ? THEN available_at ELSE created_at END,created_at,id LIMIT ?`
+           ORDER BY ${priority} CASE WHEN attempts>0 AND available_at>? AND error GLOB ? THEN available_at ELSE created_at END,created_at,id LIMIT ?`
       ).all(
         cutoff2,
         ...ids ? [JSON.stringify(ids)] : [],
         ...table2 === "sources" && preferredIds.length ? [JSON.stringify(preferredIds)] : [],
+        rejoinBefore,
         retryAlone + "*",
         Math.max(1, limit)
       );
@@ -66810,6 +66812,11 @@ ${visible}`;
   }
 }
 var compactProposal = "\nRetry after an output limit. Write compact, complete JSON. For a small change aim for one short paragraph and one concise claim per distinct finding. Reuse citation aliases. Omit unrelated recaps. If a full replacement would overflow, leave the original intact and link a focused successor for new evidence. Keep all supported changes, scope, exceptions and citations. Never choose noop or discard evidence to fit.";
+function rulingHint(proposal, retry = false) {
+  if (retry) return compactProposal + " Resolve each objection once. Keep verified claims verbatim and cite the corrections without recapping the debate.";
+  if (estimatedTokenCount(JSON.stringify(proposal)) < 2048) return "";
+  return "\nReturn minified JSON. Address each objection once without repeating the discussion. Keep verified claims verbatim. Preserve every supported change, qualification and citation. Never choose noop to save space.";
+}
 function prompt(config, role, packet, compact2 = false) {
   const instructions = readFileSync33(join36(config._brain_home, "prompts", `${role}.md`), "utf8");
   const packetJson = compact2 ? JSON.stringify(packet) : JSON.stringify(packet, null, 2);
@@ -67160,7 +67167,7 @@ ${record.text}`).join("\n"));
       budget,
       (value) => prompt(this.config, "adjudicator", value, true),
       limits.recordTransport
-    ) : prompt(this.config, "adjudicator", packet) + (limits.outputRetry ? compactProposal + " Resolve each objection once. Keep verified claims verbatim and cite the corrections without recapping the debate." : "");
+    ) : prompt(this.config, "adjudicator", packet) + rulingHint(proposal, limits.outputRetry);
     let rejected = null;
     const analysis = context2.investigator_analysis;
     let raw;
@@ -71252,6 +71259,7 @@ var Worker = class {
       object15(results.context_index).calls = calls.applicability;
     }
     let sourceItems = 0;
+    const rejoinBefore = (items2) => items2 ? void 0 : queueCutoff(Date.now() - INGESTION_RESERVE_SECONDS * 1e3);
     let earlySources = 0;
     let earlyDeferred = false;
     const ordinaryTurn2 = "worker.source-after-maintenance";
@@ -71262,7 +71270,12 @@ var Worker = class {
       const priority = !turn.startsWith("regular");
       const preferred = priority ? pendingSourceCoverage(this.store).filter((item) => item.status === "queued").map((item) => item.source_id) : [];
       const expedite = priority && (turn !== "coverage" || !preferred.length);
-      const rows = this.store.claimSources(Math.min(2, sourceLimit - sourceItems), preferred, availableBy, expedite);
+      const rows = this.store.claimSources(Math.min(2, sourceLimit - sourceItems), {
+        preferredIds: preferred,
+        availableBy,
+        expedite,
+        rejoinBefore: rejoinBefore(sourceItems)
+      });
       if (!rows.length) return false;
       const next = priority ? expedite && rows[0]?.kind === "correction" ? "regular-before-coverage" : "regular" : turn === "regular-before-coverage" ? "coverage" : "priority";
       this.store.setState("worker.source-coverage-turn", next);
@@ -71370,7 +71383,7 @@ var Worker = class {
       }
       let progressed = rounds === 0 && earlySources > 0 || await processSources();
       throwIfUpdateRequested();
-      const rows = eventItems < eventLimit && Date.now() < deadline && eventBatchReady(this.config, this.store, force) ? this.store.claimEvents(Math.min(eventCompileBatchLimit(this.config), eventLimit - eventItems)) : [];
+      const rows = eventItems < eventLimit && Date.now() < deadline && eventBatchReady(this.config, this.store, force) ? this.store.claimEvents(Math.min(eventCompileBatchLimit(this.config), eventLimit - eventItems), rejoinBefore(eventItems)) : [];
       if (rows.length) {
         for (const row2 of rows) writeEventRaw(this.config, {
           id: row2.id,

@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.0.13](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.13)
+
+- A single source or event that hit an output limit can regain its original position within its priority after waiting 20 minutes beyond its retry time. Only the first batch of each kind in a run uses this rule. Later batches still give other waiting records a turn.
+- For large ingestion drafts, the adjudicator now gets a request for compact JSON on the first attempt. It still sees the full draft, evidence and objections, and the same validation rules apply.
+- Fixed the link to the upgrade steps in the manual.
+
 ## [1.0.12](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.12)
 
 - When every attempt to extract a scope draft fails at sign-in, the worker keeps the review notes, queue position and due scan intact. It reports the login problem and respects the provider cooldown.

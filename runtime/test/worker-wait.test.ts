@@ -9,6 +9,7 @@ import { addText } from "../src/ingest.js";
 import { deferPage } from "../src/maintenance-progress.js";
 import { Pipeline } from "../src/pipeline.js";
 import { Publisher } from "../src/publisher.js";
+import { retryAlone } from "../src/retry-policy.js";
 import { UpdatePreempted } from "../src/update-intent.js";
 import { sha256, stableJson } from "../src/util.js";
 import { Worker } from "../src/worker.js";
@@ -116,6 +117,31 @@ test("an eligible event batch or a smaller reserve keeps normal ordering", async
   config.worker = { ...(config.worker as Record<string, unknown>), max_run_seconds: 900, max_agent_calls_per_run: 12 };
   await worker.runOnce({ force: true });
   assert.deepEqual(order, ["structure", "semantic", "deep", "sources"]);
+});
+
+test("one long overdue single retry can regain its place without taking the next round or overriding priority", async t => {
+  const { config, root, worker, store, ids, old, add } = await setup(t);
+  config.worker = { ...(config.worker as Record<string, unknown>), max_ingestion_rounds_per_run: 2, max_events_per_compile: 1 };
+  const sources = [await add("first"), await add("second")];
+  const events = ["cooling", "recent", "late", "later", "waiting", "also-waiting", "urgent"];
+  const now = Date.now();
+  const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
+  for (const id of events) store.importSpooledEvent({ id, event_type: "UserPromptSubmit", cwd: root,
+    payload: { prompt: id }, priority: id === "urgent" ? 10 : 1, created_at: ago(120 - events.indexOf(id)) });
+  const db = store.connect();
+  try {
+    db.prepare("UPDATE sources SET created_at=? WHERE id=?").run(ago(116), old);
+    for (const table of ["sources", "events"]) {
+      const retry = db.prepare(`UPDATE ${table} SET attempts=1, error=?, created_at=?, available_at=? WHERE id=?`);
+      const rows = table === "sources" ? sources : events.slice(0, 4);
+      rows.forEach((id, i) => retry.run(retryAlone, ago(120 - i), ago(id === "cooling" ? -30 : id === "recent" ? 1 : 60), id));
+    }
+  } finally { db.close(); }
+  await worker.runOnce({ force: true, runHealth: false });
+  assert.deepEqual(ids.splice(0), [sources[0], "urgent", old, "waiting"]);
+  await worker.runOnce({ force: true, runHealth: false });
+  assert.deepEqual(ids, [sources[1], "late", "also-waiting"]);
+  assert.equal(store.claimEventIds(["cooling"]).length, 0);
 });
 
 test("a deep check due during ingestion gets the next turn after a complete source and event round", async t => {

@@ -151,6 +151,16 @@ const compactProposal = "\nRetry after an output limit. Write compact, complete 
   "would overflow, leave the original intact and link a focused successor for new evidence. Keep all supported " +
   "changes, scope, exceptions and citations. Never choose noop or discard evidence to fit.";
 
+function rulingHint(proposal: WikiProposal, retry = false): string {
+  if (retry) return compactProposal +
+    " Resolve each objection once. Keep verified claims verbatim and cite the corrections without recapping the debate.";
+  // A full replacement can already be large before the corrections. This
+  // is a formatting hint only, never a limit on evidence or response size.
+  if (estimatedTokenCount(JSON.stringify(proposal)) < 2_048) return "";
+  return "\nReturn minified JSON. Address each objection once without repeating the discussion. " +
+    "Keep verified claims verbatim. Preserve every supported change, qualification and citation. Never choose noop to save space.";
+}
+
 function prompt(config: BusinessWikiConfig, role: string, packet: Record<string, unknown>, compact = false): string {
   const instructions = readFileSync(join(config._brain_home, "prompts", `${role}.md`), "utf8");
   const packetJson = compact ? JSON.stringify(packet) : JSON.stringify(packet, null, 2);
@@ -513,9 +523,7 @@ export class Pipeline {
     const adjudicatorPrompt = budget
       ? auditReviewPrompt(this.config, packet, "adjudicator", budget,
           (value) => prompt(this.config, "adjudicator", value, true), limits.recordTransport)
-      : prompt(this.config, "adjudicator", packet) + (limits.outputRetry
-        ? compactProposal + " Resolve each objection once. Keep verified claims verbatim and cite the corrections without recapping the debate."
-        : "");
+      : prompt(this.config, "adjudicator", packet) + rulingHint(proposal, limits.outputRetry);
     let rejected: { proposal: WikiProposal; error: ValidationError } | null = null;
     const analysis = context.investigator_analysis as InvestigatorAnalysis | undefined;
     let raw: JsonObject;

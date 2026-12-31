@@ -257,6 +257,7 @@ test("opted-in Worker reserves independent review after one corrected classifica
 
 test("an invalid adjudicator relation receives exact feedback once and cannot publish before passing it", async () => {
   const valid = page("corrected-reference");
+  valid.body = "Keep the original qualification. ".repeat(300) + "Only for local previews.";
   valid.applicability = { version: 1, required: false, subjects: [], actions: [], excluded_subjects: [], excluded_actions: [], environments: [], conditions: [],
     requires: [], supersedes: [], conflicts: [], evidence: structuredClone(valid.sources) };
   const invalid = structuredClone(valid); invalid.applicability!.requires = ["missing-related-record"];
@@ -269,6 +270,8 @@ test("an invalid adjudicator relation receives exact feedback once and cannot pu
   } } as unknown as AgentRunner;
   const result = await new Pipeline(config, store, runner).adjudicate(proposal([valid]), { verdict: "revise", reason: "Independent original review", unsupported_claims: [], conflicts: [], required_actions: [] }, {}, []);
   assert.equal(prompts.length, 2);
+  assert.match(prompts[0]!, /minified JSON/);
+  assert.ok(prompts.every(text => text.includes(valid.body)));
   assert.ok(prompts[1]!.includes("missing related page missing-related-record"));
   assert.ok(prompts[1]!.includes("adjudicator candidate rejected"));
   assert.notEqual(prompts[0], prompts[1]);
