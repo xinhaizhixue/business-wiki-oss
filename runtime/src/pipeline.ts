@@ -25,7 +25,7 @@ import { contextActionHints, evidenceContextSubjects } from "./context-identity.
 import { learningFocus } from "./learning.js";
 import { Publisher } from "./publisher.js";
 import { formatContext, search } from "./retrieval.js";
-import { automaticRecheckDelaySeconds, outputRetryHint, retryIndividually } from "./retry-policy.js";
+import { automaticRecheckDelaySeconds, outputRetryHint, proposalRetry, updateInterruption } from "./retry-policy.js";
 import { authorizeSource, plaintextDeclaration } from "./storage-policy.js";
 import { Store } from "./store.js";
 import { finishSourceWindow, prepareSourceWindow, type SourceWindow } from "./source-coverage.js";
@@ -145,6 +145,11 @@ export function retainAuthorizedVisualText(store: Store, records: EvidenceRecord
     record.plaintext_authorized = true;
   }
 }
+
+const compactProposal = "\nRetry after an output limit. Write compact, complete JSON. For a small change aim for one short paragraph " +
+  "and one concise claim per distinct finding. Reuse citation aliases. Omit unrelated recaps. If a full replacement " +
+  "would overflow, leave the original intact and link a focused successor for new evidence. Keep all supported " +
+  "changes, scope, exceptions and citations. Never choose noop or discard evidence to fit.";
 
 function prompt(config: BusinessWikiConfig, role: string, packet: Record<string, unknown>, compact = false): string {
   const instructions = readFileSync(join(config._brain_home, "prompts", `${role}.md`), "utf8");
@@ -305,10 +310,10 @@ export class Pipeline {
         for (const record of records) windows.push(await prepareSourceWindow(this.store, record, Math.max(1, Math.floor(visualBudget / records.length))));
         records = windows.map(window => window.record);
       } else { for (const record of records) eventWindows.push(prepareEventWindow(this.store, record)); records = eventWindows.map(window => window.record); }
-      result = await this.compile(records, rows.length === 1 && retryIndividually(rows[0]!.error));
+      result = await this.compile(records, rows.length === 1 ? proposalRetry(rows[0]!.error) : undefined);
     } catch (error) {
       if (isUpdatePreempted(error)) {
-        this.store.requeueClaimedItems(table, ids, "preempted by higher-priority Business Wiki update", true);
+        this.store.requeueClaimedItems(table, ids, updateInterruption);
         throw error;
       }
       if (error instanceof AgentBudgetExhausted) {
@@ -367,7 +372,7 @@ export class Pipeline {
     return { processed: ids.length, published: Boolean(result.published), requeued_after_agent_recovery: requeuedAfterRecovery, ...result };
   }
 
-  private async compile(records: EvidenceRecord[], outputRetry = false): Promise<Record<string, unknown>> {
+  private async compile(records: EvidenceRecord[], outputRetry?: "extractor" | "adjudicator"): Promise<Record<string, unknown>> {
     const snapshots = repositorySnapshots(this.config);
     const visual = visualPacket(this.config, records);
     const actions = contextActionHints(this.store, records.map(record => `${record.title}\n${record.text}`).join("\n"));
@@ -416,12 +421,7 @@ export class Pipeline {
       investigator_analysis: analysis,
       proposal_capacity: proposalCapacity(this.config, this.store, analysis.existing_pages_to_update),
     };
-    const retryInstructions = outputRetry
-      ? "\nRetry after an output limit. Write compact, complete JSON. For a small change aim for one short paragraph " +
-        "and one concise claim per distinct finding. Reuse citation aliases. Omit unrelated recaps. If a full replacement " +
-        "would overflow, leave the original intact and link a focused successor for new evidence. Keep all supported " +
-        "changes, scope, exceptions and citations. Never choose noop or discard evidence to fit."
-      : "";
+    const retryInstructions = outputRetry === "extractor" ? compactProposal : "";
     const proposalRaw = await this.runAgent(
       "extractor",
       prompt(this.config, "extractor", extractorPacket) + retryInstructions,
@@ -439,7 +439,14 @@ export class Pipeline {
       this.store,
       bindRepositoryEvidence(this.store, normalizeProposal(proposalRaw)),
     );
-    proposal = await this.validateOrRepair(proposal, extractorPacket, "extractor validation", images);
+    const adjudicate = (objection: ProposalReview) =>
+      this.adjudicate(proposal, objection, extractorPacket, images, { outputRetry: Boolean(outputRetry) });
+    try {
+      validateProposal(this.config, this.store, proposal);
+    } catch (error) {
+      if (!(error instanceof ValidationError)) throw error;
+      proposal = await adjudicate(validationReview(error, "extractor validation"));
+    }
     let review: ProposalReview | null = null;
     // A shorter retry must not silently dismiss a finding to save space.
     if (needsReview(this.config, proposal, analysis) || (outputRetry && analysis.durable_items.length > 0)) {
@@ -460,7 +467,7 @@ export class Pipeline {
         },
       );
       review = readReview(reviewRaw);
-      if (reviewObjection(review)) proposal = await this.adjudicate(proposal, review, extractorPacket, images);
+      if (reviewObjection(review)) proposal = await adjudicate(review);
     }
     let published: Record<string, unknown>;
     try {
@@ -470,12 +477,7 @@ export class Pipeline {
       );
     } catch (error) {
       if (!(error instanceof ValidationError)) throw error;
-      proposal = await this.adjudicate(
-        proposal,
-        validationReview(error, "deterministic publication gates rejected the proposal"),
-        extractorPacket,
-        images,
-      );
+      proposal = await adjudicate(validationReview(error, "deterministic publication gates rejected the proposal"));
       published = this.publisher.publish(
         proposal,
         `adjudicated evidence: ${records.map((record) => record.id).join(", ")}`,
@@ -490,27 +492,12 @@ export class Pipeline {
     };
   }
 
-  private async validateOrRepair(
-    proposal: WikiProposal,
-    basePacket: Record<string, unknown>,
-    stage: string,
-    images: string[],
-  ): Promise<WikiProposal> {
-    try {
-      validateProposal(this.config, this.store, proposal);
-      return proposal;
-    } catch (error) {
-      if (!(error instanceof ValidationError)) throw error;
-      return this.adjudicate(proposal, validationReview(error, stage), basePacket, images);
-    }
-  }
-
   async adjudicate(
     proposal: WikiProposal,
     review: ProposalReview,
     basePacket: Record<string, unknown>,
     images: string[],
-    limits: { maxChars?: number; maxTokens?: number; validationFeedbackAttempt?: number; fresh?: boolean; recordTransport?: (info: AuditTransport) => void } = {},
+    limits: { maxChars?: number; maxTokens?: number; validationFeedbackAttempt?: number; outputRetry?: boolean; fresh?: boolean; recordTransport?: (info: AuditTransport) => void } = {},
   ): Promise<WikiProposal> {
     const { proposal: _duplicateProposal, extractor_proposal: _previousProposal, ...context } = basePacket;
     const packet: Record<string, unknown> = {
@@ -526,7 +513,9 @@ export class Pipeline {
     const adjudicatorPrompt = budget
       ? auditReviewPrompt(this.config, packet, "adjudicator", budget,
           (value) => prompt(this.config, "adjudicator", value, true), limits.recordTransport)
-      : prompt(this.config, "adjudicator", packet);
+      : prompt(this.config, "adjudicator", packet) + (limits.outputRetry
+        ? compactProposal + " Resolve each objection once. Keep verified claims verbatim and cite the corrections without recapping the debate."
+        : "");
     let rejected: { proposal: WikiProposal; error: ValidationError } | null = null;
     const analysis = context.investigator_analysis as InvestigatorAnalysis | undefined;
     let raw: JsonObject;

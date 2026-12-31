@@ -229,9 +229,10 @@ export class Worker {
           const first = await indexApplicability(this.store, {
             limit: indexBatch, busy, runner, reportFailure: true, ...(recovery ? { pages: [recovery.slug] } : {}),
           });
-          // An update can interrupt the first batch. Keep its turn due until
-          // it returns a result, even if an optional second batch is cut short.
-          this.store.setState(recovery ? "context-index.last-recovery" : "context-index.last-run", started);
+          // An interrupted scan or a login failure before extraction leaves
+          // the first turn due. A completed batch keeps its normal interval.
+          if (first.reason !== "authorization-required")
+            this.store.setState(recovery ? "context-index.last-recovery" : "context-index.last-run", started);
           results.context_index = first;
           published ||= Boolean(first.published);
           // A spare page slot is not a spare extraction and review. A

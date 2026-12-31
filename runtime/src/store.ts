@@ -25,12 +25,14 @@ import { ensurePageNames } from "./source-title.js";
 import {
   automaticRecheckDelaySeconds,
   normalizedFailureSignature,
+  outputRetry,
   providerFailureBreakdown, type ProviderFailureSummary,
   queueFailureCategory,
   queueSchedule,
   retryAlone,
   retryIndividually,
   scheduleHintLength,
+  updateInterruption,
   recoverableAfterAgentSuccess,
 } from "./retry-policy.js";
 import { isoTimestamp, searchBlob, sha256, stableJson, utcNow, uuid5Url } from "./util.js";
@@ -1004,18 +1006,23 @@ export class Store {
       const sourceAttempts = refundAttempt
         ? "attempts=CASE WHEN requeue_after_processing=1 THEN 0 WHEN attempts>0 THEN attempts-1 ELSE 0 END,"
         : "attempts=CASE WHEN requeue_after_processing=1 THEN 0 ELSE attempts END,";
+      // Only an interrupted claim resumes the same input. New provenance
+      // or a successful move to the next window clears the retry marker.
+      const keep = reason === updateInterruption ? outputRetry + "*" : null;
       const statement =
         table === "sources"
           ? `UPDATE sources SET status='queued', available_at=?,
                ${sourceAttempts}
                processed_at=CASE WHEN requeue_after_processing=1 THEN NULL ELSE processed_at END,
                processing_started_at=NULL,
-               error=CASE WHEN requeue_after_processing=1 THEN 'new provenance arrived during processing' ELSE ? END,
+               error=CASE WHEN requeue_after_processing=1 THEN 'new provenance arrived during processing'
+                          WHEN error GLOB ? THEN error ELSE ? END,
                requeue_after_processing=0
              WHERE status='processing' AND id IN (${placeholders})`
-          : `UPDATE events SET status='queued', available_at=?, ${attempts} processing_started_at=NULL, error=?
+          : `UPDATE events SET status='queued', available_at=?, ${attempts} processing_started_at=NULL,
+               error=CASE WHEN error GLOB ? THEN error ELSE ? END
              WHERE status='processing' AND id IN (${placeholders})`;
-      return Number(database.prepare(statement).run(utcNow(), reason.slice(0, 4000), ...ids).changes);
+      return Number(database.prepare(statement).run(utcNow(), keep, reason.slice(0, 4000), ...ids).changes);
     } finally {
       this.release(database);
     }
@@ -1045,25 +1052,41 @@ export class Store {
   }
 
   recoverOrphanedProcessing(table?: "sources" | "events"): number {
+    return this.recoverProcessing(table);
+  }
+
+  resetStaleProcessing(olderThanMinutes: number): number {
+    const cutoff = isoTimestamp(Date.now() - Math.max(1, olderThanMinutes) * 60_000);
+    return this.recoverProcessing(undefined, cutoff);
+  }
+
+  private recoverProcessing(table?: "sources" | "events", cutoff?: string): number {
     if (this.readOnly) throw new Error("queue recovery requires a writable Store");
     const database = this.connect();
     try {
+      // An abandoned claim refunds its last attempt. An explicit stale
+      // repair resets the count, but both resume the same evidence window.
+      const attempts = cutoff ? "0" : "MAX(0, attempts-1)";
+      const reason = cutoff ? "recovered stale processing item" : "recovered orphaned processing item";
+      const where = "WHERE status='processing'" + (cutoff ? " AND COALESCE(processing_started_at,'')<?" : "");
+      const args = [utcNow(), outputRetry + "*", reason, ...(cutoff ? [cutoff] : [])];
       const sources = table === "events" ? 0 : database
         .prepare(
           `UPDATE sources SET status='queued', available_at=?,
-             attempts=CASE WHEN requeue_after_processing=1 THEN 0 WHEN attempts>0 THEN attempts-1 ELSE 0 END,
+             attempts=CASE WHEN requeue_after_processing=1 THEN 0 ELSE ${attempts} END,
              processed_at=CASE WHEN requeue_after_processing=1 THEN NULL ELSE processed_at END,
-             requeue_after_processing=0, processing_started_at=NULL, error='recovered orphaned processing item'
-           WHERE status='processing'`,
+             requeue_after_processing=0, processing_started_at=NULL,
+             error=CASE WHEN requeue_after_processing=0 AND error GLOB ? THEN error ELSE ? END
+           ${where}`,
         )
-        .run(utcNow()).changes;
+        .run(...args).changes;
       const events = table === "sources" ? 0 : database
         .prepare(
-          `UPDATE events SET status='queued', available_at=?, attempts=CASE WHEN attempts>0 THEN attempts-1 ELSE 0 END,
-             processing_started_at=NULL, error='recovered orphaned processing item'
-           WHERE status='processing'`,
+          `UPDATE events SET status='queued', available_at=?, attempts=${attempts}, processing_started_at=NULL,
+             error=CASE WHEN error GLOB ? THEN error ELSE ? END
+           ${where}`,
         )
-        .run(utcNow()).changes;
+        .run(...args).changes;
       return Number(sources) + Number(events);
     } finally {
       this.release(database);
@@ -1264,34 +1287,6 @@ export class Store {
         }
       }
       return { quarantined, quick_retry: quick, provider_wait: provider, budget_wait: budget, next_retry_at: next };
-    } finally {
-      this.release(database);
-    }
-  }
-
-  resetStaleProcessing(olderThanMinutes: number): number {
-    if (this.readOnly) throw new Error("queue recovery requires a writable Store");
-    const cutoff = isoTimestamp(Date.now() - Math.max(1, olderThanMinutes) * 60_000);
-    const database = this.connect();
-    try {
-      let changed = 0;
-      changed += Number(
-        database
-          .prepare(
-            `UPDATE sources SET status='queued',attempts=0,available_at=?,processing_started_at=NULL,error='recovered stale processing item',
-               requeue_after_processing=0 WHERE status='processing' AND COALESCE(processing_started_at,'')<?`,
-          )
-          .run(utcNow(), cutoff).changes,
-      );
-      changed += Number(
-        database
-          .prepare(
-            `UPDATE events SET status='queued',attempts=0,available_at=?,processing_started_at=NULL,error='recovered stale processing item'
-             WHERE status='processing' AND COALESCE(processing_started_at,'')<?`,
-          )
-          .run(utcNow(), cutoff).changes,
-      );
-      return changed;
     } finally {
       this.release(database);
     }

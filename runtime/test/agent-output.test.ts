@@ -14,8 +14,9 @@ import { addText } from "../src/ingest.js";
 import { Pipeline } from "../src/pipeline.js";
 import { scopeReviewer } from "../src/scope-review.js";
 import { Store } from "../src/store.js";
+import { UpdatePreempted } from "../src/update-intent.js";
 import { normalizeAnalysis, normalizeProposal, normalizeReview } from "../src/normalization.js";
-import { outputRetryHint, providerFailureCategory, queueFailureCategory, queueSchedule, retryIndividually } from "../src/retry-policy.js";
+import { outputRetryHint, proposalRetry, providerFailureCategory, queueFailureCategory, queueSchedule, retryIndividually } from "../src/retry-policy.js";
 import { ValidationError, validateWithSchema } from "../src/validation.js";
 import { runWithEvidenceAliases } from "../src/evidence-aliases.js";
 
@@ -326,6 +327,12 @@ test("output retries follow the failed group and recognize earlier unambiguous p
   assert.equal(retryIndividually(header + limit + " | claude/default: timeout"), false);
   assert.equal(retryIndividually(header + "Agent output validation failed: " + limit), false);
   assert.equal(retryIndividually("Agent quarantine: " + header + limit), false);
+  const ruling = header.replace("extractor", "adjudicator") + limit;
+  assert.equal(proposalRetry(ruling), "adjudicator");
+  assert.equal(proposalRetry(ruling + " | claude/default: timeout"), undefined);
+  assert.equal(proposalRetry(header + limit + " " + ruling), "extractor");
+  const compact = outputRetryHint([{ ...first[0]!, error: header + limit }]);
+  assert.equal(proposalRetry(compact + ruling.slice("AgentInvocationFailure: ".length)), "extractor");
 });
 
 for (const table of ["sources", "events"] as const) {
@@ -372,12 +379,28 @@ for (const table of ["sources", "events"] as const) {
     assert.deepEqual(retry.map(row => row.id), affected.slice(0, 1));
     assert.equal(retry[0]?.attempts, 0);
     assert.equal(queueSchedule("queued", 0, retry[0]?.error), "provider");
+    const interrupted = new AgentRunner(config);
+    interrupted.run = async () => {
+      throw new UpdatePreempted({ format: 1, pid: process.pid, nonce: "fixture", created_at: new Date().toISOString() });
+    };
+    await assert.rejects(new Pipeline(config, store, interrupted).processItems(table, retry), UpdatePreempted);
+    const interruptedAgain = onlyAffected();
+    assert.deepEqual(interruptedAgain.map(row => row.id), [affected[0]]);
+    assert.equal(interruptedAgain[0]?.error, retry[0]?.error);
+    assert.equal(store.recoverOrphanedProcessing(table), 1);
+    assert.equal(onlyAffected()[0]?.error, retry[0]?.error);
+    at += 120_000;
+    assert.equal(store.resetStaleProcessing(1), 1);
+    const resumed = onlyAffected();
+    assert.deepEqual(resumed.map(row => row.id), [affected[0]]);
+    assert.equal(resumed[0]?.attempts, 0);
+    assert.equal(resumed[0]?.error, retry[0]?.error);
     useTraex(binary("recovered", `const answer=input.includes('analysis.schema.json')?${JSON.stringify(emptyAnalysis)}:
       input.includes('review.schema.json')?${JSON.stringify(acceptedReview)}:${JSON.stringify(deliberateNoop)};
       writeFileSync(output,JSON.stringify(answer));`));
     const done: string[] = [];
     for (let n = 0; n < ids.length; n++) {
-      const rows = n === 0 ? retry : claim();
+      const rows = n === 0 ? resumed : claim();
       assert.equal(rows.length, 1);
       assert.equal((await new Pipeline(config, store).processItems(table, rows)).decision, "noop");
       done.push(rows[0]!.id);
@@ -443,6 +466,54 @@ test("a single output limit charges the record and leaves earlier waiting source
   assert.equal((await new Pipeline(config, store).processItems("sources", resumed)).decision, "noop");
   assert.match(readFileSync(join(root, "requests.jsonl"), "utf8").trim().split("\n").at(-1)!, /review.schema.json/);
   assert.equal(store.evidenceRecords([id, other]).length, 2);
+});
+
+test("an adjudication output limit retries just the ruling with the original evidence and independent objection", async t => {
+  const store = new Store(config, { readOnly: false });
+  store.initialize();
+  const id = "evt-draft-objection";
+  store.importSpooledEvent({ id, event_type: "UserPromptSubmit", cwd: root, priority: 1,
+    payload: { prompt: "Check links before previewing documentation." }, created_at: "2020-01-01T00:00:00Z" });
+  const original = store.evidenceRecords([id])[0]!.text;
+  const page = JSON.stringify(proposal()).replaceAll(ref.source_id, "E1").replaceAll(ref.locator, "R1");
+  const review = { ...acceptedReview, verdict: "revise", required_actions: ["Clarify the preview exception"] };
+  useTraex(binary("ruling", `
+    const draft=${page};
+    const ruling=input.includes('"skeptic_or_gate_review"');
+    if(ruling && !input.includes("Retry after an output limit")){
+      console.error("Maximum output tokens exceeded"); process.exit(1);
+    }
+    if (ruling) draft.pages[0].body += " Only for documentation previews.";
+    writeFileSync(output, JSON.stringify(input.includes("analysis.schema.json") ? ${JSON.stringify(emptyAnalysis)}
+      : input.includes("review.schema.json") ? ${JSON.stringify(review)} : draft));`), 0);
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const attempt = () => new Pipeline(config, store).processItems("events", store.claimEvents(1));
+  await assert.rejects(attempt(), error => {
+    assert.ok(error instanceof AgentInvocationFailure);
+    assert.equal(error.role, "adjudicator");
+    assert.equal(error.attempts[0]?.category, "output-limit");
+    now = Date.parse(error.retryAt!);
+    return true;
+  });
+  assert.equal(store.getState("event-coverage:" + id), null);
+  assert.equal(store.wikiPage("documentation-prerequisite"), null);
+  assert.equal((await attempt()).published, true);
+  const requests = readFileSync(join(root, "requests.jsonl"), "utf8").trim().split("\n")
+    .map(line => JSON.parse(line).input as string);
+  assert.equal(requests.length, 5);
+  assert.doesNotMatch(requests[3]!, /Retry after an output limit/);
+  assert.match(requests[4]!, /Retry after an output limit/);
+  for (const input of requests.slice(3)) {
+    assert.match(input, /Check links before previewing documentation/);
+    assert.match(input, /Clarify the preview exception/);
+    assert.match(input, /extractor_proposal/);
+  }
+  const published = store.wikiPage("documentation-prerequisite")!;
+  assert.match(published.body, /Only for documentation previews/);
+  assert.equal(published.sources[0]!.source_id, id);
+  assert.equal(JSON.parse(store.getState("event-coverage:" + id)!).reviewed_chars, original.length);
+  assert.equal(store.evidenceRecords([id])[0]!.text, original);
 });
 
 test("fresh replay calls bypass cached responses and retain their operation provenance", async () => {

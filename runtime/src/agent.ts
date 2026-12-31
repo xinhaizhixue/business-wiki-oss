@@ -19,7 +19,7 @@ type JsonObject = Record<string, unknown>;
 export type AgentValidator = (value: JsonObject) => void;
 export interface AgentRunTrace { operation_id: string; event_id: string; input_sha256: string; window_start: number; window_end: number }
 export class AgentInvocationFailure extends Error {
-  constructor(role: string, failures: string[], readonly attempts: ProviderFailureSummary[], readonly retryAt?: string) {
+  constructor(readonly role: string, failures: string[], readonly attempts: ProviderFailureSummary[], readonly retryAt?: string) {
     super(`all configured Agent providers failed for role ${role}: ${failures.join(" | ")}`);
     this.name = "AgentInvocationFailure";
   }

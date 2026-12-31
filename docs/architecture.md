@@ -552,6 +552,13 @@ the next turn stays due and existing page receipts remain intact. The
 worker still performs local structural checks. An available alternative
 remains eligible under automatic selection.
 
+If the provider requests a new login during scope extraction, the worker
+checks the recorded failure categories for every attempt. When all failed
+authentication, it leaves the scan due and preserves page objections and
+batch size. Once a draft exists, an interrupted independent review retains
+its usual draft and evidence checks. Older entries with only an extraction
+error get a fresh boundary check without passing the error to the model.
+
 If an event classification or ingestion batch waits for a provider
 without making a request, its worker receipt records a deferral with
 reason `provider-cooldown`. The queue keeps its retry time and attempt
@@ -700,6 +707,16 @@ quarantined output failure early. Scheduled rechecks keep it separate.
 The extractor receives the same evidence with a request for concise
 output. If the investigator found durable knowledge, even a low-risk
 proposal to skip the update requires independent review on this retry.
+
+When adjudication alone exceeds the output limit, the next attempt keeps
+the earlier prompts stable. A validated extraction and review can be
+reused only under the usual evidence, target and provider checks. The
+adjudicator receives the full draft, objections and protected claims with
+a request for concise output. If extraction already needed a compact
+draft, retries keep that prompt across subsequent rulings.
+An update or recovery of an abandoned claim preserves the output-limit
+marker on the same input. Newly received provenance and successful
+advancement to a new evidence window clear the marker.
 
 ## Update coordinator
 
