@@ -24,11 +24,15 @@ export type QueueSchedule = "quick" | "provider" | "cooldown" | "budget" | "revi
 
 // Only a typed output-limit failure can stamp a batch. Keep the first retry
 // intact so a transient failure can still reuse the validated analysis.
-const providerError = "AgentInvocationFailure: all configured Agent providers failed for role ";
+const roleFailure = "all configured Agent providers failed for role ";
+const providerError = "AgentInvocationFailure: " + roleFailure;
 const outputRetry = "AgentInvocationFailure: output limit exceeded ";
 export const retryAlone = outputRetry + "(retry separately). ";
 export function outputRetryHint(rows: QueueRow[]): string {
-  if (rows.length < 2) return retryAlone;
+  // If a compact draft reached adjudication, keep using that same draft
+  // request on later attempts instead of switching back to a longer one.
+  if (rows.length < 2)
+    return proposalRetry(rows[0]?.error) === "extractor" ? retryAlone + "Compact draft. " : retryAlone;
   const ids = rows.map(row => row.id).sort();
   const key = createHash("sha256").update(JSON.stringify(ids)).digest("hex");
   const batch = `${outputRetry}(batch ${key}). `;
@@ -43,6 +47,15 @@ export function retryIndividually(error: unknown): boolean {
   if (!value.startsWith(providerError)) return false;
   const attempts = providerFailureBreakdown(value);
   return attempts.length > 0 && attempts.every(item => item.category === "output-limit");
+}
+
+/** Only the leading provider role identifies the failed stage. An
+ * adjudication retry can keep the original extraction and review inputs. */
+export function proposalRetry(error: unknown): "extractor" | "adjudicator" | undefined {
+  if (!retryIndividually(error)) return;
+  const value = String(error);
+  return value.startsWith(retryAlone + roleFailure + "adjudicator: ") || value.startsWith(providerError + "adjudicator: ")
+    ? "adjudicator" : "extractor";
 }
 
 // Existing queues carry the scheduler's reason in error. Match its leading

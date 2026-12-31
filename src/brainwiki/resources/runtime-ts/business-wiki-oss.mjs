@@ -43443,11 +43443,13 @@ function agentEnvironmentCachePolicy(config, adapter) {
 
 // runtime/src/retry-policy.ts
 import { createHash as createHash3 } from "node:crypto";
-var providerError = "AgentInvocationFailure: all configured Agent providers failed for role ";
+var roleFailure = "all configured Agent providers failed for role ";
+var providerError = "AgentInvocationFailure: " + roleFailure;
 var outputRetry = "AgentInvocationFailure: output limit exceeded ";
 var retryAlone = outputRetry + "(retry separately). ";
 function outputRetryHint(rows) {
-  if (rows.length < 2) return retryAlone;
+  if (rows.length < 2)
+    return proposalRetry(rows[0]?.error) === "extractor" ? retryAlone + "Compact draft. " : retryAlone;
   const ids = rows.map((row2) => row2.id).sort();
   const key2 = createHash3("sha256").update(JSON.stringify(ids)).digest("hex");
   const batch = `${outputRetry}(batch ${key2}). `;
@@ -43459,6 +43461,11 @@ function retryIndividually(error) {
   if (!value.startsWith(providerError)) return false;
   const attempts = providerFailureBreakdown(value);
   return attempts.length > 0 && attempts.every((item) => item.category === "output-limit");
+}
+function proposalRetry(error) {
+  if (!retryIndividually(error)) return;
+  const value = String(error);
+  return value.startsWith(retryAlone + roleFailure + "adjudicator: ") || value.startsWith(providerError + "adjudicator: ") ? "adjudicator" : "extractor";
 }
 var scheduleHintLength = 96;
 function queueSchedule(status, attempts, error) {
@@ -66809,6 +66816,7 @@ ${visible}`;
     record.plaintext_authorized = true;
   }
 }
+var compactProposal = "\nRetry after an output limit. Write compact, complete JSON. For a small change aim for one short paragraph and one concise claim per distinct finding. Reuse citation aliases. Omit unrelated recaps. If a full replacement would overflow, leave the original intact and link a focused successor for new evidence. Keep all supported changes, scope, exceptions and citations. Never choose noop or discard evidence to fit.";
 function prompt(config, role, packet, compact2 = false) {
   const instructions = readFileSync33(join36(config._brain_home, "prompts", `${role}.md`), "utf8");
   const packetJson = compact2 ? JSON.stringify(packet) : JSON.stringify(packet, null, 2);
@@ -66961,7 +66969,7 @@ var Pipeline = class {
         for (const record of records) eventWindows.push(prepareEventWindow(this.store, record));
         records = eventWindows.map((window2) => window2.record);
       }
-      result2 = await this.compile(records, rows.length === 1 && retryIndividually(rows[0].error));
+      result2 = await this.compile(records, rows.length === 1 ? proposalRetry(rows[0].error) : void 0);
     } catch (error) {
       if (isUpdatePreempted(error)) {
         this.store.requeueClaimedItems(table2, ids, "preempted by higher-priority Business Wiki update", true);
@@ -67022,7 +67030,7 @@ var Pipeline = class {
     }
     return { processed: ids.length, published: Boolean(result2.published), requeued_after_agent_recovery: requeuedAfterRecovery, ...result2 };
   }
-  async compile(records, outputRetry2 = false) {
+  async compile(records, outputRetry2) {
     const snapshots = repositorySnapshots(this.config);
     const visual = visualPacket(this.config, records);
     const actions = contextActionHints(this.store, records.map((record) => `${record.title}
@@ -67072,7 +67080,7 @@ ${record.text}`).join("\n"));
       investigator_analysis: analysis,
       proposal_capacity: proposalCapacity(this.config, this.store, analysis.existing_pages_to_update)
     };
-    const retryInstructions = outputRetry2 ? "\nRetry after an output limit. Write compact, complete JSON. For a small change aim for one short paragraph and one concise claim per distinct finding. Reuse citation aliases. Omit unrelated recaps. If a full replacement would overflow, leave the original intact and link a focused successor for new evidence. Keep all supported changes, scope, exceptions and citations. Never choose noop or discard evidence to fit." : "";
+    const retryInstructions = outputRetry2 === "extractor" ? compactProposal : "";
     const proposalRaw = await this.runAgent(
       "extractor",
       prompt(this.config, "extractor", extractorPacket) + retryInstructions,
@@ -67090,7 +67098,13 @@ ${record.text}`).join("\n"));
       this.store,
       bindRepositoryEvidence(this.store, normalizeProposal(proposalRaw))
     );
-    proposal = await this.validateOrRepair(proposal, extractorPacket, "extractor validation", images);
+    const adjudicate = (objection) => this.adjudicate(proposal, objection, extractorPacket, images, { outputRetry: Boolean(outputRetry2) });
+    try {
+      validateProposal(this.config, this.store, proposal);
+    } catch (error) {
+      if (!(error instanceof ValidationError)) throw error;
+      proposal = await adjudicate(validationReview(error, "extractor validation"));
+    }
     let review = null;
     if (needsReview(this.config, proposal, analysis) || outputRetry2 && analysis.durable_items.length > 0) {
       const reviewPacket = {
@@ -67110,7 +67124,7 @@ ${record.text}`).join("\n"));
         }
       );
       review = readReview(reviewRaw);
-      if (reviewObjection(review)) proposal = await this.adjudicate(proposal, review, extractorPacket, images);
+      if (reviewObjection(review)) proposal = await adjudicate(review);
     }
     let published;
     try {
@@ -67120,12 +67134,7 @@ ${record.text}`).join("\n"));
       );
     } catch (error) {
       if (!(error instanceof ValidationError)) throw error;
-      proposal = await this.adjudicate(
-        proposal,
-        validationReview(error, "deterministic publication gates rejected the proposal"),
-        extractorPacket,
-        images
-      );
+      proposal = await adjudicate(validationReview(error, "deterministic publication gates rejected the proposal"));
       published = this.publisher.publish(
         proposal,
         `adjudicated evidence: ${records.map((record) => record.id).join(", ")}`
@@ -67138,15 +67147,6 @@ ${record.text}`).join("\n"));
       reason: proposal.reason,
       review_verdict: review?.verdict ?? "not-required"
     };
-  }
-  async validateOrRepair(proposal, basePacket, stage, images) {
-    try {
-      validateProposal(this.config, this.store, proposal);
-      return proposal;
-    } catch (error) {
-      if (!(error instanceof ValidationError)) throw error;
-      return this.adjudicate(proposal, validationReview(error, stage), basePacket, images);
-    }
   }
   async adjudicate(proposal, review, basePacket, images, limits = {}) {
     const { proposal: _duplicateProposal, extractor_proposal: _previousProposal, ...context2 } = basePacket;
@@ -67167,7 +67167,7 @@ ${record.text}`).join("\n"));
       budget,
       (value) => prompt(this.config, "adjudicator", value, true),
       limits.recordTransport
-    ) : prompt(this.config, "adjudicator", packet);
+    ) : prompt(this.config, "adjudicator", packet) + (limits.outputRetry ? compactProposal + " Resolve each objection once. Keep verified claims verbatim and cite the corrections without recapping the debate." : "");
     let rejected = null;
     const analysis = context2.investigator_analysis;
     let raw;

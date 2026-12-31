@@ -4,6 +4,7 @@
 
 - When every attempt to extract a scope draft fails at sign-in, the worker keeps the review notes, queue position and due scan intact. It reports the login problem and respects the provider cooldown.
 - For older interrupted checks with no verified link to a draft, the worker asks for a fresh check of dates, actors and boundaries against the original evidence. It keeps the independent review and leaves unverified notes out of the prompt.
+- If the final ruling on a single record exceeds the output limit, the worker asks for a concise ruling with the original draft and objections. Matching, validated earlier results can save repeated model calls.
 
 ## [1.0.11](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.11)
 

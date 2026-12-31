@@ -708,6 +708,13 @@ The extractor receives the same evidence with a request for concise
 output. If the investigator found durable knowledge, even a low-risk
 proposal to skip the update requires independent review on this retry.
 
+When adjudication alone exceeds the output limit, the next attempt keeps
+the earlier prompts stable. A validated extraction and review can be
+reused only under the usual evidence, target and provider checks. The
+adjudicator receives the full draft, objections and protected claims with
+a request for concise output. If extraction already needed a compact
+draft, retries keep that prompt across subsequent rulings.
+
 ## Update coordinator
 
 `business-wiki-oss update` is a machine-level TypeScript coordinator. It treats the
