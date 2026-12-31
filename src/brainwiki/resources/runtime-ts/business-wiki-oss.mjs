@@ -65873,8 +65873,26 @@ async function indexApplicability(store, options2 = {}) {
           );
         }
       } else {
-        if (selected.length === 1)
-          awaitingReview = { candidate: pages[0].applicability, candidateKey: key2(), batchReview, ...previous };
+        const reviewDrafts = (finding) => {
+          const drafts2 = /* @__PURE__ */ new Map();
+          if (selected.length === 1) {
+            drafts2.set(first2.slug, { candidate: pages[0].applicability, candidateKey: key2(), batchReview, ...previous });
+            return drafts2;
+          }
+          store.readSnapshot((view) => {
+            const group2 = scopedInput(view, runtimeConfig, selected, maximum, options2.cwd);
+            if (group2.reason || group2.key() !== key2()) return;
+            for (const page of selected) {
+              const candidate = changes.find((change) => change.slug === page.slug)?.applicability;
+              if (!candidate) continue;
+              const single = scopedInput(view, runtimeConfig, [page], maximum, options2.cwd);
+              if (!single.reason && !single.segmented)
+                drafts2.set(page.slug, { candidate, candidateKey: single.key(), batchReview: finding });
+            }
+          });
+          return drafts2;
+        };
+        awaitingReview = reviewDrafts;
         const rawReview = await runner.run("skeptic", reviewInput, reviewer.schema, {
           inputBudget: budget,
           sensitive: true,
@@ -65886,23 +65904,11 @@ async function indexApplicability(store, options2 = {}) {
         });
         awaitingReview = void 0;
         const { decisions, shared } = reviewer.read(rawReview);
-        const drafts = /* @__PURE__ */ new Map();
+        let drafts = /* @__PURE__ */ new Map();
         if (shared && !options2.preview) {
           const review = decisions.get(pages[0].slug);
           const finding = redactText(stableJson(review));
-          if (review.verdict !== "quarantine" && finding.length <= maxGroupReviewChars) {
-            store.readSnapshot((view) => {
-              const group2 = scopedInput(view, runtimeConfig, selected, maximum, options2.cwd);
-              if (group2.reason || group2.key() !== key2()) return;
-              for (const page of selected) {
-                const candidate = changes.find((change) => change.slug === page.slug)?.applicability;
-                if (!candidate) continue;
-                const single = scopedInput(view, runtimeConfig, [page], maximum, options2.cwd);
-                if (!single.reason && !single.segmented)
-                  drafts.set(page.slug, { candidate, candidateKey: single.key(), batchReview: finding });
-              }
-            });
-          }
+          if (review.verdict !== "quarantine" && finding.length <= maxGroupReviewChars) drafts = reviewDrafts(finding);
         }
         const accepted = pages.filter(({ slug }) => {
           const review = decisions.get(slug);
@@ -65943,16 +65949,17 @@ async function indexApplicability(store, options2 = {}) {
     if (options2.preview || isUpdatePreempted(error)) throw error;
     const retry = error instanceof AgentProvidersCoolingDown || error instanceof AgentInvocationFailure ? error.retryAt : null;
     const seconds = retry ? Math.max(60, Math.ceil((Date.parse(retry) - Date.now()) / 1e3)) : 300;
-    const draft = error instanceof AgentBudgetExhausted || error instanceof AgentProvidersCoolingDown || error instanceof AgentInvocationFailure && !error.attempts.some((a) => a.category === "invalid-output") ? awaitingReview : void 0;
-    const reason = error instanceof AgentBudgetExhausted ? "run-budget" : invalidAgentOutput(error) ? "validation-rejected" : draft ? "review-unavailable" : "index-unavailable";
+    const drafts = error instanceof AgentBudgetExhausted || error instanceof AgentProvidersCoolingDown || error instanceof AgentInvocationFailure && !error.attempts.some((a) => a.category === "invalid-output") ? awaitingReview?.() : void 0;
+    const reason = error instanceof AgentBudgetExhausted ? "run-budget" : invalidAgentOutput(error) ? "validation-rejected" : drafts?.size ? "review-unavailable" : "index-unavailable";
     const message = redactText(error instanceof Error ? error.message : String(error));
     const finding = reason === "validation-rejected" ? [...repeatedObjections].join("\n") : "";
     const hold = finding.length > 0 && finding.length <= maxGroupReviewChars;
     for (const page of selected) {
+      const draft = drafts?.get(page.slug);
       if (!deferred.some((row2) => row2.slug === page.slug))
         delay(
           page,
-          hold ? "needs-evidence" : reason,
+          hold ? "needs-evidence" : reason === "review-unavailable" && !draft ? "index-unavailable" : reason,
           { ...priorFinding, ...draft, ...hold ? { finding } : {}, error: message.slice(0, 500) },
           hold ? 21600 : seconds
         );

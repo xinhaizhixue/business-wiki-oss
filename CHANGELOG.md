@@ -8,6 +8,7 @@
 - Short page searches use the default brief's ranking pool when the configured scan allows it. A small result limit can still surface a specific claim among similar summaries. Close matches favor verified evidence that is still applicable.
 - Worker receipts report triage and ingestion waiting for all providers as deferred with reason `provider-cooldown`. A request that actually fails still appears as a failure. The queue recognizes retries due within the current second.
 - When an objection needs a smaller audit batch, the worker checks that it has room for diagnosis, independent review and adjudication before starting over. Otherwise it saves the smaller batch size for the next turn.
+- A group scope review interrupted before any answer can keep validated drafts for separate page reviews. Each retry checks the original evidence and permissions again. Invalid answers and changed inputs still require a new extraction.
 
 ## [1.0.8](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.8)
 

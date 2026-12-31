@@ -200,7 +200,7 @@ export async function indexApplicability(store: Store, options: IndexRequest = {
   const maximum = Math.max(12000, Math.min(200000, options.maxPromptChars ?? 80000));
   const selected = schedule.selected.map((row) => store.wikiPage(row.slug)).filter((p): p is WikiPage => Boolean(p));
   const deferred: IndexResult["deferred"] = [];
-  let awaitingReview: Json | undefined;
+  let awaitingReview: (() => Map<string, Json>) | undefined;
   let priorFinding: Json | undefined;
   const repeatedObjections = new Set<string>();
   const delay = (page: WikiPage, reason: string, detail: Json, seconds: number) => {
@@ -437,10 +437,30 @@ export async function indexApplicability(store: Store, options: IndexRequest = {
           );
         }
       } else {
-        // A validated draft can survive a budget stop or an outage before
-        // any answer. Never cache an invalid response or an individual veto.
-        if (selected.length === 1)
-          awaitingReview = { candidate: pages[0]!.applicability, candidateKey: key(), batchReview, ...previous };
+        // Bind each draft to the exact input for its next independent review.
+        // Only rebuild single-page packets if the group cannot finish.
+        const reviewDrafts = (finding?: string) => {
+          const drafts = new Map<string, Json>();
+          if (selected.length === 1) {
+            drafts.set(first.slug, { candidate: pages[0]!.applicability, candidateKey: key(), batchReview, ...previous });
+            return drafts;
+          }
+          store.readSnapshot(view => {
+            const group = scopedInput(view, runtimeConfig, selected, maximum, options.cwd);
+            if (group.reason || group.key() !== key()) return;
+            for (const page of selected) {
+              const candidate = changes.find(change => change.slug === page.slug)?.applicability;
+              if (!candidate) continue;
+              const single = scopedInput(view, runtimeConfig, [page], maximum, options.cwd);
+              if (!single.reason && !single.segmented)
+                drafts.set(page.slug, { candidate, candidateKey: single.key(), batchReview: finding });
+            }
+          });
+          return drafts;
+        };
+        // A budget stop or outage before any answer can reuse a draft.
+        // Never cache an invalid response or an individual veto.
+        awaitingReview = reviewDrafts;
         const rawReview = await runner.run("skeptic", reviewInput, reviewer.schema, {
           inputBudget: budget,
           sensitive: true,
@@ -449,23 +469,11 @@ export async function indexApplicability(store: Store, options: IndexRequest = {
         });
         awaitingReview = undefined;
         const { decisions, shared } = reviewer.read(rawReview);
-        const drafts = new Map<string, Json>();
+        let drafts = new Map<string, Json>();
         if (shared && !options.preview) {
           const review = decisions.get(pages[0]!.slug)!;
           const finding = redactText(stableJson(review));
-          if (review.verdict !== "quarantine" && finding.length <= maxGroupReviewChars) {
-            store.readSnapshot(view => {
-              const group = scopedInput(view, runtimeConfig, selected, maximum, options.cwd);
-              if (group.reason || group.key() !== key()) return;
-              for (const page of selected) {
-                const candidate = changes.find(change => change.slug === page.slug)?.applicability;
-                if (!candidate) continue;
-                const single = scopedInput(view, runtimeConfig, [page], maximum, options.cwd);
-                if (!single.reason && !single.segmented)
-                  drafts.set(page.slug, { candidate, candidateKey: single.key(), batchReview: finding });
-              }
-            });
-          }
+          if (review.verdict !== "quarantine" && finding.length <= maxGroupReviewChars) drafts = reviewDrafts(finding);
         }
         const accepted = pages.filter(({ slug }) => {
           const review = decisions.get(slug)!;
@@ -513,23 +521,24 @@ export async function indexApplicability(store: Store, options: IndexRequest = {
     const retry =
       error instanceof AgentProvidersCoolingDown || error instanceof AgentInvocationFailure ? error.retryAt : null;
     const seconds = retry ? Math.max(60, Math.ceil((Date.parse(retry) - Date.now()) / 1000)) : 300;
-    const draft = error instanceof AgentBudgetExhausted || error instanceof AgentProvidersCoolingDown ||
+    const drafts = error instanceof AgentBudgetExhausted || error instanceof AgentProvidersCoolingDown ||
       (error instanceof AgentInvocationFailure && !error.attempts.some(a => a.category === "invalid-output"))
-      ? awaitingReview : undefined;
+      ? awaitingReview?.() : undefined;
     const reason =
       error instanceof AgentBudgetExhausted
         ? "run-budget"
         : invalidAgentOutput(error)
           ? "validation-rejected"
-          : draft ? "review-unavailable" : "index-unavailable";
+          : drafts?.size ? "review-unavailable" : "index-unavailable";
     const message = redactText(error instanceof Error ? error.message : String(error));
     const finding = reason === "validation-rejected" ? [...repeatedObjections].join("\n") : "";
     const hold = finding.length > 0 && finding.length <= maxGroupReviewChars;
     for (const page of selected) {
+      const draft = drafts?.get(page.slug);
       if (!deferred.some((row) => row.slug === page.slug))
         delay(
           page,
-          hold ? "needs-evidence" : reason,
+          hold ? "needs-evidence" : reason === "review-unavailable" && !draft ? "index-unavailable" : reason,
           { ...priorFinding, ...draft, ...(hold ? { finding } : {}), error: message.slice(0, 500) },
           hold ? 21600 : seconds,
         );

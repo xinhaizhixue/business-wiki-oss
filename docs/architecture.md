@@ -517,8 +517,13 @@ project identities, linked titles, summaries and scopes, prompt contract
 and budget. Global action counts and ranked naming suggestions remain in
 the extraction packet. They supply no evidence or permissions. Changes to
 those hints alone therefore leave the draft eligible for continued review.
-Resumption always uses the segmented path, even if a shorter hint list now
-leaves enough room for a single call.
+Once a segmented review has started it resumes on that path, even if a
+shorter hint list now leaves enough room for a single call.
+
+When a group review stops before any answer, the worker checks the input
+again and binds eligible drafts to their individual pages. Each page must
+still pass a fresh independent review of the complete input. An invalid
+answer, changed evidence or a changed binding prevents reuse.
 
 A shared objection leaves each page without an individual decision. The
 worker recognizes the short group retry delay in existing checkpoints.
