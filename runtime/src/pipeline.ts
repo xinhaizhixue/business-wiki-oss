@@ -25,7 +25,7 @@ import { contextActionHints, evidenceContextSubjects } from "./context-identity.
 import { learningFocus } from "./learning.js";
 import { Publisher } from "./publisher.js";
 import { formatContext, search } from "./retrieval.js";
-import { automaticRecheckDelaySeconds, outputRetryHint, proposalRetry } from "./retry-policy.js";
+import { automaticRecheckDelaySeconds, outputRetryHint, proposalRetry, updateInterruption } from "./retry-policy.js";
 import { authorizeSource, plaintextDeclaration } from "./storage-policy.js";
 import { Store } from "./store.js";
 import { finishSourceWindow, prepareSourceWindow, type SourceWindow } from "./source-coverage.js";
@@ -313,7 +313,7 @@ export class Pipeline {
       result = await this.compile(records, rows.length === 1 ? proposalRetry(rows[0]!.error) : undefined);
     } catch (error) {
       if (isUpdatePreempted(error)) {
-        this.store.requeueClaimedItems(table, ids, "preempted by higher-priority Business Wiki update", true);
+        this.store.requeueClaimedItems(table, ids, updateInterruption);
         throw error;
       }
       if (error instanceof AgentBudgetExhausted) {

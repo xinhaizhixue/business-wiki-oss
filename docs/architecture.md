@@ -714,6 +714,9 @@ reused only under the usual evidence, target and provider checks. The
 adjudicator receives the full draft, objections and protected claims with
 a request for concise output. If extraction already needed a compact
 draft, retries keep that prompt across subsequent rulings.
+An update or recovery of an abandoned claim preserves the output-limit
+marker on the same input. Newly received provenance and successful
+advancement to a new evidence window clear the marker.
 
 ## Update coordinator
 

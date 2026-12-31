@@ -43446,6 +43446,7 @@ import { createHash as createHash3 } from "node:crypto";
 var roleFailure = "all configured Agent providers failed for role ";
 var providerError = "AgentInvocationFailure: " + roleFailure;
 var outputRetry = "AgentInvocationFailure: output limit exceeded ";
+var updateInterruption = "preempted by higher-priority Business Wiki update";
 var retryAlone = outputRetry + "(retry separately). ";
 function outputRetryHint(rows) {
   if (rows.length < 2)
@@ -43474,7 +43475,7 @@ function queueSchedule(status, attempts, error) {
   const hint = String(error ?? "").slice(0, scheduleHintLength);
   if (hint.startsWith("all Agent providers cooling down until ")) return "cooldown";
   if (/^Background work deferred by (requests|deadline) budget$/.test(hint)) return "budget";
-  if (hint === "preempted by higher-priority Business Wiki update" || hint === "source batch exceeds visual review budget" || hint === "remaining complete event windows require review" || hint === "recovered orphaned processing item" || hint === "new provenance arrived during processing") return;
+  if (hint === updateInterruption || hint === "source batch exceeds visual review budget" || hint === "remaining complete event windows require review" || hint === "recovered orphaned processing item" || hint === "new provenance arrived during processing") return;
   if (attempts > 0) return "quick";
   if (hint.startsWith(outputRetry) || hint.startsWith(providerError)) return "provider";
 }
@@ -47458,15 +47459,18 @@ var Store = class _Store {
     try {
       const attempts = refundAttempt ? "attempts=CASE WHEN attempts>0 THEN attempts-1 ELSE 0 END," : "";
       const sourceAttempts = refundAttempt ? "attempts=CASE WHEN requeue_after_processing=1 THEN 0 WHEN attempts>0 THEN attempts-1 ELSE 0 END," : "attempts=CASE WHEN requeue_after_processing=1 THEN 0 ELSE attempts END,";
+      const keep = reason === updateInterruption ? outputRetry + "*" : null;
       const statement = table2 === "sources" ? `UPDATE sources SET status='queued', available_at=?,
                ${sourceAttempts}
                processed_at=CASE WHEN requeue_after_processing=1 THEN NULL ELSE processed_at END,
                processing_started_at=NULL,
-               error=CASE WHEN requeue_after_processing=1 THEN 'new provenance arrived during processing' ELSE ? END,
+               error=CASE WHEN requeue_after_processing=1 THEN 'new provenance arrived during processing'
+                          WHEN error GLOB ? THEN error ELSE ? END,
                requeue_after_processing=0
-             WHERE status='processing' AND id IN (${placeholders})` : `UPDATE events SET status='queued', available_at=?, ${attempts} processing_started_at=NULL, error=?
+             WHERE status='processing' AND id IN (${placeholders})` : `UPDATE events SET status='queued', available_at=?, ${attempts} processing_started_at=NULL,
+               error=CASE WHEN error GLOB ? THEN error ELSE ? END
              WHERE status='processing' AND id IN (${placeholders})`;
-      return Number(database2.prepare(statement).run(utcNow(), reason.slice(0, 4e3), ...ids).changes);
+      return Number(database2.prepare(statement).run(utcNow(), keep, reason.slice(0, 4e3), ...ids).changes);
     } finally {
       this.release(database2);
     }
@@ -47490,21 +47494,33 @@ var Store = class _Store {
     }
   }
   recoverOrphanedProcessing(table2) {
+    return this.recoverProcessing(table2);
+  }
+  resetStaleProcessing(olderThanMinutes) {
+    const cutoff2 = isoTimestamp(Date.now() - Math.max(1, olderThanMinutes) * 6e4);
+    return this.recoverProcessing(void 0, cutoff2);
+  }
+  recoverProcessing(table2, cutoff2) {
     if (this.readOnly) throw new Error("queue recovery requires a writable Store");
     const database2 = this.connect();
     try {
+      const attempts = cutoff2 ? "0" : "MAX(0, attempts-1)";
+      const reason = cutoff2 ? "recovered stale processing item" : "recovered orphaned processing item";
+      const where2 = "WHERE status='processing'" + (cutoff2 ? " AND COALESCE(processing_started_at,'')<?" : "");
+      const args = [utcNow(), outputRetry + "*", reason, ...cutoff2 ? [cutoff2] : []];
       const sources = table2 === "events" ? 0 : database2.prepare(
         `UPDATE sources SET status='queued', available_at=?,
-             attempts=CASE WHEN requeue_after_processing=1 THEN 0 WHEN attempts>0 THEN attempts-1 ELSE 0 END,
+             attempts=CASE WHEN requeue_after_processing=1 THEN 0 ELSE ${attempts} END,
              processed_at=CASE WHEN requeue_after_processing=1 THEN NULL ELSE processed_at END,
-             requeue_after_processing=0, processing_started_at=NULL, error='recovered orphaned processing item'
-           WHERE status='processing'`
-      ).run(utcNow()).changes;
+             requeue_after_processing=0, processing_started_at=NULL,
+             error=CASE WHEN requeue_after_processing=0 AND error GLOB ? THEN error ELSE ? END
+           ${where2}`
+      ).run(...args).changes;
       const events = table2 === "sources" ? 0 : database2.prepare(
-        `UPDATE events SET status='queued', available_at=?, attempts=CASE WHEN attempts>0 THEN attempts-1 ELSE 0 END,
-             processing_started_at=NULL, error='recovered orphaned processing item'
-           WHERE status='processing'`
-      ).run(utcNow()).changes;
+        `UPDATE events SET status='queued', available_at=?, attempts=${attempts}, processing_started_at=NULL,
+             error=CASE WHEN error GLOB ? THEN error ELSE ? END
+           ${where2}`
+      ).run(...args).changes;
       return Number(sources) + Number(events);
     } finally {
       this.release(database2);
@@ -47674,29 +47690,6 @@ var Store = class _Store {
         }
       }
       return { quarantined, quick_retry: quick, provider_wait: provider, budget_wait: budget, next_retry_at: next };
-    } finally {
-      this.release(database2);
-    }
-  }
-  resetStaleProcessing(olderThanMinutes) {
-    if (this.readOnly) throw new Error("queue recovery requires a writable Store");
-    const cutoff2 = isoTimestamp(Date.now() - Math.max(1, olderThanMinutes) * 6e4);
-    const database2 = this.connect();
-    try {
-      let changed2 = 0;
-      changed2 += Number(
-        database2.prepare(
-          `UPDATE sources SET status='queued',attempts=0,available_at=?,processing_started_at=NULL,error='recovered stale processing item',
-               requeue_after_processing=0 WHERE status='processing' AND COALESCE(processing_started_at,'')<?`
-        ).run(utcNow(), cutoff2).changes
-      );
-      changed2 += Number(
-        database2.prepare(
-          `UPDATE events SET status='queued',attempts=0,available_at=?,processing_started_at=NULL,error='recovered stale processing item'
-             WHERE status='processing' AND COALESCE(processing_started_at,'')<?`
-        ).run(utcNow(), cutoff2).changes
-      );
-      return changed2;
     } finally {
       this.release(database2);
     }
@@ -66972,7 +66965,7 @@ var Pipeline = class {
       result2 = await this.compile(records, rows.length === 1 ? proposalRetry(rows[0].error) : void 0);
     } catch (error) {
       if (isUpdatePreempted(error)) {
-        this.store.requeueClaimedItems(table2, ids, "preempted by higher-priority Business Wiki update", true);
+        this.store.requeueClaimedItems(table2, ids, updateInterruption);
         throw error;
       }
       if (error instanceof AgentBudgetExhausted) {

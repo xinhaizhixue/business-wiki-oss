@@ -26,7 +26,8 @@ export type QueueSchedule = "quick" | "provider" | "cooldown" | "budget" | "revi
 // intact so a transient failure can still reuse the validated analysis.
 const roleFailure = "all configured Agent providers failed for role ";
 const providerError = "AgentInvocationFailure: " + roleFailure;
-const outputRetry = "AgentInvocationFailure: output limit exceeded ";
+export const outputRetry = "AgentInvocationFailure: output limit exceeded ";
+export const updateInterruption = "preempted by higher-priority Business Wiki update";
 export const retryAlone = outputRetry + "(retry separately). ";
 export function outputRetryHint(rows: QueueRow[]): string {
   // If a compact draft reached adjudication, keep using that same draft
@@ -67,7 +68,7 @@ export function queueSchedule(status: string, attempts: number, error: unknown):
   const hint = String(error ?? "").slice(0, scheduleHintLength);
   if (hint.startsWith("all Agent providers cooling down until ")) return "cooldown";
   if (/^Background work deferred by (requests|deadline) budget$/.test(hint)) return "budget";
-  if (hint === "preempted by higher-priority Business Wiki update" ||
+  if (hint === updateInterruption ||
       hint === "source batch exceeds visual review budget" || hint === "remaining complete event windows require review" ||
       hint === "recovered orphaned processing item" || hint === "new provenance arrived during processing") return;
   if (attempts > 0) return "quick";

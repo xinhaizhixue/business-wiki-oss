@@ -14,6 +14,7 @@ import { addText } from "../src/ingest.js";
 import { Pipeline } from "../src/pipeline.js";
 import { scopeReviewer } from "../src/scope-review.js";
 import { Store } from "../src/store.js";
+import { UpdatePreempted } from "../src/update-intent.js";
 import { normalizeAnalysis, normalizeProposal, normalizeReview } from "../src/normalization.js";
 import { outputRetryHint, proposalRetry, providerFailureCategory, queueFailureCategory, queueSchedule, retryIndividually } from "../src/retry-policy.js";
 import { ValidationError, validateWithSchema } from "../src/validation.js";
@@ -378,12 +379,28 @@ for (const table of ["sources", "events"] as const) {
     assert.deepEqual(retry.map(row => row.id), affected.slice(0, 1));
     assert.equal(retry[0]?.attempts, 0);
     assert.equal(queueSchedule("queued", 0, retry[0]?.error), "provider");
+    const interrupted = new AgentRunner(config);
+    interrupted.run = async () => {
+      throw new UpdatePreempted({ format: 1, pid: process.pid, nonce: "fixture", created_at: new Date().toISOString() });
+    };
+    await assert.rejects(new Pipeline(config, store, interrupted).processItems(table, retry), UpdatePreempted);
+    const interruptedAgain = onlyAffected();
+    assert.deepEqual(interruptedAgain.map(row => row.id), [affected[0]]);
+    assert.equal(interruptedAgain[0]?.error, retry[0]?.error);
+    assert.equal(store.recoverOrphanedProcessing(table), 1);
+    assert.equal(onlyAffected()[0]?.error, retry[0]?.error);
+    at += 120_000;
+    assert.equal(store.resetStaleProcessing(1), 1);
+    const resumed = onlyAffected();
+    assert.deepEqual(resumed.map(row => row.id), [affected[0]]);
+    assert.equal(resumed[0]?.attempts, 0);
+    assert.equal(resumed[0]?.error, retry[0]?.error);
     useTraex(binary("recovered", `const answer=input.includes('analysis.schema.json')?${JSON.stringify(emptyAnalysis)}:
       input.includes('review.schema.json')?${JSON.stringify(acceptedReview)}:${JSON.stringify(deliberateNoop)};
       writeFileSync(output,JSON.stringify(answer));`));
     const done: string[] = [];
     for (let n = 0; n < ids.length; n++) {
-      const rows = n === 0 ? retry : claim();
+      const rows = n === 0 ? resumed : claim();
       assert.equal(rows.length, 1);
       assert.equal((await new Pipeline(config, store).processItems(table, rows)).decision, "noop");
       done.push(rows[0]!.id);
