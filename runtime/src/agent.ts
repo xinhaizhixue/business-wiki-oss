@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { spawn } from "node:child_process";
 
 import type { BusinessWikiConfig } from "./contracts.js";
-import { agentEnvironmentCachePolicy, agentModelSelection, resolveAgentEnvironment } from "./agent-settings.js";
+import { agentEnvironmentCachePolicy, agentModelSelection, resolveAgentEnvironment, type AgentAdapter } from "./agent-settings.js";
 import { providerFailureCategory, type ProviderFailureSummary } from "./retry-policy.js";
 import { atomicWrite, redactText, utcNow } from "./util.js";
 import { activeUpdateIntent, isUpdatePreempted, UpdatePreempted, throwIfUpdateRequested } from "./update-intent.js";
@@ -351,8 +351,27 @@ export class AgentRunner {
     const failures: string[] = [];
     const coolingUntil: string[] = [];
     const attempts: ProviderFailureSummary[] = [];
+    const permitted = providers(this.config);
+    const promptHash = sha256(inputPrompt);
+    const schemaHash = sha256(readFileSync(schemaPath));
+    const binding = (selected: AgentAdapter) => {
+      const modelSelection = agentModelSelection(this.config, selected, role);
+      let route: ReturnType<typeof readCodexRoute> | Error | undefined;
+      if (selected === "codex") {
+        try { route = readCodexRoute(modelSelection.user_config_path); }
+        catch (error) { route = error instanceof Error ? error : new Error("Invalid Codex route"); }
+      }
+      const environmentPolicy = agentEnvironmentCachePolicy(this.config, selected);
+      const cacheKey = sha256(
+        JSON.stringify({ selected, role, modelSelection, route: route instanceof Error ? "invalid" : route?.overrides, environment: environmentPolicy.fingerprint, prompt: promptHash, schema: schemaHash, images: imageValues }),
+      );
+      const cachePath = join(cacheDirectory, `${cacheKey}.json`);
+      return { modelSelection, route, environmentPolicy, cachePath };
+    };
+    const findBinary = (adapter: AgentAdapter) => executable(String(providerConfig(this.config, adapter).executable ?? adapter));
+    let checkedCache = false;
     let eligibleProviderSeen = false;
-    for (const selected of providers(this.config)) {
+    for (const [index, selected] of permitted.entries()) {
       const circuit = openCircuit(this.config, selected);
       if (circuit.open && circuit.retryAt) {
         coolingUntil.push(circuit.retryAt);
@@ -362,8 +381,7 @@ export class AgentRunner {
       eligibleProviderSeen = true;
       const providerSchemaPath = schemaPathForProvider(this.config, selected, schemaPath);
       const selectedConfig = providerConfig(this.config, selected);
-      const executableName = String(selectedConfig.executable ?? selected);
-      const binary = executable(executableName);
+      const binary = findBinary(selected);
       if (!binary) {
         const error = new Error("executable was not found");
         failures.push(`${selected}: ${error.message}`);
@@ -372,30 +390,31 @@ export class AgentRunner {
 
         continue;
       }
-      const modelSelection = agentModelSelection(this.config, selected, role);
-      let route: ReturnType<typeof readCodexRoute> | Error | undefined;
-      if (selected === "codex") {
-        try { route = readCodexRoute(modelSelection.user_config_path); }
-        catch (error) { route = error instanceof Error ? error : new Error("Invalid Codex route"); }
-      }
-      const environmentPolicy = agentEnvironmentCachePolicy(this.config, selected);
-      const candidates = [...modelSelection.candidates];
-      const inheritsTraex = selected === "traex" && modelSelection.mode === "inherit" && modelSelection.source === "user-config";
-      const cacheKey = sha256(
-        JSON.stringify({ selected, role, modelSelection, route: route instanceof Error ? "invalid" : route?.overrides, environment: environmentPolicy.fingerprint, prompt: sha256(inputPrompt), schema: sha256(readFileSync(schemaPath)), images: imageValues }),
-      );
-      const cachePath = join(cacheDirectory, `${cacheKey}.json`);
-      if (!(route instanceof Error) && !options.fresh && !environmentPolicy.dynamic && !options.sensitive && options.validate && existsSync(cachePath)) {
-        try {
-          const cached = JSON.parse(readFileSync(cachePath, "utf8")) as { response?: JsonObject; scope?: string };
-          if (cached.response && cached.scope === options.cacheScope?.(cached.response)) {
+      const current = binding(selected);
+      // Check eligible providers in policy order before paying for another
+      // diagnosis. A later live attempt resolves its settings again.
+      if (!checkedCache && !options.fresh && !options.sensitive && options.validate) {
+        checkedCache = true;
+        for (const adapter of permitted.slice(index)) {
+          try {
+            if (adapter !== selected && (openCircuit(this.config, adapter).open || !findBinary(adapter))) continue;
+            const entry = adapter === selected ? current : binding(adapter);
+            if (entry.route instanceof Error || entry.environmentPolicy.dynamic || !existsSync(entry.cachePath)) continue;
+            const cached = JSON.parse(readFileSync(entry.cachePath, "utf8")) as {
+              provider?: string; role?: string; response?: JsonObject; scope?: string;
+            };
+            if (cached.provider !== adapter || cached.role !== role || !cached.response ||
+                cached.scope !== options.cacheScope?.(cached.response)) continue;
             options.validate(cached.response);
             return cached.response;
+          } catch {
+            // An invalid cache or unavailable optional route cannot block the live request.
           }
-        } catch {
-          // Invalid cache entries are ignored and replaced after a valid call.
         }
       }
+      const { modelSelection, route, environmentPolicy, cachePath } = current;
+      const candidates = [...modelSelection.candidates];
+      const inheritsTraex = selected === "traex" && modelSelection.mode === "inherit" && modelSelection.source === "user-config";
       modelLoop: for (const model of candidates) {
         let attemptPrompt = inputPrompt;
         const transportPath = join(this.config._brain_home, "state", "traex-prompt-schema");
@@ -511,7 +530,6 @@ export class AgentRunner {
       }
     }
     if (!eligibleProviderSeen && coolingUntil.length > 0) throw new AgentProvidersCoolingDown([...coolingUntil].sort()[0]!);
-    const permitted = providers(this.config);
     const fixed = permitted.length === 1 ? circuitEntry(this.config, permitted[0]!) : null;
     // A pinned adapter may be offline for days. Don't exhaust a source's
     // processing attempts while waiting for that adapter to recover.

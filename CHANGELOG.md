@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.0.10](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.10)
+
+- A resumed task in `auto` mode checks for a validated result from each eligible provider in order before sending another request. A successful fallback can now save a repeated call to the preferred model. The worker checks the current evidence and validation rules again. Pinned providers, independent review, sensitive requests and fresh replays keep their existing boundaries.
+
 ## [1.0.9](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.9)
 
 - When a TraeX model explicitly rejects the native JSON Schema format, validated calls can retry on that same model with the full schema in the prompt. Both requests count against the budget. The worker remembers this limitation for up to a day.
