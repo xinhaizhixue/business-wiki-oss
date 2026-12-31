@@ -71198,14 +71198,15 @@ var Worker = class {
     }
     const retrieval2 = object15(this.config.retrieval);
     const indexBatch = Number(retrieval2.applicability_backfill_batch ?? 3);
-    const indexedAt = Date.parse(this.store.getState("context-index.last-run") ?? "");
+    let indexedAt = Date.parse(this.store.getState("context-index.last-run") ?? "");
     const interval2 = Number(retrieval2.applicability_backfill_interval_hours ?? 1) * 36e5;
-    const indexDue = !Number.isFinite(indexedAt) || Date.now() - indexedAt >= interval2;
-    const indexing = runHealth && indexBatch > 0 && canReview();
+    const scanDue = () => !Number.isFinite(indexedAt) || Date.now() - indexedAt >= interval2;
+    const indexWindow = runHealth && indexBatch > 0 && Date.now() + 3e4 < maintenanceDeadline;
+    const indexing = indexWindow && canReview();
+    const indexDue = scanDue();
     const newDemand = indexing && (!Number.isFinite(indexedAt) || Date.now() - indexedAt >= 6e4) && hasIndexDemand(this.store, Number.isFinite(indexedAt) ? indexedAt : 0);
     const recovery = indexing && available >= 2 && !indexDue && !newDemand ? indexRecovery(this.store, indexedAt, interval2) : void 0;
-    const indexWindow = indexing && Date.now() + 3e4 < maintenanceDeadline;
-    const indexRequested = indexWindow && (indexDue || newDemand || recovery !== void 0);
+    const indexRequested = indexing && (indexDue || newDemand || recovery !== void 0);
     const busy = indexRequested && (this.store.readyWorkCount() > 0 || pendingSpoolCount(this.config) > 0);
     const runIndex = indexRequested && !(recovery?.split && busy);
     if (runIndex) {
@@ -71221,8 +71222,10 @@ var Worker = class {
             reportFailure: true,
             ...recovery ? { pages: [recovery.slug] } : {}
           });
-          if (first2.reason !== "authorization-required")
+          if (first2.reason !== "authorization-required") {
             this.store.setState(recovery ? "context-index.last-recovery" : "context-index.last-run", started);
+            if (!recovery) indexedAt = Date.parse(started);
+          }
           results.context_index = first2;
           published ||= Boolean(first2.published);
           const held = first2.deferred[0];
@@ -71359,7 +71362,7 @@ var Worker = class {
     const roundLimit = Number.isFinite(requestedRounds) ? Math.max(1, Math.min(1e3, Math.trunc(requestedRounds))) : 4;
     let eventItems = 0;
     let rounds = 0;
-    const maintenanceDue = () => waitingAudits.some((kind) => healthDue(this.config, this.store, kind)) || indexWindow && !runIndex && (Date.now() - indexedAt >= interval2 || indexRecovery(this.store, indexedAt, interval2)?.split === false);
+    const maintenanceDue = () => waitingAudits.some((kind) => healthDue(this.config, this.store, kind)) || indexWindow && (scanDue() || !runIndex && indexRecovery(this.store, indexedAt, interval2)?.split === false);
     while (!results.timed_out && rounds < roundLimit && Date.now() < deadline) {
       if (rounds && runHealth && !force && this.store.readyWorkCount() && canReview() && maintenanceDue()) {
         results.stop_reason = "maintenance-due";

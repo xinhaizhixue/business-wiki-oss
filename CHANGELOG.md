@@ -6,6 +6,7 @@
 - For older interrupted checks with no verified link to a draft, the worker asks for a fresh check of dates, actors and boundaries against the original evidence. It keeps the independent review and leaves unverified notes out of the prompt.
 - If the final ruling on a single record exceeds the output limit, the worker asks for a concise ruling with the original draft and objections. Matching, validated earlier results can save repeated model calls.
 - A worker interrupted by an update or restart keeps the output-limit retry instructions for the same input. A changed source or a new evidence window starts a fresh check.
+- After recovering a single scope review, a busy worker still yields for the regular scan when it becomes due. It finishes the current ingestion round first.
 
 ## [1.0.11](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.11)
 
