@@ -50,6 +50,84 @@ test("only independently accepted full-input noops complete; raw events and comp
   assert.equal(((await triageQueuedEvents(store)).plan as { packet_events: number }).packet_events, 1);
 });
 
+const approval = { verdict: "accept", reason: "Transient progress only", unsupported_claims: [], conflicts: [], required_actions: [] };
+
+test("independent group reviews spare only approved omissions in one mixed event packet", async () => {
+  const ids = Array.from({ length: 21 }, (_, i) => "evt-" + String(i + 1).padStart(2, "0"));
+  ids.forEach((id, i) => event(id, { prompt: "Update " + i, ...(i === 20 && { _truncated: true }) }));
+  const before = store.evidenceRecords(ids).map(row => row.text);
+  const calls: string[] = [];
+  const runner = fake(true);
+  runner.run = async (role, prompt, schema, options) => {
+    calls.push(role);
+    assert.match(prompt, /evt-21/);
+    const value = role === "extractor"
+      ? { decisions: ids.map((_, i) => ({ group_id: "G" + (i + 1), decision: i < 19 ? "no_durable_change" : "compile", reason: "Classified" })) }
+      : { reviews: ids.slice(0, 19).map((_, i) => ({ ...approval, slug: "G" + (i + 1),
+        ...(i === 2 && { verdict: "revise", reason: "Missing correction" }),
+        ...(i === 16 && { required_actions: ["Check the exception"] }) })).reverse() };
+    if (role === "skeptic") {
+      assert.equal(schema, "scope-review.schema.json");
+      assert.match(prompt, /"G18","G19"\]/);
+    }
+    options?.validate?.(value);
+    return value;
+  };
+  const result = await triageQueuedEvents(store, { run: true, apply: true, runner });
+  assert.deepEqual(calls, ["extractor", "skeptic"]);
+  assert.equal(result.noop_applied, 17);
+  assert.deepEqual(result.compile_ids, ["evt-03", "evt-17", "evt-20", "evt-21"]);
+  assert.equal(store.queueCounts()["events.queued"], 4);
+  assert.deepEqual(store.evidenceRecords(ids).map(row => row.text), before);
+  const db = store.connect();
+  try {
+    const { review_json } = db.prepare("SELECT review_json FROM event_triage_runs").get() as { review_json: string };
+    const audit = JSON.parse(review_json);
+    assert.equal(audit.reviews.length, 19);
+    assert.equal(audit.verdict, "revise");
+    assert.match(review_json, /Check the exception/);
+  } finally { db.close(); }
+  assert.equal((await triageQueuedEvents(store)).reviewed, 0);
+});
+
+test("group reviews reject incomplete coverage, retain objections during repair and honor a shared veto", async () => {
+  event("evt-a", { prompt: "A" }); event("evt-b", { prompt: "B" });
+  const runner = fake(true);
+  const a = { slug: "G1", ...approval }, b = { slug: "G2", ...approval };
+  const objection = { ...approval, verdict: "revise", reason: "Both events renew a requirement" };
+  runner.run = async (role, _prompt, _schema, options) => {
+    if (role === "extractor") return { decisions: ["G1", "G2"].map(group_id => ({ group_id, decision: "no_durable_change", reason: "Progress" })) };
+    const check = options!.validate!;
+    assert.throws(() => check(approval));
+    for (const reviews of [[a], [a, a], [a, { ...b, slug: "G3" }], [{ ...a, ...objection }]]) {
+      assert.throws(() => check({ reviews }));
+    }
+    assert.throws(() => check({ reviews: [a, b] }), /previous objection/);
+    assert.equal(store.queueCounts()["events.queued"], 2);
+    return objection;
+  };
+  const result = await triageQueuedEvents(store, { run: true, apply: true, runner });
+  assert.equal(result.noop_applied, 0);
+  assert.equal(store.queueCounts()["events.queued"], 2);
+});
+
+test("a packet larger than the review contract keeps a single full-input veto", async () => {
+  const decisions = Array.from({ length: 65 }, (_, i) => {
+    event("evt-" + i, { prompt: "Check " + i });
+    return { group_id: "G" + (i + 1), decision: "no_durable_change", reason: "Transient" };
+  });
+  const runner = fake(true);
+  runner.run = async (role, prompt, schema) => {
+    if (role === "extractor") return { decisions };
+    assert.equal(schema, "review.schema.json");
+    assert.match(prompt, /"G65"/);
+    return { ...approval, conflicts: ["Scope unclear"] };
+  };
+  const result = await triageQueuedEvents(store, { run: true, apply: true, runner });
+  assert.equal(result.noop_applied, 0);
+  assert.equal(result.compile_required, 65);
+});
+
 test("missing group decisions or a skeptical review cannot silently drain the queue", async () => {
   event("evt-a", { prompt: "A durable correction" });
   await assert.rejects(triageQueuedEvents(store, { run: true, apply: true, runner: fake(true, true) }));

@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.0.9](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.9)
+
+- A search for a unique full title can show a disputed page after the leading result, even when other pages mention the title repeatedly. Briefs keep the warning and the disputed status. Explicit scopes, corrections, freshness checks and filters still apply.
+- Event triage can review several proposed omissions individually in the same independent check. Only approved groups with no findings can finish early. A shared objection keeps the entire batch for compilation.
+
 ## [1.0.8](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.8)
 
 - Event compilation can send long repeated passages once in each analysis, proposal and review request, even when the batch contains a single event. Each occurrence keeps its position in the original evidence. Batch limits and independent review stay in effect.

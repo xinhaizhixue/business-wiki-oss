@@ -49,7 +49,7 @@ business-wiki-oss feedback --query-id "$QUERY_ID" --rating useful
 
 `SLUG`, `QUERY_ID` and `SOURCE_ID` are taken from the corresponding result. For a query without a retrieval trace use `--no-record`. To diagnose a bad answer, use `--rating incorrect --note "..."`. Feedback records an observation. Choose `partial` for a limited benefit, `unhelpful` for no help, `misled` for a wrong action, `unknown` for an unresolved result or `outdated` for expired guidance. In `value --days 7` the latest explicit feedback takes priority. Automatic help requires both adoption and evidence of the outcome. Opening a page alone leaves the result unknown.
 
-When you know the page name, search for the full title on its own. If the title uniquely identifies a provisional page or a page outside the inferred topic, look for a caution after the leading result. Check the cited scope before using it. Pass `--subject` to select a known topic explicitly.
+When you know the page name, search for the full title on its own. If the title uniquely identifies a provisional page, a disputed page or a page outside the inferred topic, look for a caution after the leading result. Check the cited scope before using it. A disputed page appears in the cautions section of a brief. If you specify a topic with `--subject`, a caution gets this title preference only if its scope matches.
 
 ### Correct a claim
 
@@ -109,6 +109,8 @@ A knowledge export is a portable transfer. For full disaster recovery also keep 
 | Is the library consistent? | `doctor` for structural checks. `doctor --semantic --fresh` and `doctor --deep --fresh` call models and report the reviewed scope. |
 | Did an event fail? | `queue triage --plan` and `queue replay --event "$EVENT" --plan` before applying any action. Compare the exact input digest. |
 | Can storage be reclaimed? | `storage --status`, `storage` and `storage --compact-history` preview the current footprint and retention plan. |
+
+When event triage proposes skipping compilation for several groups, the independent reviewer sees every occurrence in the original packet. Each group needs explicit approval with no outstanding findings. A shared objection keeps all groups for compilation. If individual verdicts would exceed the review limits, one verdict covers the whole packet. The audit preserves the original inputs and decisions.
 
 When a reviewer disputes a segment, the next check sees the objection alongside the original material. The final reviewer also sees it. If repeated checks confirm an objection on unchanged material, the queue can show that page as waiting for evidence. Inspect the finding and update the cited source or correct the page. The worker can then reconsider it. A provider outage or an invalid response still follows the retry schedule.
 

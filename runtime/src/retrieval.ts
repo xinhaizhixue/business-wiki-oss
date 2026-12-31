@@ -185,11 +185,12 @@ function taskRanking(task: TaskContext) {
       }
     }
   }
-  function permitsNameMatch(page: PageRecord) {
+  function permitsNameMatch(page: PageRecord, requireSubject: boolean) {
     const app = contextMetadata(page.applicability);
-    if (!app) return true;
+    if (!app) return !requireSubject;
     const { subject, action } = matches(app);
-    return !excluded(app, subject) && (task.action_resolution !== "explicit" || !app.actions.length || action);
+    return (!requireSubject || subject) && !excluded(app, subject) &&
+      (task.action_resolution !== "explicit" || !app.actions.length || action);
   }
   return { seeds, optionalRelations, apply, permitsNameMatch };
 }
@@ -479,12 +480,16 @@ function readSearch(store: Store, query: string, options: SearchOptions): Search
     page.retrieval_signals.name_match = title ? "title" : "alias";
     if (title) titles++;
     const review = page.review?.kind;
-    if ((page.status !== "verified" && page.status !== "provisional") ||
+    if (!["verified", "provisional", "disputed"].includes(page.status) ||
         page.freshness === "stale" || page.freshness_requires_review ||
-        (review && review !== "ambiguous" && review !== "other_scope") ||
-        (ranking && !ranking.permitsNameMatch(page))) continue;
-    if (page.status === "verified" && review !== "other_scope") priority.set(page.slug, title ? 4 : 3);
-    else if (title && !options.explicitSubject && !filters.project) reference = page.slug;
+        (review && !["ambiguous", "other_scope", "conflict"].includes(review))) continue;
+    // A disputed title can be inspected alongside the answer. An explicit
+    // scope needs a positive match even when conflict masks other_scope.
+    const caution = page.status !== "verified" || review === "other_scope" || review === "conflict";
+    const requireSubject = caution && Boolean(options.explicitSubject || filters.project);
+    if (!(ranking?.permitsNameMatch(page, requireSubject) ?? !requireSubject)) continue;
+    if (!caution) priority.set(page.slug, title ? 4 : 3);
+    else if (title) reference = page.slug;
   }
   pages.sort((left, right) =>
     right.score - left.score ||

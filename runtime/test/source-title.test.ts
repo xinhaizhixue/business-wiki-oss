@@ -128,6 +128,38 @@ test("an unverified page can be opened by its full title without certifying it",
   assert.ok(buildSearchContext(store, named, options).pages.every(p => p.slug.startsWith("edition-")));
 });
 
+test("a disputed title remains a caution after the leading result even when its conflict lowers its score", () => {
+  const named = "Amber glaze temperature";
+  const scope = {
+    version: 1 as const, subjects: [{ id: "topic:glaze", aliases: ["Amber glaze"] }],
+    actions: [], excluded_subjects: [], excluded_actions: [], environments: [], conditions: [],
+    required: true, requires: [], supersedes: [], conflicts: [], evidence: [ref(other)],
+  };
+  publish(
+    page("trial", other, {
+      title: named, status: "disputed", applicability: { ...scope, conflicts: ["counter"] },
+      claims: [{ text: "The two readings differ.", status: "disputed", confidence: 0.5, evidence: [ref(other)] }],
+    }),
+    page("counter", other, { applicability: scope }),
+    ...Array.from({ length: 6 }, (_, n) => page("guide-" + n, other, {
+      title: named + " " + n, summary: named, body: named.repeat(4), applicability: scope,
+    })),
+  );
+  const options = { cwd: root, limit: 2, record: false };
+  const result = buildSearchContext(store, named, options);
+  assert.match(result.pages[0]!.slug, /^guide-/);
+  assert.equal(buildSearchContext(store, named, { ...options, limit: 1 }).pages[0]?.slug, result.pages[0]!.slug);
+  assert.equal(result.pages[1]?.slug, "trial");
+  assert.equal(result.pages[1]?.review?.kind, "conflict");
+  assert.deepEqual(result.pages[1]?.sources, [ref(other)]);
+  assert.equal(buildSearchContext(store, named, { ...options, subjects: ["topic:glaze"] }).pages[1]?.slug, "trial");
+  assert.ok(buildSearchContext(store, named, { ...options, subjects: ["topic:other"] }).pages.every(p => p.slug !== "trial"));
+  const brief = buildBrief(store, named, options);
+  assert.ok(brief.cautions.some(p => p.slug === "trial" && p.status === "disputed"));
+  assert.ok(!brief.facts.some(p => p.slug === "trial"));
+  assert.ok(buildSearchContext(store, named, { ...options, filters: { status: "verified" } }).pages.every(p => p.slug !== "trial"));
+});
+
 test("exact names migrate on writable open and follow changes without trusting stale rows", () => {
   publish(page("manual", other, { title: "《Amber map》", aliases: ["A-17", "a-17"] }), page("other", other));
   const lookup = (s: Store, name: string) => {
