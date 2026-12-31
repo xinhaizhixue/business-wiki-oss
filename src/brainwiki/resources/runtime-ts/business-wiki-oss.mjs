@@ -38858,7 +38858,7 @@ function readerPage(store, slug) {
 }
 
 // runtime/src/version.ts
-var VERSION = "1.0.9";
+var VERSION = "1.0.10";
 
 // runtime/src/lark-native-provider.ts
 import { spawnSync } from "node:child_process";
@@ -44066,26 +44066,10 @@ var AgentRunner = class {
     const failures = [];
     const coolingUntil = [];
     const attempts = [];
-    let eligibleProviderSeen = false;
-    for (const selected of providers(this.config)) {
-      const circuit = openCircuit(this.config, selected);
-      if (circuit.open && circuit.retryAt) {
-        coolingUntil.push(circuit.retryAt);
-        failures.push(`${selected}: provider cooling down (${circuit.category})`);
-        continue;
-      }
-      eligibleProviderSeen = true;
-      const providerSchemaPath = schemaPathForProvider(this.config, selected, schemaPath);
-      const selectedConfig = providerConfig(this.config, selected);
-      const executableName = String(selectedConfig.executable ?? selected);
-      const binary = executable(executableName);
-      if (!binary) {
-        const error = new Error("executable was not found");
-        failures.push(`${selected}: ${error.message}`);
-        recordProviderResult(this.config, selected, "process-failed");
-        this.recordHealth(role, selected, "default", error.message, "process-failed");
-        continue;
-      }
+    const permitted = providers(this.config);
+    const promptHash = sha2562(inputPrompt);
+    const schemaHash = sha2562(readFileSync13(schemaPath));
+    const binding = (selected) => {
       const modelSelection = agentModelSelection(this.config, selected, role);
       let route;
       if (selected === "codex") {
@@ -44096,22 +44080,52 @@ var AgentRunner = class {
         }
       }
       const environmentPolicy = agentEnvironmentCachePolicy(this.config, selected);
-      const candidates3 = [...modelSelection.candidates];
-      const inheritsTraex = selected === "traex" && modelSelection.mode === "inherit" && modelSelection.source === "user-config";
       const cacheKey = sha2562(
-        JSON.stringify({ selected, role, modelSelection, route: route instanceof Error ? "invalid" : route?.overrides, environment: environmentPolicy.fingerprint, prompt: sha2562(inputPrompt), schema: sha2562(readFileSync13(schemaPath)), images: imageValues })
+        JSON.stringify({ selected, role, modelSelection, route: route instanceof Error ? "invalid" : route?.overrides, environment: environmentPolicy.fingerprint, prompt: promptHash, schema: schemaHash, images: imageValues })
       );
       const cachePath2 = join16(cacheDirectory, `${cacheKey}.json`);
-      if (!(route instanceof Error) && !options2.fresh && !environmentPolicy.dynamic && !options2.sensitive && options2.validate && existsSync10(cachePath2)) {
-        try {
-          const cached = JSON.parse(readFileSync13(cachePath2, "utf8"));
-          if (cached.response && cached.scope === options2.cacheScope?.(cached.response)) {
+      return { modelSelection, route, environmentPolicy, cachePath: cachePath2 };
+    };
+    const findBinary = (adapter) => executable(String(providerConfig(this.config, adapter).executable ?? adapter));
+    let checkedCache = false;
+    let eligibleProviderSeen = false;
+    for (const [index, selected] of permitted.entries()) {
+      const circuit = openCircuit(this.config, selected);
+      if (circuit.open && circuit.retryAt) {
+        coolingUntil.push(circuit.retryAt);
+        failures.push(`${selected}: provider cooling down (${circuit.category})`);
+        continue;
+      }
+      eligibleProviderSeen = true;
+      const providerSchemaPath = schemaPathForProvider(this.config, selected, schemaPath);
+      const selectedConfig = providerConfig(this.config, selected);
+      const binary = findBinary(selected);
+      if (!binary) {
+        const error = new Error("executable was not found");
+        failures.push(`${selected}: ${error.message}`);
+        recordProviderResult(this.config, selected, "process-failed");
+        this.recordHealth(role, selected, "default", error.message, "process-failed");
+        continue;
+      }
+      const current = binding(selected);
+      if (!checkedCache && !options2.fresh && !options2.sensitive && options2.validate) {
+        checkedCache = true;
+        for (const adapter of permitted.slice(index)) {
+          try {
+            if (adapter !== selected && (openCircuit(this.config, adapter).open || !findBinary(adapter))) continue;
+            const entry = adapter === selected ? current : binding(adapter);
+            if (entry.route instanceof Error || entry.environmentPolicy.dynamic || !existsSync10(entry.cachePath)) continue;
+            const cached = JSON.parse(readFileSync13(entry.cachePath, "utf8"));
+            if (cached.provider !== adapter || cached.role !== role || !cached.response || cached.scope !== options2.cacheScope?.(cached.response)) continue;
             options2.validate(cached.response);
             return cached.response;
+          } catch {
           }
-        } catch {
         }
       }
+      const { modelSelection, route, environmentPolicy, cachePath: cachePath2 } = current;
+      const candidates3 = [...modelSelection.candidates];
+      const inheritsTraex = selected === "traex" && modelSelection.mode === "inherit" && modelSelection.source === "user-config";
       modelLoop: for (const model of candidates3) {
         let attemptPrompt = inputPrompt;
         const transportPath = join16(this.config._brain_home, "state", "traex-prompt-schema");
@@ -44194,9 +44208,9 @@ var AgentRunner = class {
             failures.push(`${selected}/${model}${attempt > 0 ? `#${attempt + 1}` : ""}: ${detail}`);
             this.recordAttemptValidation(receipt, invalid ? "failed" : "not-run", error);
             if (inheritsTraex && candidates3.length === 1 && attempt === 0 && !validationStarted && error instanceof TraexMetadataUnavailable) {
-              const current = agentModelSelection(this.config, selected, role);
-              const next = current.candidates[0];
-              if (next && next !== "default" && next !== model && current.mode === "inherit" && current.effective_model === modelSelection.effective_model && current.model_provider === modelSelection.model_provider && current.user_config_path === modelSelection.user_config_path) {
+              const current2 = agentModelSelection(this.config, selected, role);
+              const next = current2.candidates[0];
+              if (next && next !== "default" && next !== model && current2.mode === "inherit" && current2.effective_model === modelSelection.effective_model && current2.model_provider === modelSelection.model_provider && current2.user_config_path === modelSelection.user_config_path) {
                 candidates3.push(next);
                 continue modelLoop;
               }
@@ -44215,7 +44229,6 @@ var AgentRunner = class {
       }
     }
     if (!eligibleProviderSeen && coolingUntil.length > 0) throw new AgentProvidersCoolingDown([...coolingUntil].sort()[0]);
-    const permitted = providers(this.config);
     const fixed = permitted.length === 1 ? circuitEntry(this.config, permitted[0]) : null;
     const delay = Math.min(3600, 60 * 2 ** Math.max(0, Math.min(6, Number(fixed?.consecutive_failures ?? 1) - 1)));
     const retryAt = fixed ? new Date(Math.max(Date.now() + delay * 1e3, Date.parse(String(fixed.retry_at)) || 0)).toISOString() : void 0;

@@ -667,6 +667,12 @@ The default is 96 calls. With pending ingestion, maintenance reserves time
 and calls for new evidence. Lark collection has its own bounded slice.
 Reaching a limit leaves work resumable. Pinned background providers never
 cross to another adapter. In `auto` mode the order is TraeX, Codex, Claude.
+For cacheable work the runner checks results in that order before starting
+a new request. Each lookup uses the candidate's own model and environment,
+role, prompt, schema and images. A cached result must pass the current
+scope check and validator. Unavailable or cooling providers are skipped.
+Sensitive calls, fresh replays and dynamic environments bypass reuse.
+New requests still follow the configured provider order and budget.
 Health counters separate spawned invocations, preflight failures and
 update interruptions. An inherited TraeX model alias is a configuration
 observation and does not identify the server-side model.

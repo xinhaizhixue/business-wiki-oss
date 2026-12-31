@@ -232,6 +232,87 @@ test("structured validation errors and historical missing-property text have a s
   assert.equal(queueFailureCategory(message).key, "invalid-output");
 });
 
+function automaticAudit(): () => string[] {
+  const requests = join(root, "requests.jsonl");
+  const answer = (reason: string) => `writeFileSync(output,JSON.stringify(${JSON.stringify({ ...proposal(), reason })}));`;
+  useTraex(binary("preferred", `if (readFileSync(${JSON.stringify(requests)},'utf8').trim().split('\\n').length===1) {
+    console.error('Maximum output tokens exceeded'); process.exit(1);
+  }
+  ${answer("new diagnosis")}`), 0);
+  config.agent = { provider: "auto" };
+  config.codex = { executable: binary("secondary", answer("validated fallback")) };
+  return () => readFileSync(requests, "utf8").trim().split("\n").map(line => JSON.parse(line).name);
+}
+
+test("automatic review reuses an eligible fallback before spending another request on the preferred provider", async () => {
+  const calls = automaticAudit();
+  let scope = "original";
+  let validations = 0;
+  const run = () => new AgentRunner(config).run("doctor", "Synthetic audit", "proposal.schema.json", {
+    cacheScope: () => scope, validate: value => { validate(value); validations++; },
+  });
+  assert.equal((await run()).reason, "validated fallback");
+  await withAgentBudget(Date.now() + 60_000, 0, async budget => {
+    assert.equal((await run()).reason, "validated fallback");
+    assert.equal(budget.calls, 0);
+  });
+  assert.equal(validations, 2);
+  assert.deepEqual(calls(), ["preferred", "secondary"]);
+  assert.equal(receipts().length, 2);
+  scope = "updated";
+  assert.equal((await run()).reason, "new diagnosis");
+  assert.deepEqual(calls(), ["preferred", "secondary", "preferred"]);
+  assert.equal((await run()).reason, "new diagnosis");
+  assert.equal(calls().length, 3);
+});
+
+test("automatic cache reuse cannot bypass a pin, a private call, a replay or changed validation", async () => {
+  const calls = automaticAudit();
+  const run = (extra = {}) => new AgentRunner(config).run("doctor", "Synthetic audit", "proposal.schema.json", { validate, ...extra });
+  assert.equal((await run()).reason, "validated fallback");
+  assert.equal((await run({ fresh: true })).reason, "new diagnosis");
+  assert.equal((await run({ sensitive: true })).reason, "new diagnosis");
+  config.agent = { provider: "traex" };
+  assert.equal((await run()).reason, "new diagnosis");
+  config.agent = { provider: "auto" };
+  assert.equal((await run()).reason, "new diagnosis");
+  assert.deepEqual(calls(), ["preferred", "secondary", "preferred", "preferred", "preferred"]);
+  const cache = join(config._brain_home, "state/agent-cache-ts");
+  const entries = readdirSync(cache);
+  assert.equal(entries.length, 2);
+  for (const file of entries) {
+    const entry = JSON.parse(readFileSync(join(cache, file), "utf8"));
+    delete entry.response.pages[0].applicability.excluded_subjects;
+    assert.throws(() => validate(entry.response), ValidationError);
+    writeFileSync(join(cache, file), JSON.stringify(entry));
+  }
+  assert.equal((await run()).reason, "new diagnosis");
+  assert.equal(calls().length, 6);
+});
+
+test("automatic lookup skips an unavailable, cooling or reconfigured fallback", async () => {
+  const calls = automaticAudit();
+  const run = (prompt = "Synthetic audit") => new AgentRunner(config).run("doctor", prompt, "proposal.schema.json", { validate });
+  await run();
+  await withAgentBudget(Date.now() + 60_000, 0, async () => {
+    const original = config.codex;
+    config.codex = { executable: join(root, "missing") };
+    await assert.rejects(run(), AgentBudgetExhausted);
+    config.codex = original;
+    const circuits = join(config._brain_home, "state/provider-circuits.json");
+    const saved = readFileSync(circuits);
+    writeFileSync(circuits, JSON.stringify({ codex: { retry_at: new Date(Date.now() + 60_000).toISOString() } }));
+    await assert.rejects(run(), AgentBudgetExhausted);
+    writeFileSync(circuits, saved);
+    config.agent = { provider: "auto", models: { codex: { mode: "explicit", model: "other-model" } } };
+    await assert.rejects(run(), AgentBudgetExhausted);
+    config.agent = { provider: "auto" };
+    await assert.rejects(run("Updated evidence"), AgentBudgetExhausted);
+    assert.equal((await run()).reason, "validated fallback");
+  });
+  assert.deepEqual(calls(), ["preferred", "secondary"]);
+});
+
 test("fresh replay calls bypass cached responses and retain their operation provenance", async () => {
   useTraex(binary("fresh-replay", `writeFileSync(output,JSON.stringify(${JSON.stringify(proposal())}));`));
   const runner = new AgentRunner(config);

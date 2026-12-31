@@ -24,7 +24,7 @@ macOS 上的 Codex 桌面应用还在 `/Applications/Codex.app/Contents/Resource
 
 ## 安装
 
-使用 macOS 或 Linux、Node.js 22.17 及以上版本和 npm。安装[公开 npm 包](https://www.npmjs.com/package/business-wiki-oss)的最新正式版。如需固定到 [v1.0.9](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.9)，把 `@latest` 换成 `@1.0.9`。
+使用 macOS 或 Linux、Node.js 22.17 及以上版本和 npm。安装[公开 npm 包](https://www.npmjs.com/package/business-wiki-oss)的最新正式版。如需固定到 [v1.0.10](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.10)，把 `@latest` 换成 `@1.0.10`。
 
 ```sh
 npm install -g --ignore-scripts business-wiki-oss@latest --registry=https://registry.npmjs.org
@@ -188,6 +188,8 @@ business-wiki-oss agent
 如遇会话启动时无法解析模型元数据，请在 Worker 所使用的环境中核对 `traex models --json` 和 `business-wiki-oss agent`。不要公开这些命令的详细输出。若启动失败时原生目录刚好刷新，Worker 可在原有权限和调用预算内用新标识重试一次。
 
 只有明确选择 `auto` 时，后台才会按 TraeX、Codex、Claude 的顺序尝试可用的适配器。多库环境要为每个库单独设置。
+
+后台恢复任务时，会按这个顺序检查各可用工具对同一请求的已有结果。通过当前范围和内容校验后就能复用，避免再次请求首选模型。提案和独立审核分开校验。固定工具后只检查该工具的结果。敏感请求、强制重新执行和使用动态环境的调用都会跳过缓存。
 
 ```bash
 # 查看可用性和当前生效的后台提供方
@@ -1010,9 +1012,9 @@ business-wiki-oss instances
 business-wiki-oss update --check
 ```
 
-核对来源、版本和工作区后，执行一次 `business-wiki-oss update`，统一更新本机当前用户在此发行版注册的所有活动实例。要固定版本，可先运行 `business-wiki-oss update --check --package-version 1.0.9`，确认后执行 `business-wiki-oss update --package-version 1.0.9`。手动调度模式和已有的后台工具设置会保留。
+核对来源、版本和工作区后，执行一次 `business-wiki-oss update`，统一更新本机当前用户在此发行版注册的所有活动实例。要固定版本，可先运行 `business-wiki-oss update --check --package-version 1.0.10`，确认后执行 `business-wiki-oss update --package-version 1.0.10`。手动调度模式和已有的后台工具设置会保留。
 
-**从 1.0.8 受管升级至 1.0.9**。请先做一致性备份，核对所有活动实例。如果改过通用 Skill 的受管文件，先在目录外备份改动，并从可信的同版本副本恢复该文件。额外添加的文件会保留。升级后，在目标项目中核对一条熟悉的任务简报，确认仍有全工作区规则和明确引用的依赖。对于之前提取失败的资料，先核对原件和模型授权范围，再安排重试。
+**从 1.0.9 受管升级至 1.0.10**。请先做一致性备份，核对所有活动实例。如果改过通用 Skill 的受管文件，先在目录外备份改动，并从可信的同版本副本恢复该文件。额外添加的文件会保留。升级后，在目标项目中核对一条熟悉的任务简报，确认仍有全工作区规则和明确引用的依赖。对于之前提取失败的资料，先核对原件和模型授权范围，再安排重试。
 
 保留原有审核进度。旧页面如果已经通过全部分段，后台会在冷却期后核对回执。回执仍然有效、且能在现有输入限额内补充原文时，才会重新发起独立终审。如果每段都缺证，后台可以在单次请求内复用重复的事件原文。只有所有原文和旧异议都能一起放进请求，才会重新合审。合审通过后仍需独立终审，缺证的页面继续等待材料更新。
 
@@ -1022,10 +1024,10 @@ business-wiki-oss update --check
 
 ```sh
 business-wiki-oss instances
-business-wiki-oss update --check --registry https://registry.npmjs.org --package-version 1.0.9
+business-wiki-oss update --check --registry https://registry.npmjs.org --package-version 1.0.10
 ```
 
-确认返回的包名、来源和版本，再执行 `business-wiki-oss update --registry https://registry.npmjs.org --package-version 1.0.9`。此流程只适用于同一发行版。
+确认返回的包名、来源和版本，再执行 `business-wiki-oss update --registry https://registry.npmjs.org --package-version 1.0.10`。此流程只适用于同一发行版。
 
 **验证与回滚**。更新后重启单独启动的网页服务，逐个工作区检查 `business-wiki-oss status`。需要恢复上一次受管更新时，请先阅读[中断恢复与回滚](manual-upgrade.md#interrupted-updates-and-rollback)，确认快照有效再执行 `business-wiki-oss update --rollback`。程序回滚不能代替知识库备份，也不会撤销全局 npm 安装。如果全局 npm 包较新，它仍可能运行自己的内置版本。请同时核对两个入口。
 
@@ -1036,23 +1038,23 @@ business-wiki-oss version
 
 ### 通过 Git 安装与更新
 
-使用已包含编译产物的正式版标签。npm 10.9.2 通过 GitHub 地址直接全局安装时可能报 `ENOTEMPTY`。可以先克隆，将 `git rev-parse HEAD` 的结果与[发布记录](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.9)核对，再离线安装。
+使用已包含编译产物的正式版标签。npm 10.9.2 通过 GitHub 地址直接全局安装时可能报 `ENOTEMPTY`。可以先克隆，将 `git rev-parse HEAD` 的结果与[发布记录](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.10)核对，再离线安装。
 
 ```sh
-git clone --branch v1.0.9 --single-branch https://github.com/xinhaizhixue/business-wiki-oss.git
+git clone --branch v1.0.10 --single-branch https://github.com/xinhaizhixue/business-wiki-oss.git
 cd business-wiki-oss
 git rev-parse HEAD
 npm install -g --install-links=true --ignore-scripts --offline .
 business-wiki-oss version
 ```
 
-`--install-links=true` 会复制安装文件，安装后可移动源码目录。npm 11.21.3 也可以直接运行 `npm install -g --install-links=true --ignore-scripts "git+https://github.com/xinhaizhixue/business-wiki-oss.git#v1.0.9"`。
+`--install-links=true` 会复制安装文件，安装后可移动源码目录。npm 11.21.3 也可以直接运行 `npm install -g --install-links=true --ignore-scripts "git+https://github.com/xinhaizhixue/business-wiki-oss.git#v1.0.10"`。
 
 已注册实例若要从 Git 受管更新，请显式指定远端和版本。
 
 ```sh
 REMOTE=https://github.com/xinhaizhixue/business-wiki-oss.git
-REVISION=v1.0.9
+REVISION=v1.0.10
 business-wiki-oss update --check --remote "$REMOTE" --revision "$REVISION"
 ```
 
