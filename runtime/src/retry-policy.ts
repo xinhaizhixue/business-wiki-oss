@@ -41,7 +41,7 @@ export function outputRetryHint(rows: QueueRow[], kind: "output-limit" | "invali
   // request on later attempts instead of switching back to a longer one.
   if (rows.length < 2) {
     const previous = proposalRetry(rows[0]?.error);
-    if (previous === "extractor") return alone + "Compact draft. ";
+    if (previous === "extractor" || previous === "both") return alone + "Compact draft. ";
     if (invalid && previous === "adjudicator") return alone + "Compact ruling. ";
     return alone;
   }
@@ -64,9 +64,12 @@ export function retryIndividually(error: unknown): boolean {
 
 /** Only the leading provider role identifies the failed stage. An
  * adjudication retry can keep the original extraction and review inputs. */
-export function proposalRetry(error: unknown): "extractor" | "adjudicator" | "validation" | undefined {
+export function proposalRetry(error: unknown): "extractor" | "adjudicator" | "both" | "validation" | undefined {
   if (!retryIndividually(error)) return;
   const value = String(error);
+  // Preserve the compact draft request AND the need to review a new
+  // no-op if that draft previously reached adjudication.
+  if (isolated.some(prefix => value.startsWith(prefix + "Compact draft. " + roleFailure + "adjudicator: "))) return "both";
   if (value.startsWith(rejectedAlone)) {
     if (value.startsWith(rejectedAlone + "Compact draft. ")) return "extractor";
     if (value.startsWith(rejectedAlone + "Compact ruling. ")) return "adjudicator";

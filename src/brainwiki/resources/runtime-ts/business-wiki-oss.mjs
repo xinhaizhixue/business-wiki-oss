@@ -43458,7 +43458,7 @@ function outputRetryHint(rows, kind = "output-limit") {
   const alone = invalid ? rejectedAlone : retryAlone;
   if (rows.length < 2) {
     const previous = proposalRetry(rows[0]?.error);
-    if (previous === "extractor") return alone + "Compact draft. ";
+    if (previous === "extractor" || previous === "both") return alone + "Compact draft. ";
     if (invalid && previous === "adjudicator") return alone + "Compact ruling. ";
     return alone;
   }
@@ -43477,6 +43477,7 @@ function retryIndividually(error) {
 function proposalRetry(error) {
   if (!retryIndividually(error)) return;
   const value = String(error);
+  if (isolated.some((prefix) => value.startsWith(prefix + "Compact draft. " + roleFailure + "adjudicator: "))) return "both";
   if (value.startsWith(rejectedAlone)) {
     if (value.startsWith(rejectedAlone + "Compact draft. ")) return "extractor";
     if (value.startsWith(rejectedAlone + "Compact ruling. ")) return "adjudicator";
@@ -66921,12 +66922,13 @@ function visualPacket(config, records) {
     assets: assets2.map(({ _absolute_path: _ignored, ...asset }) => asset)
   };
 }
-function needsReview(config, proposal, analysis) {
+function needsReview(config, proposal, analysis, retry) {
   if (workerConfig2(config).adaptive_review === false) return true;
   if (proposal.pages.length > 0) return true;
   if (proposal.decision === "disputed" || proposal.decision === "quarantine") return true;
   if (proposal.risk !== "low" || analysis.risk !== "low") return true;
   if (analysis.contradictions.length > 0) return true;
+  if (retry && (retry !== "extractor" || analysis.durable_items.length > 0 || proposal.issues.length > 0)) return true;
   return false;
 }
 var Pipeline = class {
@@ -67104,7 +67106,7 @@ ${record.text}`).join("\n"));
       investigator_analysis: analysis,
       proposal_capacity: proposalCapacity(this.config, this.store, analysis.existing_pages_to_update)
     };
-    const retryInstructions = outputRetry2 === "extractor" ? compactProposal : "";
+    const retryInstructions = outputRetry2 === "extractor" || outputRetry2 === "both" ? compactProposal : "";
     const proposalRaw = await this.runAgent(
       "extractor",
       prompt(this.config, "extractor", extractorPacket) + retryInstructions,
@@ -67122,7 +67124,7 @@ ${record.text}`).join("\n"));
       this.store,
       bindRepositoryEvidence(this.store, normalizeProposal(proposalRaw))
     );
-    const adjudicate = (objection) => this.adjudicate(proposal, objection, extractorPacket, images, { outputRetry: outputRetry2 === "extractor" || outputRetry2 === "adjudicator" });
+    const adjudicate = (objection) => this.adjudicate(proposal, objection, extractorPacket, images, { outputRetry: !!outputRetry2 && outputRetry2 !== "validation" });
     try {
       validateProposal(this.config, this.store, proposal);
     } catch (error) {
@@ -67130,7 +67132,7 @@ ${record.text}`).join("\n"));
       proposal = await adjudicate(validationReview(error, "extractor validation"));
     }
     let review = null;
-    if (needsReview(this.config, proposal, analysis) || outputRetry2 && analysis.durable_items.length > 0) {
+    if (needsReview(this.config, proposal, analysis, outputRetry2)) {
       const reviewPacket = {
         ...extractorPacket,
         proposal,

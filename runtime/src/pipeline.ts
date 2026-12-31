@@ -251,12 +251,17 @@ function visualPacket(
   };
 }
 
-function needsReview(config: BusinessWikiConfig, proposal: WikiProposal, analysis: InvestigatorAnalysis): boolean {
+function needsReview(
+  config: BusinessWikiConfig, proposal: WikiProposal, analysis: InvestigatorAnalysis, retry?: ReturnType<typeof proposalRetry>,
+): boolean {
   if (workerConfig(config).adaptive_review === false) return true;
   if (proposal.pages.length > 0) return true;
   if (proposal.decision === "disputed" || proposal.decision === "quarantine") return true;
   if (proposal.risk !== "low" || analysis.risk !== "low") return true;
   if (analysis.contradictions.length > 0) return true;
+  // A fresh analysis can drop an earlier finding. Only a clean extraction
+  // retry with no findings or issues can still take the low-risk shortcut.
+  if (retry && (retry !== "extractor" || analysis.durable_items.length > 0 || proposal.issues.length > 0)) return true;
   return false;
 }
 
@@ -434,7 +439,7 @@ export class Pipeline {
       investigator_analysis: analysis,
       proposal_capacity: proposalCapacity(this.config, this.store, analysis.existing_pages_to_update),
     };
-    const retryInstructions = outputRetry === "extractor" ? compactProposal : "";
+    const retryInstructions = outputRetry === "extractor" || outputRetry === "both" ? compactProposal : "";
     const proposalRaw = await this.runAgent(
       "extractor",
       prompt(this.config, "extractor", extractorPacket) + retryInstructions,
@@ -453,7 +458,7 @@ export class Pipeline {
       bindRepositoryEvidence(this.store, normalizeProposal(proposalRaw)),
     );
     const adjudicate = (objection: ProposalReview) =>
-      this.adjudicate(proposal, objection, extractorPacket, images, { outputRetry: outputRetry === "extractor" || outputRetry === "adjudicator" });
+      this.adjudicate(proposal, objection, extractorPacket, images, { outputRetry: !!outputRetry && outputRetry !== "validation" });
     try {
       validateProposal(this.config, this.store, proposal);
     } catch (error) {
@@ -461,8 +466,7 @@ export class Pipeline {
       proposal = await adjudicate(validationReview(error, "extractor validation"));
     }
     let review: ProposalReview | null = null;
-    // A shorter retry must not silently dismiss a finding to save space.
-    if (needsReview(this.config, proposal, analysis) || (outputRetry && analysis.durable_items.length > 0)) {
+    if (needsReview(this.config, proposal, analysis, outputRetry)) {
       const reviewPacket = {
         ...extractorPacket,
         proposal,

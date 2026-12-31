@@ -332,7 +332,10 @@ test("output retries follow the failed group and recognize earlier unambiguous p
   assert.equal(proposalRetry(ruling + " | claude/default: timeout"), undefined);
   assert.equal(proposalRetry(header + limit + " " + ruling), "extractor");
   const compact = outputRetryHint([{ ...first[0]!, error: header + limit }]);
-  assert.equal(proposalRetry(compact + ruling.slice("AgentInvocationFailure: ".length)), "extractor");
+  const both = compact + ruling.slice("AgentInvocationFailure: ".length);
+  assert.equal(proposalRetry(both), "both");
+  assert.equal(outputRetryHint([{ ...first[0]!, error: both }]), compact);
+  assert.equal(proposalRetry(compact + header.slice("AgentInvocationFailure: ".length) + limit), "extractor");
   const malformed = outputRetryHint(first, "invalid-output");
   assert.equal(retryIndividually(malformed), false);
   const grouped = first.map(row => ({ ...row, error: malformed }));
@@ -511,6 +514,44 @@ test("event retries distinguish rejected answers from provider outages by typed 
       assert.ok(Date.parse(String(queued.available_at)) >= Date.parse(retryAt));
       assert.equal(retryIndividually(queued.error), last !== "agent-auth");
     } finally { db.close(); }
+  }
+});
+
+test("a refreshed analysis cannot silently drop a disputed update on retry", async () => {
+  const store = new Store(config, { readOnly: false });
+  store.initialize();
+  const pipeline = new Pipeline(config, store);
+  const limit = "AgentInvocationFailure: all configured Agent providers failed for role ";
+  for (const [stage, issue, review] of [
+    ["adjudicator", false, true], ["extractor", true, true], ["extractor", false, false],
+  ] as const) {
+    const id = "evt-refresh-" + stage + "-" + issue;
+    store.importSpooledEvent({ id, event_type: "UserPromptSubmit", cwd: root, priority: 1,
+      payload: { prompt: "Clarify the preview exception." }, created_at: "2020-01-01T00:00:00Z" });
+    const [row] = store.claimEvents(1);
+    const calls: string[] = [];
+    pipeline.runner.run = async (role, input) => {
+      calls.push(role);
+      if (role === "investigator") return emptyAnalysis;
+      if (role === "extractor") return { ...deliberateNoop, issues: issue ? [
+        { kind: "scope", severity: "warning", message: "Verify the preview exception.", related_slugs: [] },
+      ] : [] };
+      assert.match(input, /Clarify the preview exception/);
+      assert.equal(store.getState("event-coverage:" + id), null);
+      if (role === "skeptic") return { ...acceptedReview, verdict: "revise", required_actions: ["Need evidence"] };
+      assert.equal(role, "adjudicator");
+      assert.match(input, /Need evidence/);
+      throw new AgentInvocationFailure(role, ["Maximum output tokens exceeded"], [
+        { provider: "traex", model: "default", category: "output-limit", occurrences: 1 },
+      ]);
+    };
+    const result = pipeline.processItems("events", [{ ...row!, attempts: 1,
+      error: limit + stage + ": traex/default: Maximum output tokens exceeded" }]);
+    if (review) {
+      await assert.rejects(result, AgentInvocationFailure);
+      assert.equal(store.getState("event-coverage:" + id), null);
+    } else assert.equal((await result).decision, "noop");
+    assert.deepEqual(calls, review ? ["investigator", "extractor", "skeptic", "adjudicator"] : ["investigator", "extractor"]);
   }
 });
 
