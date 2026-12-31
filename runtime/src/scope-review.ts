@@ -4,9 +4,9 @@ import { reviewObjection, validateReview, validateWithSchema, ValidationError } 
 
 type Json = Record<string, unknown>;
 
-/** All candidate pages share one independent review request. No partial,
- * duplicate or unrelated answer can certify even one page. */
-export function scopeReviewer(config: BusinessWikiConfig, slugs: string[]) {
+/** One independent review request with complete, unambiguous coverage.
+ * Slugs identify candidate pages or groups in a single event packet. */
+export function reviewBySlug(config: BusinessWikiConfig, slugs: string[]) {
   const group = slugs.length > 1;
   const single = reviewReader(config, group);
   const rejected = new Set<string>();
@@ -14,7 +14,7 @@ export function scopeReviewer(config: BusinessWikiConfig, slugs: string[]) {
     const decisions = new Map<string, ProposalReview>();
     const shared = group && !Object.hasOwn(value, "reviews");
     // Capture objections before validating the envelope. A malformed sibling
-    // can require a format repair even when this page's finding is complete.
+    // can require a format repair even when this finding is complete.
     if (group) {
       for (const item of [value, ...(Array.isArray(value.reviews) ? value.reviews : [])]) {
         if (!item || typeof item !== "object") continue;
@@ -47,13 +47,18 @@ export function scopeReviewer(config: BusinessWikiConfig, slugs: string[]) {
     return { decisions, shared };
   };
   return {
-    schema: group ? "scope-review.schema.json" : "review.schema.json",
-    instructions: group
+    schema: group ? "scope-review.schema.json" : "review.schema.json", read,
+  };
+}
+
+export function scopeReviewer(config: BusinessWikiConfig, slugs: string[]) {
+  return {
+    ...reviewBySlug(config, slugs),
+    instructions: slugs.length > 1
       ? "Return reviews, one complete independent review per proposed slug " + JSON.stringify(slugs) +
         ". Judge each change as if applied alone. Check interactions and mark every affected page if a shared " +
         "conflict exists. Accept only independently supported changes with no outstanding action. " +
         "Do not attribute a finding to an unrelated page. Keep reasons brief and specific.\n"
       : "",
-    read,
   };
 }

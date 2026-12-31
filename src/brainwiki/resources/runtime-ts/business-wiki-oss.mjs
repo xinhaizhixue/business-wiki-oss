@@ -38858,7 +38858,7 @@ function readerPage(store, slug) {
 }
 
 // runtime/src/version.ts
-var VERSION = "1.0.8";
+var VERSION = "1.0.9";
 
 // runtime/src/lark-native-provider.ts
 import { spawnSync } from "node:child_process";
@@ -39022,7 +39022,7 @@ function discoverNativeLarkProvider(config, options2 = {}) {
 }
 
 // runtime/src/cli.ts
-import { chmodSync as chmodSync14, existsSync as existsSync35, readFileSync as readFileSync46, realpathSync as realpathSync22, writeFileSync as writeFileSync12, statSync as statSync11 } from "node:fs";
+import { chmodSync as chmodSync14, existsSync as existsSync36, readFileSync as readFileSync46, realpathSync as realpathSync22, writeFileSync as writeFileSync12, statSync as statSync11 } from "node:fs";
 
 // runtime/src/learning.ts
 import { realpathSync as realpathSync5 } from "node:fs";
@@ -40906,11 +40906,11 @@ function taskRanking(task) {
       }
     }
   }
-  function permitsNameMatch(page) {
+  function permitsNameMatch(page, requireSubject) {
     const app = contextMetadata(page.applicability);
-    if (!app) return true;
+    if (!app) return !requireSubject;
     const { subject: subject2, action } = matches(app);
-    return !excluded(app, subject2) && (task.action_resolution !== "explicit" || !app.actions.length || action);
+    return (!requireSubject || subject2) && !excluded(app, subject2) && (task.action_resolution !== "explicit" || !app.actions.length || action);
   }
   return { seeds, optionalRelations, apply, permitsNameMatch };
 }
@@ -41178,9 +41178,12 @@ function readSearch(store, query, options2) {
     page.retrieval_signals.name_match = title ? "title" : "alias";
     if (title) titles++;
     const review = page.review?.kind;
-    if (page.status !== "verified" && page.status !== "provisional" || page.freshness === "stale" || page.freshness_requires_review || review && review !== "ambiguous" && review !== "other_scope" || ranking && !ranking.permitsNameMatch(page)) continue;
-    if (page.status === "verified" && review !== "other_scope") priority.set(page.slug, title ? 4 : 3);
-    else if (title && !options2.explicitSubject && !filters2.project) reference2 = page.slug;
+    if (!["verified", "provisional", "disputed"].includes(page.status) || page.freshness === "stale" || page.freshness_requires_review || review && !["ambiguous", "other_scope", "conflict"].includes(review)) continue;
+    const caution = page.status !== "verified" || review === "other_scope" || review === "conflict";
+    const requireSubject = caution && Boolean(options2.explicitSubject || filters2.project);
+    if (!(ranking?.permitsNameMatch(page, requireSubject) ?? !requireSubject)) continue;
+    if (!caution) priority.set(page.slug, title ? 4 : 3);
+    else if (title) reference2 = page.slug;
   }
   pages.sort(
     (left, right) => right.score - left.score || Number(right.status === "verified") - Number(left.status === "verified") || right.confidence - left.confidence
@@ -64646,7 +64649,7 @@ function passageExcerpt(text5, limit) {
 }
 
 // runtime/src/scope-review.ts
-function scopeReviewer(config, slugs) {
+function reviewBySlug(config, slugs) {
   const group2 = slugs.length > 1;
   const single = reviewReader(config, group2);
   const rejected = /* @__PURE__ */ new Set();
@@ -64684,8 +64687,13 @@ function scopeReviewer(config, slugs) {
   };
   return {
     schema: group2 ? "scope-review.schema.json" : "review.schema.json",
-    instructions: group2 ? "Return reviews, one complete independent review per proposed slug " + JSON.stringify(slugs) + ". Judge each change as if applied alone. Check interactions and mark every affected page if a shared conflict exists. Accept only independently supported changes with no outstanding action. Do not attribute a finding to an unrelated page. Keep reasons brief and specific.\n" : "",
     read
+  };
+}
+function scopeReviewer(config, slugs) {
+  return {
+    ...reviewBySlug(config, slugs),
+    instructions: slugs.length > 1 ? "Return reviews, one complete independent review per proposed slug " + JSON.stringify(slugs) + ". Judge each change as if applied alone. Check interactions and mark every affected page if a shared conflict exists. Accept only independently supported changes with no outstanding action. Do not attribute a finding to an unrelated page. Keep reasons brief and specific.\n" : ""
   };
 }
 
@@ -70262,10 +70270,46 @@ async function importLarkDocument(config, store, document2, title, kind = "docum
 }
 
 // runtime/src/event-triage.ts
-import { readFileSync as readFileSync38 } from "node:fs";
+import { existsSync as existsSync28, readFileSync as readFileSync38 } from "node:fs";
 import { join as join42 } from "node:path";
 import { randomUUID as randomUUID11 } from "node:crypto";
 var VOLATILE = /* @__PURE__ */ new Set(["turn_id", "timestamp", "created_at", "transcript_path", "session_name", "thread_name"]);
+function redactReview(review) {
+  return {
+    verdict: review.verdict,
+    reason: redactText(review.reason),
+    unsupported_claims: review.unsupported_claims.map((value) => redactText(value)),
+    conflicts: review.conflicts.map((value) => redactText(value)),
+    required_actions: review.required_actions.map((value) => redactText(value))
+  };
+}
+async function reviewOmissions(config, runner, messageBase, proposed, groupContract, maxChars) {
+  const limitPerReview = groupContract ? JSON.parse(groupContract).properties.reviews.maxItems : 0;
+  let reviewMessage = messageBase;
+  let grouped;
+  if (proposed.length > 1 && proposed.length <= limitPerReview) {
+    const reviewer = reviewBySlug(config, proposed);
+    const scoped = messageBase + "\nReturn reviews for exactly these proposed omissions. Use group_id as slug: " + JSON.stringify(proposed) + ". Judge each independently against the whole packet. Check interactions. Object to every affected group if a finding is shared, and to all if its scope is unclear. Keep each reason short.";
+    if (agentInputPrompt(config, scoped, reviewer.schema).length <= maxChars) {
+      grouped = reviewer;
+      reviewMessage = scoped;
+    }
+  }
+  const single = reviewReader(config, true);
+  const schema = grouped?.schema ?? "review.schema.json";
+  if (!grouped && agentInputPrompt(config, reviewMessage, schema).length > maxChars) throw new Error("complete triage review exceeds its deterministic budget; no events changed");
+  const rawReview = await runner.run("skeptic", reviewMessage, schema, { sensitive: true, validate: grouped?.read ?? single, inputBudget: { maxChars } });
+  const detail = grouped?.read(rawReview);
+  if (!detail || detail.shared) {
+    const review = detail ? detail.decisions.get(proposed[0]) : single(rawReview);
+    return { noopGroups: new Set(reviewObjection(review) ? [] : proposed), audit: redactReview(review) };
+  }
+  const reviews = [...detail.decisions].map(([slug, item]) => ({ slug, ...redactReview(item) }));
+  const noopGroups = new Set([...detail.decisions].filter(([, item]) => !reviewObjection(item)).map(([slug]) => slug));
+  const verdict2 = reviews.find((item) => item.verdict !== "accept")?.verdict ?? (noopGroups.size === proposed.length ? "accept" : "revise");
+  const audit2 = { verdict: verdict2, reason: `${noopGroups.size} of ${proposed.length} proposed omissions approved individually`, reviews };
+  return { noopGroups, audit: audit2 };
+}
 function exactNumbers(text5) {
   for (const token of text5.matchAll(/"(?:\\.|[^"\\])*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g)) {
     if (!token[0].startsWith('"') && JSON.stringify(Number(token[0])) !== token[0]) return false;
@@ -70364,11 +70408,14 @@ async function triageQueuedEvents(store, options2 = {}) {
   if (!Number.isFinite(maxChars) || maxChars < 12e3 || maxChars > 18e4) throw new Error("triage packet budget must be 12000..180000 characters");
   const instructions = readFileSync38(join42(store.config._brain_home, "prompts", "event-triage.md"), "utf8");
   const reviewInstructions = readFileSync38(join42(store.config._brain_home, "prompts", "event-triage-review.md"), "utf8");
+  const groupSchema = join42(store.config._brain_home, "schema", "scope-review.schema.json");
+  const groupContract = existsSync28(groupSchema) ? readFileSync38(groupSchema, "utf8") : null;
   const protocol = sha256(stableJson({
-    version: 2,
+    version: 3,
     maxChars,
     instructions,
     reviewInstructions,
+    groupContract,
     schemas: ["event-triage.schema.json", "review.schema.json"].map((name) => readFileSync38(join42(store.config._brain_home, "schema", name), "utf8"))
   }));
   if (options2.enable) {
@@ -70441,7 +70488,9 @@ ${stableJson(packet)}
     beforeAttempt: () => requireAgentCalls(2)
   });
   validate3(result2);
-  const reviewMessage = `${reviewInstructions}
+  const decisions = result2.decisions;
+  const proposed = decisions.filter((item) => item.decision === "no_durable_change").map((item) => item.group_id);
+  const messageBase = `${reviewInstructions}
 
 <event_packet>
 ${stableJson(packet)}
@@ -70449,12 +70498,7 @@ ${stableJson(packet)}
 <proposed_classification>
 ${stableJson(result2)}
 </proposed_classification>`;
-  if (agentInputPrompt(store.config, reviewMessage, "review.schema.json").length > maxChars) throw new Error("complete triage review exceeds its deterministic budget; no events changed");
-  const readReview = reviewReader(store.config, true);
-  const rawReview = await runner.run("skeptic", reviewMessage, "review.schema.json", { sensitive: true, validate: readReview, inputBudget: { maxChars } });
-  const review = readReview(rawReview);
-  const decisions = result2.decisions;
-  const noopGroups = new Set(reviewObjection(review) ? [] : decisions.filter((item) => item.decision === "no_durable_change").map((item) => item.group_id));
+  const { noopGroups, audit: audit2 } = await reviewOmissions(store.config, runner, messageBase, proposed, groupContract, maxChars);
   const noops = new Set(groups.filter((group2) => noopGroups.has(group2.group_id)).flatMap((group2) => decodeTriageValue(group2.occurrences, dictionary).map((row2) => row2.id)));
   const id2 = `triage-${randomUUID11()}`;
   const now = utcNow();
@@ -70470,7 +70514,7 @@ ${stableJson(result2)}
         protocol,
         stableJson(selected.map((row2) => ({ id: row2.id, payload_sha256: sha256(row2.payload_json) }))),
         stableJson(decisions.map((item) => ({ ...item, reason: redactText(item.reason) }))),
-        stableJson({ ...review, reason: redactText(review.reason), unsupported_claims: review.unsupported_claims.map((value) => redactText(value)), conflicts: review.conflicts.map((value) => redactText(value)), required_actions: review.required_actions.map((value) => redactText(value)) }),
+        stableJson(audit2),
         now
       );
       for (const row2 of selected) db.prepare(`INSERT INTO event_triage_decisions(event_id,payload_sha256,protocol_sha256,disposition,run_id,reviewed_at) VALUES(?,?,?,?,?,?)
@@ -70489,7 +70533,7 @@ ${stableJson(result2)}
     id: id2,
     plan: planned,
     reviewed: selected.length,
-    review_verdict: review.verdict,
+    review_verdict: audit2.verdict,
     noop_classified: noops.size,
     noop_applied: applied,
     compile_required: selected.length - noops.size,
@@ -70527,7 +70571,7 @@ async function compileReviewedEvents(store, options2 = {}) {
 
 // runtime/src/workspace-observer.ts
 import { spawnSync as spawnSync8 } from "node:child_process";
-import { existsSync as existsSync28, lstatSync as lstatSync30, readFileSync as readFileSync39, realpathSync as realpathSync21, statSync as statSync9 } from "node:fs";
+import { existsSync as existsSync29, lstatSync as lstatSync30, readFileSync as readFileSync39, realpathSync as realpathSync21, statSync as statSync9 } from "node:fs";
 import { basename as basename13, join as join43, resolve as resolve24 } from "node:path";
 function object14(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
@@ -70593,7 +70637,7 @@ function repositorySnapshots2(config) {
     } catch (error) {
       return { repository: spec.id, configured_path: spec.path, exists: false, is_git: false, branch: "", commit: "", dirty: false, ok: false, error: error instanceof Error ? error.message : String(error) };
     }
-    if (!existsSync28(path)) return { repository: spec.id, configured_path: spec.path, exists: false, is_git: false, branch: "", commit: "", dirty: false, ok: true };
+    if (!existsSync29(path)) return { repository: spec.id, configured_path: spec.path, exists: false, is_git: false, branch: "", commit: "", dirty: false, ok: true };
     const inside = git2(path, ["rev-parse", "--is-inside-work-tree"]);
     if (inside.status !== 0 || inside.stdout.trim() !== "true") return { repository: spec.id, configured_path: spec.path, exists: true, is_git: false, branch: "", commit: "", dirty: false, ok: true };
     const branch = git2(path, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
@@ -70658,13 +70702,13 @@ async function discoverReferencedSources(config, store) {
   const paths = /* @__PURE__ */ new Set();
   const unresolved = [];
   for (const item of grouped.values()) {
-    const localOrigins = item.origins.filter((origin) => !origin.includes("://") && existsSync28(origin) && within(resolve24(origin), config._workspace_root));
+    const localOrigins = item.origins.filter((origin) => !origin.includes("://") && existsSync29(origin) && within(resolve24(origin), config._workspace_root));
     for (const origin of localOrigins) if (lstatSync30(origin).isFile()) paths.add(realpathSync21(origin));
     for (const match of item.text.matchAll(REFERENCE)) {
       const reference2 = match[1];
       if (!reference2) continue;
       const candidates3 = [resolve24(config._workspace_root, reference2), ...localOrigins.map((origin) => resolve24(join43(origin, ".."), reference2)), ...rootSpecs(config).map((spec) => resolve24(rootPath(config, spec.path), reference2))];
-      const found = candidates3.find((candidate) => within(candidate, config._workspace_root) && existsSync28(candidate) && lstatSync30(candidate).isFile() && DOC_NAMES.has(basename13(candidate)));
+      const found = candidates3.find((candidate) => within(candidate, config._workspace_root) && existsSync29(candidate) && lstatSync30(candidate).isFile() && DOC_NAMES.has(basename13(candidate)));
       if (found) paths.add(realpathSync21(found));
       else if (unresolved.length < 20) unresolved.push(reference2);
       if (paths.size >= scanLimit + referenceLimit) break;
@@ -72085,7 +72129,7 @@ import {
 } from "node:crypto";
 import {
   closeSync as closeSync6,
-  existsSync as existsSync30,
+  existsSync as existsSync31,
   fchmodSync,
   fsyncSync as fsyncSync3,
   linkSync as linkSync4,
@@ -72302,7 +72346,7 @@ function sharedDirectory(path, create2) {
   if (lstatSync31(path, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error("refusing symlinked federation directory");
   if (create2) mkdirSync19(path, { recursive: true, mode: 488 });
   const resolved = resolve26(path);
-  if (!existsSync30(resolved) || !lstatSync31(resolved).isDirectory()) throw new Error("federation target must be a directory");
+  if (!existsSync31(resolved) || !lstatSync31(resolved).isDirectory()) throw new Error("federation target must be a directory");
   return resolved;
 }
 function readTransfer(path, maximum) {
@@ -72319,7 +72363,7 @@ async function publishPlainDirectory(config, store, directory, options2 = {}) {
   const knowledgePackage = await readPackage(raw);
   const workspace = String(config.workspace?.id ?? config.workspace?.name ?? "workspace").replace(/[^A-Za-z0-9._-]+/g, "-");
   const destination = join46(target, `${workspace}-${String(knowledgePackage.manifest.created_at).slice(0, 10)}-${String(knowledgePackage.manifest.package_id)}.bwk`);
-  if (existsSync30(destination)) throw new Error("federation package already exists");
+  if (existsSync31(destination)) throw new Error("federation package already exists");
   writeNew(destination, raw, options2.groupReadable ? 416 : 384);
   return {
     published: true,
@@ -72367,7 +72411,7 @@ async function publishDirectory(config, store, directory, options2 = {}) {
   const created = await createEnvelope(config, store, options2);
   const name = `${created.envelope.header.team_id}-${String(created.envelope.header.sequence).padStart(12, "0")}-${created.envelope.header.package_id}.bwkf`;
   const destination = join46(target, name);
-  if (existsSync30(destination)) throw new Error("federation envelope already exists");
+  if (existsSync31(destination)) throw new Error("federation envelope already exists");
   writeNew(destination, created.raw, 416);
   return {
     published: true,
@@ -72787,7 +72831,7 @@ async function serveFederation(configPath) {
 
 // runtime/src/event-replay.ts
 import { randomUUID as randomUUID12 } from "node:crypto";
-import { existsSync as existsSync31, mkdirSync as mkdirSync21, readFileSync as readFileSync42, readdirSync as readdirSync14 } from "node:fs";
+import { existsSync as existsSync32, mkdirSync as mkdirSync21, readFileSync as readFileSync42, readdirSync as readdirSync14 } from "node:fs";
 import { join as join47 } from "node:path";
 function originalState(store, id2) {
   const db = store.connect();
@@ -72802,7 +72846,7 @@ function originalState(store, id2) {
 }
 function attemptsFor(store, operationId, started) {
   const directory = join47(store.config._brain_home, "logs");
-  if (!existsSync31(directory)) return [];
+  if (!existsSync32(directory)) return [];
   const after2 = started.replaceAll(/[:.+-]/g, "");
   return readdirSync14(directory).filter((name) => /^\d{8}T\d{9}Z-.*\.json$/.test(name) && name >= after2).sort().flatMap((name) => {
     try {
@@ -73012,7 +73056,7 @@ function storageFootprint(store) {
 import { join as join53 } from "node:path";
 
 // runtime/src/status.ts
-import { existsSync as existsSync32, readFileSync as readFileSync43 } from "node:fs";
+import { existsSync as existsSync33, readFileSync as readFileSync43 } from "node:fs";
 import { join as join49 } from "node:path";
 function readJson2(path) {
   try {
@@ -73066,7 +73110,7 @@ function runtimeStatus(config) {
     registration: registeredInstance(config._brain_home),
     physical_storage: physicalStorageStatus(store),
     update: updateStatus(),
-    wake_signal: existsSync32(join49(config._brain_home, "state", "wakeup.signal"))
+    wake_signal: existsSync33(join49(config._brain_home, "state", "wakeup.signal"))
   };
 }
 function modelHealthStatus(config) {
@@ -73135,7 +73179,7 @@ function maintenanceStatus(store) {
 
 // runtime/src/deletion.ts
 import { randomUUID as randomUUID13 } from "node:crypto";
-import { existsSync as existsSync33, lstatSync as lstatSync34, mkdirSync as mkdirSync22, readdirSync as readdirSync15, renameSync as renameSync12, rmSync as rmSync17 } from "node:fs";
+import { existsSync as existsSync34, lstatSync as lstatSync34, mkdirSync as mkdirSync22, readdirSync as readdirSync15, renameSync as renameSync12, rmSync as rmSync17 } from "node:fs";
 import { join as join50, resolve as resolve28 } from "node:path";
 function sourceId(value) {
   const id2 = value.trim();
@@ -73222,7 +73266,7 @@ function previewSourceDeletion(store, value) {
     origin_count: origins.length,
     observation_count: observations2.length,
     collector_item_count: collectorCount,
-    raw_present: existsSync33(join50(store.config._brain_home, "raw", "sources", id2)),
+    raw_present: existsSync34(join50(store.config._brain_home, "raw", "sources", id2)),
     archive_present: Boolean(archive),
     rediscovery: manuallyAdded ? "not-automatic-for-manual-source" : "possible-if-a-live-source-or-new-revision-is-discovered",
     published_references: published,
@@ -73230,7 +73274,7 @@ function previewSourceDeletion(store, value) {
   };
 }
 function validateTree(path, brainHome) {
-  if (!existsSync33(path)) return;
+  if (!existsSync34(path)) return;
   if (!within(path, brainHome)) throw new Error("source raw directory escapes Business Wiki home");
   const metadata = lstatSync34(path);
   if (!metadata.isDirectory() || metadata.isSymbolicLink()) throw new Error("refusing unsafe raw source directory");
@@ -73258,7 +73302,7 @@ function deleteSource(config, store, value) {
   mkdirSync22(stagingRoot, { recursive: true, mode: 448 });
   const stagedRaw = join50(stagingRoot, `${id2}-${randomUUID13().replaceAll("-", "")}`);
   let rawStaged = false;
-  if (existsSync33(rawDirectory)) {
+  if (existsSync34(rawDirectory)) {
     renameSync12(rawDirectory, stagedRaw);
     rawStaged = true;
   }
@@ -73270,7 +73314,7 @@ function deleteSource(config, store, value) {
     if (archive) {
       archivePath = resolve28(config._brain_home, String(archive.archive_path));
       if (!within(archivePath, config._brain_home)) throw new Error("source archive path is unsafe");
-      if (existsSync33(archivePath)) {
+      if (existsSync34(archivePath)) {
         stagedArchive = join50(stagingRoot, `${id2}-archive-${randomUUID13().replaceAll("-", "")}`);
         renameSync12(archivePath, stagedArchive);
       }
@@ -73302,8 +73346,8 @@ function deleteSource(config, store, value) {
       database2.exec("ROLLBACK");
     } catch {
     }
-    if (rawStaged && existsSync33(stagedRaw) && !existsSync33(rawDirectory)) renameSync12(stagedRaw, rawDirectory);
-    if (stagedArchive && existsSync33(stagedArchive) && !existsSync33(archivePath)) renameSync12(stagedArchive, archivePath);
+    if (rawStaged && existsSync34(stagedRaw) && !existsSync34(rawDirectory)) renameSync12(stagedRaw, rawDirectory);
+    if (stagedArchive && existsSync34(stagedArchive) && !existsSync34(archivePath)) renameSync12(stagedArchive, archivePath);
     throw error;
   } finally {
     database2.close();
@@ -73979,7 +74023,7 @@ function writeEvaluation(path, value) {
 import { randomBytes as randomBytes11, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
 import { createServer } from "node:http";
 import { spawn as spawn7 } from "node:child_process";
-import { existsSync as existsSync34, lstatSync as lstatSync35, mkdirSync as mkdirSync23, readFileSync as readFileSync45 } from "node:fs";
+import { existsSync as existsSync35, lstatSync as lstatSync35, mkdirSync as mkdirSync23, readFileSync as readFileSync45 } from "node:fs";
 import { networkInterfaces, platform as platform2 } from "node:os";
 import { extname as extname6, join as join51, resolve as resolve29 } from "node:path";
 
@@ -74325,7 +74369,7 @@ function requestWorkerRun(config) {
   const platform3 = String(installation.scheduler?.platform ?? installation.manifest?.scheduler?.platform ?? "");
   if (installation.installed && (platform3 === "manual" || installation.scheduler?.healthy !== true)) {
     const launcher = join51(config._brain_home, "bin", "brainctl");
-    if (!existsSync34(launcher)) throw new Error("instance launcher is missing; run business-wiki-oss upgrade before starting a manual Worker");
+    if (!existsSync35(launcher)) throw new Error("instance launcher is missing; run business-wiki-oss upgrade before starting a manual Worker");
     spawn7(launcher, ["work"], { cwd: config._workspace_root, detached: true, stdio: "ignore", env: { ...process.env, BUSINESS_WIKI_OSS_BRAIN_INTERNAL: "1" } }).unref();
     return { wake_requested: true, launch: "direct-one-shot" };
   }
@@ -74542,7 +74586,7 @@ function freshness(store) {
 }
 function projects(config, store) {
   const snapshots = new Map(repositorySnapshots2(config).map((item) => [String(item.repository), item]));
-  const repositories = rootSpecs(config).filter((spec) => existsSync34(resolve29(config._workspace_root, spec.path))).map((spec) => {
+  const repositories = rootSpecs(config).filter((spec) => existsSync35(resolve29(config._workspace_root, spec.path))).map((spec) => {
     const value = snapshots.get(spec.id) ?? {};
     return { id: spec.id, path: spec.path, kind: spec.kind, watch: spec.watch, exists: Boolean(value.exists), is_git: Boolean(value.is_git), branch: value.exists ? String(value.branch || "\u672A\u68C0\u51FA") : "\u76EE\u5F55\u4E0D\u5B58\u5728", commit: String(value.commit ?? "").slice(0, 12), dirty: Boolean(value.dirty), ok: value.ok !== false, error: String(value.error ?? "") };
   });
@@ -76046,7 +76090,7 @@ async function main() {
     else {
       const output = option(parsed.commandArgs, "--output") ?? option(parsed.commandArgs, "-o");
       if (!output) throw new Error("export requires --output or --clipboard");
-      if (existsSync35(output) && !has3(parsed.commandArgs, "--force")) throw new Error("export output exists; use --force to replace it");
+      if (existsSync36(output) && !has3(parsed.commandArgs, "--force")) throw new Error("export output exists; use --force to replace it");
       writeFileSync12(output, raw, { mode: 384 });
       chmodSync14(output, 384);
       printJson({ exported: true, output, size_bytes: raw.byteLength });

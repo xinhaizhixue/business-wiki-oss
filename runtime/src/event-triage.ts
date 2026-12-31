@@ -1,10 +1,12 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { AgentRunner } from "./agent.js";
 import { requireAgentCalls } from "./agent-budget.js";
 import { agentInputPrompt } from "./agent-output.js";
+import type { BusinessWikiConfig, ProposalReview } from "./contracts.js";
 import { reviewReader } from "./normalization.js";
+import { reviewBySlug } from "./scope-review.js";
 import { Store } from "./store.js";
 import { estimatedTokenCount, redactText, sha256, stableJson, utcNow } from "./util.js";
 import { Pipeline } from "./pipeline.js";
@@ -15,6 +17,46 @@ type ObjectValue = Record<string, unknown>;
 export interface TriageRow { id: string; event_type: string; session_id: string | null; cwd: string; payload_json: string; created_at: string; priority: number }
 interface Decision { group_id: string; decision: "compile" | "no_durable_change"; reason: string }
 const VOLATILE = new Set(["turn_id", "timestamp", "created_at", "transcript_path", "session_name", "thread_name"]);
+
+function redactReview(review: ProposalReview) {
+  return { verdict: review.verdict, reason: redactText(review.reason),
+    unsupported_claims: review.unsupported_claims.map(value => redactText(value)),
+    conflicts: review.conflicts.map(value => redactText(value)),
+    required_actions: review.required_actions.map(value => redactText(value)) };
+}
+
+async function reviewOmissions(config: BusinessWikiConfig, runner: AgentRunner, messageBase: string,
+  proposed: string[], groupContract: string | null, maxChars: number) {
+  // Older workspaces and large packets retain the all-or-nothing review.
+  // Never split the evidence or add a call to isolate an objection.
+  const limitPerReview = groupContract ? JSON.parse(groupContract).properties.reviews.maxItems : 0;
+  let reviewMessage = messageBase;
+  let grouped: ReturnType<typeof reviewBySlug> | undefined;
+  if (proposed.length > 1 && proposed.length <= limitPerReview) {
+    const reviewer = reviewBySlug(config, proposed);
+    const scoped = messageBase + "\nReturn reviews for exactly these proposed omissions. Use group_id as slug: " +
+      JSON.stringify(proposed) + ". Judge each independently against the whole packet. Check interactions. " +
+      "Object to every affected group if a finding is shared, and to all if its scope is unclear. Keep each reason short.";
+    if (agentInputPrompt(config, scoped, reviewer.schema).length <= maxChars) {
+      grouped = reviewer;
+      reviewMessage = scoped;
+    }
+  }
+  const single = reviewReader(config, true);
+  const schema = grouped?.schema ?? "review.schema.json";
+  if (!grouped && agentInputPrompt(config, reviewMessage, schema).length > maxChars) throw new Error("complete triage review exceeds its deterministic budget; no events changed");
+  const rawReview = await runner.run("skeptic", reviewMessage, schema, { sensitive: true, validate: grouped?.read ?? single, inputBudget: { maxChars } });
+  const detail = grouped?.read(rawReview);
+  if (!detail || detail.shared) {
+    const review = detail ? detail.decisions.get(proposed[0]!)! : single(rawReview);
+    return { noopGroups: new Set(reviewObjection(review) ? [] : proposed), audit: redactReview(review) };
+  }
+  const reviews = [...detail.decisions].map(([slug, item]) => ({ slug, ...redactReview(item) }));
+  const noopGroups = new Set([...detail.decisions].filter(([, item]) => !reviewObjection(item)).map(([slug]) => slug));
+  const verdict = reviews.find(item => item.verdict !== "accept")?.verdict ?? (noopGroups.size === proposed.length ? "accept" : "revise");
+  const audit = { verdict, reason: `${noopGroups.size} of ${proposed.length} proposed omissions approved individually`, reviews };
+  return { noopGroups, audit };
+}
 
 function exactNumbers(text: string): boolean {
   for (const token of text.matchAll(/"(?:\\.|[^"\\])*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g)) {
@@ -98,7 +140,9 @@ export async function triageQueuedEvents(store: Store, options: { limit?: number
   if (!Number.isFinite(maxChars) || maxChars < 12000 || maxChars > 180000) throw new Error("triage packet budget must be 12000..180000 characters");
   const instructions = readFileSync(join(store.config._brain_home, "prompts", "event-triage.md"), "utf8");
   const reviewInstructions = readFileSync(join(store.config._brain_home, "prompts", "event-triage-review.md"), "utf8");
-  const protocol = sha256(stableJson({ version: 2, maxChars, instructions, reviewInstructions,
+  const groupSchema = join(store.config._brain_home, "schema", "scope-review.schema.json");
+  const groupContract = existsSync(groupSchema) ? readFileSync(groupSchema, "utf8") : null;
+  const protocol = sha256(stableJson({ version: 3, maxChars, instructions, reviewInstructions, groupContract,
     schemas: ["event-triage.schema.json", "review.schema.json"].map(name => readFileSync(join(store.config._brain_home, "schema", name), "utf8")) }));
   if (options.enable) {
     if (!options.run || !options.apply || store.readOnly) throw new Error("enabling automatic triage requires a writable owner --run --apply operation");
@@ -156,13 +200,10 @@ export async function triageQueuedEvents(store: Store, options: { limit?: number
     validate, sensitive: true, inputBudget: { maxChars }, beforeAttempt: () => requireAgentCalls(2),
   });
   validate(result);
-  const reviewMessage = `${reviewInstructions}\n\n<event_packet>\n${stableJson(packet)}\n</event_packet>\n<proposed_classification>\n${stableJson(result)}\n</proposed_classification>`;
-  if (agentInputPrompt(store.config, reviewMessage, "review.schema.json").length > maxChars) throw new Error("complete triage review exceeds its deterministic budget; no events changed");
-  const readReview = reviewReader(store.config, true);
-  const rawReview = await runner.run("skeptic", reviewMessage, "review.schema.json", { sensitive: true, validate: readReview, inputBudget: { maxChars } });
-  const review = readReview(rawReview);
   const decisions = result.decisions as Decision[];
-  const noopGroups = new Set(reviewObjection(review) ? [] : decisions.filter(item => item.decision === "no_durable_change").map(item => item.group_id));
+  const proposed = decisions.filter(item => item.decision === "no_durable_change").map(item => item.group_id);
+  const messageBase = `${reviewInstructions}\n\n<event_packet>\n${stableJson(packet)}\n</event_packet>\n<proposed_classification>\n${stableJson(result)}\n</proposed_classification>`;
+  const { noopGroups, audit } = await reviewOmissions(store.config, runner, messageBase, proposed, groupContract, maxChars);
   const noops = new Set(groups.filter(group => noopGroups.has(group.group_id)).flatMap(group =>
     (decodeTriageValue(group.occurrences, dictionary) as Array<{ id: string }>).map(row => row.id)));
   const id = `triage-${randomUUID()}`; const now = utcNow();
@@ -175,7 +216,7 @@ export async function triageQueuedEvents(store: Store, options: { limit?: number
       db.prepare("INSERT INTO event_triage_runs(id,packet_sha256,protocol_sha256,input_hashes_json,decisions_json,review_json,created_at) VALUES(?,?,?,?,?,?,?)")
         .run(id, planned.packet_sha256, protocol, stableJson(selected.map(row => ({ id: row.id, payload_sha256: sha256(row.payload_json) }))),
           stableJson(decisions.map(item => ({ ...item, reason: redactText(item.reason) }))),
-          stableJson({ ...review, reason: redactText(review.reason), unsupported_claims: review.unsupported_claims.map(value => redactText(value)), conflicts: review.conflicts.map(value => redactText(value)), required_actions: review.required_actions.map(value => redactText(value)) }), now);
+          stableJson(audit), now);
       for (const row of selected) db.prepare(`INSERT INTO event_triage_decisions(event_id,payload_sha256,protocol_sha256,disposition,run_id,reviewed_at) VALUES(?,?,?,?,?,?)
         ON CONFLICT(event_id) DO UPDATE SET payload_sha256=excluded.payload_sha256,protocol_sha256=excluded.protocol_sha256,disposition=excluded.disposition,run_id=excluded.run_id,reviewed_at=excluded.reviewed_at`)
         .run(row.id, sha256(row.payload_json), protocol, noops.has(row.id) ? "no_durable_change" : "compile", id, now);
@@ -186,7 +227,7 @@ export async function triageQueuedEvents(store: Store, options: { limit?: number
     } catch (error) { db.exec("ROLLBACK"); throw error; }
     finally { db.close(); }
   }
-  const output = { id, plan: planned, reviewed: selected.length, review_verdict: review.verdict,
+  const output = { id, plan: planned, reviewed: selected.length, review_verdict: audit.verdict,
     noop_classified: noops.size, noop_applied: applied, compile_required: selected.length - noops.size,
     compile_ids: selected.filter(row => !noops.has(row.id)).map(row => row.id),
     raw_events_deleted: 0, remaining: store.queueCounts()["events.queued"] ?? 0 };
