@@ -135,9 +135,17 @@ export function providersCoolingDown(config: BusinessWikiConfig): boolean {
   return providers(config).every(provider => openCircuit(config, provider).open);
 }
 
+function pinnedRetrySeconds(consecutive: number): number {
+  return Math.min(3600, 60 * 2 ** Math.max(0, Math.min(6, consecutive - 1)));
+}
+
 function circuitDelaySeconds(config: BusinessWikiConfig, category: string, consecutive: number): number {
   const worker = config.worker && typeof config.worker === "object" && !Array.isArray(config.worker) ? config.worker as JsonObject : {};
-  if (category === "agent-auth") return Math.max(60, Number(worker.provider_auth_cooldown_seconds ?? 900));
+  if (category === "agent-auth") {
+    if (worker.provider_auth_cooldown_seconds != null) return Math.max(60, Number(worker.provider_auth_cooldown_seconds));
+    // Another maintenance role uses the same login as the waiting queue.
+    return providers(config).length === 1 ? Math.max(900, pinnedRetrySeconds(consecutive)) : 900;
+  }
   if (category === "model-unavailable") return Math.max(60, Number(worker.provider_model_cooldown_seconds ?? 600));
   if (category === "response-schema-invalid") return Math.max(60, Number(worker.provider_schema_cooldown_seconds ?? 3_600));
   if (category === "provider-transient") return Math.max(60, Number(worker.provider_transient_cooldown_seconds ?? 300));
@@ -333,6 +341,7 @@ export class AgentRunner {
       images?: string[];
       validate?: AgentValidator;
       sensitive?: boolean;
+      loginProbe?: boolean;
       beforeAttempt?: () => void;
       inputBudget?: AgentInputBudget;
       fresh?: boolean;
@@ -373,7 +382,11 @@ export class AgentRunner {
     let eligibleProviderSeen = false;
     for (const [index, selected] of permitted.entries()) {
       const circuit = openCircuit(this.config, selected);
-      if (circuit.open && circuit.retryAt) {
+      // Only an explicit first probe may check a renewed pinned login.
+      // Keep the circuit intact until a real response passes validation.
+      const checkLogin = options.loginProbe && schemaName === "probe.schema.json" && permitted.length === 1 &&
+        circuit.category === "agent-auth" && (this.config.worker as JsonObject | undefined)?.provider_auth_cooldown_seconds == null;
+      if (circuit.open && circuit.retryAt && !checkLogin) {
         coolingUntil.push(circuit.retryAt);
         failures.push(`${selected}: provider cooling down (${circuit.category})`);
         continue;
@@ -533,7 +546,7 @@ export class AgentRunner {
     const fixed = permitted.length === 1 ? circuitEntry(this.config, permitted[0]!) : null;
     // A pinned adapter may be offline for days. Don't exhaust a source's
     // processing attempts while waiting for that adapter to recover.
-    const delay = Math.min(3600, 60 * 2 ** Math.max(0, Math.min(6, Number(fixed?.consecutive_failures ?? 1) - 1)));
+    const delay = pinnedRetrySeconds(Number(fixed?.consecutive_failures ?? 1));
     const retryAt = fixed ? new Date(Math.max(Date.now() + delay * 1000, Date.parse(String(fixed.retry_at)) || 0)).toISOString() : undefined;
     throw new AgentInvocationFailure(role, failures, attempts, retryAt);
   }

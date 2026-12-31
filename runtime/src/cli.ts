@@ -620,6 +620,7 @@ async function main(): Promise<number> {
       try {
         const response = await runner.run(role, 'Return {"ok":true,"message":"business wiki probe"} and do nothing else.', "probe.schema.json", {
           sensitive: true,
+          loginProbe: probes.length === 0,
           validate: (value) => validateWithSchema(config, value, "probe.schema.json"),
         });
         const actual = modelHealthStatus(config)[role]?.provider ?? null;

@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
-import type { AgentRunner } from "../src/agent.js";
+import { AgentInvocationFailure, type AgentRunner } from "../src/agent.js";
 import { AgentInputBudgetExceeded, agentInputPrompt } from "../src/agent-output.js";
 import { auditReviewPrompt, type AuditTransport } from "../src/audit-prompt.js";
 import { Doctor } from "../src/doctor.js";
-import { aliasCompilerPrompt } from "../src/evidence-aliases.js";
-import { backlog, progressData } from "../src/maintenance-progress.js";
+import { aliasCompilerPrompt, runWithEvidenceAliases } from "../src/evidence-aliases.js";
+import { backlog, deferPage, progressData } from "../src/maintenance-progress.js";
 import { Publisher } from "../src/publisher.js";
 import { Store } from "../src/store.js";
+import { reviewSegments } from "../src/segment-review.js";
 import { estimatedTokenCount } from "../src/util.js";
 import { workerReceipt } from "../src/worker-receipt.js";
 import { maintenanceFixture, proposal } from "./maintenance-fixture.js";
@@ -58,6 +59,59 @@ for (const stage of ["semantic review", "adjudicator"] as const) {
     assert.throws(() => auditReviewPrompt(config, packet, stage, { maxChars: 200 }, render), AgentInputBudgetExceeded);
   });
 }
+
+test("only a complete same-page draft body can be reused in a ruling and only within budget", async t => {
+  const { config, page } = await fixture(t);
+  const draft = page("alpha");
+  draft.body = "Keep the exact preview conditions and [[history]] links.\n".repeat(55);
+  const view = { ...draft, body: "Earlier conditions" };
+  const other = { ...page("beta"), body: draft.body };
+  const packet = { audit_kind: "semantic", current_pages: [view, other], extractor_proposal: proposal([draft, other]),
+    evidence: [{ id: draft.sources[0]!.source_id, text: "complete evidence" }], skeptic_or_gate_review: { verdict: "revise" } };
+  const input = render(packet);
+  const schema = "proposal.schema.json";
+  const plain = aliasCompilerPrompt(input).prompt;
+  const lengths = (prompt: string) => agentInputPrompt(config, prompt, schema).length;
+  let checked = 0;
+  const call = (maxChars: number, answer: (text: string) => Record<string, unknown>) => {
+    const runner = { config, run: async (_role: string, text: string, _schema: string, opts: { validate: (value: Record<string, unknown>) => void }) => {
+      assert.ok(lengths(text) <= maxChars);
+      const raw = answer(text);
+      opts.validate(raw);
+      return raw;
+    } } as unknown as AgentRunner;
+    return runWithEvidenceAliases(runner, "adjudicator", input, schema, {
+      inputBudget: { maxChars }, validate: value => {
+        assert.equal((value.pages as typeof packet.current_pages)[0]!.body, draft.body);
+        checked++;
+      },
+    });
+  };
+  const refs = (text: string) => JSON.parse(text.split("<draft_body_refs>")[1]!.split("</draft_body_refs>")[0]!);
+  const result = await call(90000, text => {
+    const ids = refs(text);
+    assert.notEqual(ids.alpha, ids.beta);
+    assert.equal(parse(text).extractor_proposal.pages[0].body, draft.body);
+    assert.deepEqual(parse(text).skeptic_or_gate_review, packet.skeptic_or_gate_review);
+    return { pages: [{ slug: "alpha", body: ids.alpha }, { slug: "beta", body: "Actual edit" }] };
+  });
+  assert.deepEqual(result.pages, [{ slug: "alpha", body: draft.body }, { slug: "beta", body: "Actual edit" }]);
+  for (const wrong of [(ref: string) => ({ slug: "beta", body: ref }),
+      (ref: string) => ({ slug: "alpha", body: ref + " changed" }),
+      (ref: string) => ({ slug: "alpha", body: draft.body, summary: ref })]) {
+    await assert.rejects(call(90000, text => ({ pages: [wrong(refs(text).alpha)] })), /draft body reference/);
+  }
+  await call(lengths(plain), text => {
+    assert.equal(text, plain);
+    return { pages: [draft] };
+  });
+  const ambiguous = render({ ...packet, extractor_proposal: proposal([draft, { ...draft, body: "Other text" }]) });
+  assert.equal(aliasCompilerPrompt(ambiguous, { config, budget: undefined }).prompt, aliasCompilerPrompt(ambiguous).prompt);
+  const withLiteral = render({ ...packet, evidence: [{ text: "Literal @draft-body:example in the source." }] });
+  assert.equal(aliasCompilerPrompt(withLiteral, { config, budget: undefined }).prompt, aliasCompilerPrompt(withLiteral).prompt);
+  assert.equal(checked, 2);
+  assert.equal(render(packet), input);
+});
 
 test("changed text, reordered claims, different slugs and truncated views cannot be shared", async (t) => {
   const { config, page } = await fixture(t);
@@ -128,6 +182,57 @@ test("single-page review overflow preserves the finding, advances past the page 
   assert.deepEqual(calls, ["doctor", "doctor-segment", "doctor", "skeptic-coherence"]);
   assert.deepEqual(store.wikiPage("alpha"), initial);
   assert.equal(store.getState("current_generation"), generation);
+});
+
+test("a single-page output failure carries the objection, never the draft, through the delayed audit", async t => {
+  const { config, store, page, segmentRunner } = await fixture(t);
+  const current = page("alpha");
+  new Publisher(config, store).publish(proposal([current]), "fixture");
+  const generation = store.getState("current_generation");
+  const request = "Verify the preview boundary against the original.";
+  const failure = new AgentInvocationFailure("adjudicator", ["output limit exceeded"],
+    [{ provider: "traex", model: "default", category: "output-limit", occurrences: 1 }]);
+  const runner = { async run(role: string) {
+    if (role === "doctor") return proposal([{ ...current, body: "Unpublished repair" }]);
+    if (role === "skeptic") return { verdict: "revise", reason: "Private objection", unsupported_claims: [],
+      conflicts: [], required_actions: [request] };
+    assert.equal(role, "adjudicator");
+    throw failure;
+  } } as unknown as AgentRunner;
+  await assert.rejects(new Doctor(config, store, runner).semantic(), failure);
+  const row = backlog(store, "semantic").get("alpha")!;
+  assert.equal(row.reason, "isolated-single-page");
+  assert.equal(row.attempts, 1);
+  assert.ok(Date.parse(row.retryAt!) > Date.now());
+  const saved = progressData(store, "semantic", "alpha") as { reviewNotes: string };
+  assert.deepEqual(JSON.parse(saved.reviewNotes).review.required_actions, [request]);
+  assert.doesNotMatch(JSON.stringify(saved), /Unpublished repair/);
+  assert.doesNotMatch(String(store.latestHealth("semantic")!.report_json), /Private objection|Unpublished repair/);
+  const clock = Date.parse(row.retryAt!) + 1;
+  t.mock.method(Date, "now", () => clock);
+  let final = 0;
+  const parts = segmentRunner(packet => {
+    if (packet.phase !== "coherence") return;
+    final++;
+    assert.ok(JSON.stringify(packet.units).includes(request));
+    return { verdict: "concern", summary: "Still unconfirmed." };
+  });
+  for (let i = 0; i < 4 && !final; i++) await new Doctor(config, new Store(config, { readOnly: false }), parts).semantic();
+  assert.equal(final, 1);
+  assert.equal(backlog(store, "semantic").get("alpha")?.reason, "review-concern");
+  assert.equal(store.getState("current_generation"), generation);
+
+  // Even a retained checkpoint cannot attach an objection to changed content or another page.
+  const fresh = segmentRunner(packet => {
+    assert.ok(!JSON.stringify(packet).includes(request));
+    if (packet.phase === "coherence") final++;
+  });
+  new Publisher(config, store).publish(proposal([{ ...current, body: "New conditions." }, page("beta")]), "fixture");
+  for (const next of [store.wikiPage("alpha")!, store.wikiPage("beta")!]) {
+    deferPage(store, "semantic", next, "isolated-single-page", saved);
+    await reviewSegments(store, fresh, next, "semantic", { maxChars: 27000 }, 2, { finishIfReady: true });
+  }
+  assert.equal(final, 3);
 });
 
 test("large adjudication feedback is fully reviewed in slices, with a separate final pass", async (t) => {

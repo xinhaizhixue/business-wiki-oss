@@ -546,11 +546,24 @@ Each scan interval permits at most one such turn with up to two requests.
 Due technical failures take priority. This work leaves the normal scan
 cursor, demand rotation and ingestion reserve intact.
 
+When a single-page repair fails during review or adjudication and must
+be checked in segments, its private checkpoint keeps the diagnosis and
+review objections bound to the exact page snapshot. The next check reads
+the current evidence and treats those notes as unresolved questions.
+It cannot publish the abandoned draft.
+
 Before starting an outcome assessment, scope scan, recovery or page audit,
 the worker checks the configured providers again. If all are cooling down,
 the next turn stays due and existing page receipts remain intact. The
 worker still performs local structural checks. An available alternative
 remains eligible under automatic selection.
+
+For a pinned adapter, the default authentication cooldown follows the
+same backoff as a queued record, with a 15-minute minimum and a one-hour
+maximum. A user-specified interval retains its existing meaning. The first
+role in an explicit `probe-models` call can check a renewed pinned login
+during the default authentication wait. It still uses the configured
+adapter and validates the response. Automatic selection is unchanged.
 
 If the provider requests a new login during scope extraction, the worker
 checks the recorded failure categories for every attempt. When all failed

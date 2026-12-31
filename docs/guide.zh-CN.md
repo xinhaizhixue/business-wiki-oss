@@ -24,7 +24,7 @@ macOS 上的 Codex 桌面应用还在 `/Applications/Codex.app/Contents/Resource
 
 ## 安装
 
-使用 macOS 或 Linux、Node.js 22.17 及以上版本和 npm。安装[公开 npm 包](https://www.npmjs.com/package/business-wiki-oss)的最新正式版。如需固定到 [v1.0.17](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.17)，把 `@latest` 换成 `@1.0.17`。
+使用 macOS 或 Linux、Node.js 22.17 及以上版本和 npm。安装[公开 npm 包](https://www.npmjs.com/package/business-wiki-oss)的最新正式版。如需固定到 [v1.0.18](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.18)，把 `@latest` 换成 `@1.0.18`。
 
 ```sh
 npm install -g --ignore-scripts business-wiki-oss@latest --registry=https://registry.npmjs.org
@@ -832,6 +832,8 @@ business-wiki-oss queue replay --event "${EVENT_ID:?请先指定事件编号}" -
 `worker.recheck_release_limit` 和 `worker.recovery_requeue_limit` 限制每次释放量，防止恢复后的积压淹没新证据。
 
 后台固定为 `traex` 时只调用 TraeX，模型由 TraeX 自己选择，除非显式配置了角色模型。
+固定 Agent 连续登录失败时，各后台任务共用等待时间，默认从 15 分钟逐步延长至一小时，成功后重置。显式设置的 `worker.provider_auth_cooldown_seconds` 仍按原间隔生效。
+重新登录后可以等待自动恢复，也可主动执行 `business-wiki-oss probe-models`。它会发出真实模型请求。只有首个角色能在固定 Agent 的默认登录冷却期间检查新身份。若仍需登录，其他角色继续等待。自动选择、自定义冷却及其他故障的等待规则不变。
 遇到回答中途断开或返回空数据流时，默认等待 5 分钟再试（`worker.provider_transient_cooldown_seconds`）。
 允许使用的 Agent 都在冷却时，后台保留效果评估、适用范围回填和页面审核的进度与轮次，继续执行本地结构检查。
 冷却到期后，下一次符合条件的调度会继续处理。固定选择时只重试指定的 Agent。
@@ -1020,11 +1022,13 @@ business-wiki-oss instances
 business-wiki-oss update --check
 ```
 
-核对来源、版本和工作区后，执行一次 `business-wiki-oss update`，统一更新本机当前用户在此发行版注册的所有活动实例。要固定版本，可先运行 `business-wiki-oss update --check --package-version 1.0.17`，确认后执行 `business-wiki-oss update --package-version 1.0.17`。手动调度模式和已有的后台工具设置会保留。
+核对来源、版本和工作区后，执行一次 `business-wiki-oss update`，统一更新本机当前用户在此发行版注册的所有活动实例。要固定版本，可先运行 `business-wiki-oss update --check --package-version 1.0.18`，确认后执行 `business-wiki-oss update --package-version 1.0.18`。手动调度模式和已有的后台工具设置会保留。
 
-**从 1.0.16 受管升级至 1.0.17**。请先做一致性备份，核对所有活动实例。如果改过通用 Skill 的受管文件，先在目录外备份改动，并从可信的同版本副本恢复该文件。额外添加的文件会保留。升级后，在目标项目中核对一条熟悉的任务简报，确认仍有全工作区规则和明确引用的依赖。对于之前提取失败的资料，先核对原件和模型授权范围，再安排重试。
+**从 1.0.17 受管升级至 1.0.18**。请先做一致性备份，核对所有活动实例。如果改过通用 Skill 的受管文件，先在目录外备份改动，并从可信的同版本副本恢复该文件。额外添加的文件会保留。升级后，在目标项目中核对一条熟悉的任务简报，确认仍有全工作区规则和明确引用的依赖。对于之前提取失败的资料，先核对原件和模型授权范围，再安排重试。
 
 保留原有审核进度。旧页面如果已经通过全部分段，后台会在冷却期后核对回执。回执仍然有效、且能在现有输入限额内补充原文时，才会重新发起独立终审。如果每段都缺证，后台可以在单次请求内复用重复的事件原文。只有所有原文和旧异议都能一起放进请求，才会重新合审。合审通过后仍需独立终审，缺证的页面继续等待材料更新。
+
+单页修订在复核或裁决时输出超限，转入分段审核后仍会核对同一版本的审核意见。页面内容改变后，旧意见不会自动套用到新版本。裁决时如果草稿正文无需改动，模型可以引用同一页的整段原文。系统会先还原全文，再校验证据和修改范围。改过的正文仍须完整返回。
 
 分段审核提出的异议会带入对应分段的重审和独立终审。材料未变且多次核对仍有异议时，队列会保留原因并等待补证。查看异议后，可以补充对应来源或纠正页面，后台会重新核对。服务中断和无效回复仍按原规则退避重试。
 
@@ -1032,10 +1036,10 @@ business-wiki-oss update --check
 
 ```sh
 business-wiki-oss instances
-business-wiki-oss update --check --registry https://registry.npmjs.org --package-version 1.0.17
+business-wiki-oss update --check --registry https://registry.npmjs.org --package-version 1.0.18
 ```
 
-确认返回的包名、来源和版本，再执行 `business-wiki-oss update --registry https://registry.npmjs.org --package-version 1.0.17`。此流程只适用于同一发行版。
+确认返回的包名、来源和版本，再执行 `business-wiki-oss update --registry https://registry.npmjs.org --package-version 1.0.18`。此流程只适用于同一发行版。
 
 **验证与回滚**。更新后重启单独启动的网页服务，逐个工作区检查 `business-wiki-oss status`。需要恢复上一次受管更新时，请先阅读[中断恢复与回滚](manual-upgrade.md#interrupted-updates-and-rollback)，确认快照有效再执行 `business-wiki-oss update --rollback`。程序回滚不能代替知识库备份，也不会撤销全局 npm 安装。如果全局 npm 包较新，它仍可能运行自己的内置版本。请同时核对两个入口。
 
@@ -1046,23 +1050,23 @@ business-wiki-oss version
 
 ### 通过 Git 安装与更新
 
-使用已包含编译产物的正式版标签。npm 10.9.2 通过 GitHub 地址直接全局安装时可能报 `ENOTEMPTY`。可以先克隆，将 `git rev-parse HEAD` 的结果与[发布记录](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.17)核对，再离线安装。
+使用已包含编译产物的正式版标签。npm 10.9.2 通过 GitHub 地址直接全局安装时可能报 `ENOTEMPTY`。可以先克隆，将 `git rev-parse HEAD` 的结果与[发布记录](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.18)核对，再离线安装。
 
 ```sh
-git clone --branch v1.0.17 --single-branch https://github.com/xinhaizhixue/business-wiki-oss.git
+git clone --branch v1.0.18 --single-branch https://github.com/xinhaizhixue/business-wiki-oss.git
 cd business-wiki-oss
 git rev-parse HEAD
 npm install -g --install-links=true --ignore-scripts --offline .
 business-wiki-oss version
 ```
 
-`--install-links=true` 会复制安装文件，安装后可移动源码目录。npm 11.21.3 也可以直接运行 `npm install -g --install-links=true --ignore-scripts "git+https://github.com/xinhaizhixue/business-wiki-oss.git#v1.0.17"`。
+`--install-links=true` 会复制安装文件，安装后可移动源码目录。npm 11.21.3 也可以直接运行 `npm install -g --install-links=true --ignore-scripts "git+https://github.com/xinhaizhixue/business-wiki-oss.git#v1.0.18"`。
 
 已注册实例若要从 Git 受管更新，请显式指定远端和版本。
 
 ```sh
 REMOTE=https://github.com/xinhaizhixue/business-wiki-oss.git
-REVISION=v1.0.17
+REVISION=v1.0.18
 business-wiki-oss update --check --remote "$REMOTE" --revision "$REVISION"
 ```
 
