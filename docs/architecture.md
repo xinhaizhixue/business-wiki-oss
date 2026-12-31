@@ -570,9 +570,10 @@ its recorded retry delay expires.
 If one becomes due and a provider is available, the worker can return
 `maintenance-due` before claiming the next items. The pending queue keeps
 the usual wake signal. The next run uses the same review gates and budgets.
-Skipping an idle-only review leaves the regular scan pending. The skipped
-review alone never triggers a handoff. Forced runs and runs without health
-checks continue as usual.
+Single-page recovery has a separate schedule. Completing or skipping it
+leaves the regular scan deadline unchanged. Only a regular scan advances
+that deadline. Skipping an idle-only review alone never triggers a handoff.
+Forced runs and runs without health checks continue as usual.
 
 If an update interrupts an assessment or the first scope batch, the
 worker keeps that window due. A returned first batch records its start

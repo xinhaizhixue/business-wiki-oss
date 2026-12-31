@@ -204,21 +204,21 @@ export class Worker {
     }
     const retrieval = object(this.config.retrieval);
     const indexBatch = Number(retrieval.applicability_backfill_batch ?? 3);
-    const indexedAt = Date.parse(this.store.getState("context-index.last-run") ?? "");
+    let indexedAt = Date.parse(this.store.getState("context-index.last-run") ?? "");
     const interval = Number(retrieval.applicability_backfill_interval_hours ?? 1) * 3_600_000;
-    const indexDue = !Number.isFinite(indexedAt) || Date.now() - indexedAt >= interval;
-    const indexing = runHealth && indexBatch > 0 && canReview();
+    const scanDue = () => !Number.isFinite(indexedAt) || Date.now() - indexedAt >= interval;
+    const indexWindow = runHealth && indexBatch > 0 && Date.now() + 30_000 < maintenanceDeadline;
+    const indexing = indexWindow && canReview();
+    const indexDue = scanDue();
     const newDemand = indexing && (!Number.isFinite(indexedAt) || Date.now() - indexedAt >= 60_000) &&
       hasIndexDemand(this.store, Number.isFinite(indexedAt) ? indexedAt : 0);
     const recovery = indexing && available >= 2 && !indexDue && !newDemand
       ? indexRecovery(this.store, indexedAt, interval) : undefined;
     // Reserve one bounded background batch before ingestion consumes the run.
     // Queries only record demand; no foreground lookup invokes a model.
-    const indexWindow = indexing && Date.now() + 30_000 < maintenanceDeadline;
-    const indexRequested = indexWindow && (indexDue || newDemand || recovery !== undefined);
+    const indexRequested = indexing && (indexDue || newDemand || recovery !== undefined);
     const busy = indexRequested && (this.store.readyWorkCount() > 0 || pendingSpoolCount(this.config) > 0);
-    // An idle-only recovery skipped for ingestion leaves the regular scan
-    // eligible to become due before the next round.
+    // Recovery has its own clock, even when it completes successfully.
     const runIndex = indexRequested && !(recovery?.split && busy);
     if (runIndex) {
       const started = utcNow();
@@ -231,8 +231,10 @@ export class Worker {
           });
           // An interrupted scan or a login failure before extraction leaves
           // the first turn due. A completed batch keeps its normal interval.
-          if (first.reason !== "authorization-required")
+          if (first.reason !== "authorization-required") {
             this.store.setState(recovery ? "context-index.last-recovery" : "context-index.last-run", started);
+            if (!recovery) indexedAt = Date.parse(started);
+          }
           results.context_index = first;
           published ||= Boolean(first.published);
           // A spare page slot is not a spare extraction and review. A
@@ -391,8 +393,8 @@ export class Worker {
     // The usual pending-work signal wakes the next turn with fresh budgets.
     const maintenanceDue = () =>
       waitingAudits.some(kind => healthDue(this.config, this.store, kind)) ||
-      (indexWindow && !runIndex && (Date.now() - indexedAt >= interval ||
-        indexRecovery(this.store, indexedAt, interval)?.split === false));
+      (indexWindow && (scanDue() ||
+        (!runIndex && indexRecovery(this.store, indexedAt, interval)?.split === false)));
     while (!results.timed_out && rounds < roundLimit && Date.now() < deadline) {
       if (rounds && runHealth && !force && this.store.readyWorkCount() && canReview() && maintenanceDue()) {
         results.stop_reason = "maintenance-due";

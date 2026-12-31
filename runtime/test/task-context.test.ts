@@ -1350,6 +1350,43 @@ test("a provider cooldown preserves pending reviews and scan turns until an adap
   assert.equal(backlog(store, "applicability").size, 0);
 });
 
+test("a completed scope recovery leaves the regular scan due after a long ingestion round", async t => {
+  config.worker = { ...(config.worker as Record<string, unknown>), max_events_per_compile: 1,
+    max_ingestion_rounds_per_run: 2, max_run_seconds: 7200 };
+  config.retrieval = { ...config.retrieval, applicability_backfill_interval_hours: 1 };
+  const item = page("waiting");
+  delete item.applicability;
+  publish([item]);
+  deferPage(store, "applicability", store.wikiPage(item.slug)!, "index-unavailable", {}, 60, true);
+  let now = Date.now() + 120_000;
+  t.mock.method(Date, "now", () => now);
+  const last = new Date(now - 30 * 60_000).toISOString();
+  store.setState("context-index.last-run", last);
+  for (const kind of ["semantic", "deep"])
+    store.recordHealth(kind, "healthy", {}, store.getState("current_generation"), new Date(now).toISOString());
+  for (const id of ["first", "next", "third"]) store.importSpooledEvent({ id, event_type: "Stop",
+    cwd: root, payload: { prompt: id }, priority: 10, created_at: "2020-01-01T00:00:00Z" });
+  const runner = new IndexRunner(config);
+  const pipeline = new Pipeline(config, store, runner);
+  pipeline.processItems = async (table, rows) => {
+    store.finishItems(table, rows.map(row => row.id));
+    if (table === "events") now += 31 * 60_000;
+    return { processed: rows.length, published: false };
+  };
+  const worker = new Worker(config, store, pipeline);
+  const result = await worker.runOnce();
+  assert.equal((result.context_index as { indexed: number }).indexed, 1);
+  assert.deepEqual(runner.calls, ["extractor", "skeptic"]);
+  assert.equal(store.getState("context-index.last-run"), last);
+  assert.ok(store.getState("context-index.last-recovery"));
+  assert.equal(result.stop_reason, "maintenance-due");
+  assert.equal(result.pending, 2);
+  await worker.runOnce();
+  assert.notEqual(store.getState("context-index.last-run"), last);
+  assert.equal(store.readyWorkCount(), 0);
+  assert.deepEqual(runner.calls, ["extractor", "skeptic"]);
+});
+
 test("an idle worker isolates one overdue group finding between scans without repeating extraction", async () => {
   const rows = ["a", "b", "untouched"].map(slug => page(slug));
   for (const item of rows) delete item.applicability;
