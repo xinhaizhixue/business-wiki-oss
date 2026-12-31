@@ -110,6 +110,11 @@ function openCircuit(config: BusinessWikiConfig, provider: "traex" | "codex" | "
   return { open: Boolean(retryAt && Date.parse(retryAt) > Date.now()), retryAt, category: String(entry.category ?? "") };
 }
 
+/** Check the same policy as the runner before spending a maintenance turn. */
+export function providersCoolingDown(config: BusinessWikiConfig): boolean {
+  return providers(config).every(provider => openCircuit(config, provider).open);
+}
+
 function circuitDelaySeconds(config: BusinessWikiConfig, category: string, consecutive: number): number {
   const worker = config.worker && typeof config.worker === "object" && !Array.isArray(config.worker) ? config.worker as JsonObject : {};
   if (category === "agent-auth") return Math.max(60, Number(worker.provider_auth_cooldown_seconds ?? 900));

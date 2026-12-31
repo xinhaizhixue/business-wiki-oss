@@ -43855,6 +43855,9 @@ function openCircuit(config, provider) {
   const retryAt = String(entry.retry_at ?? "") || null;
   return { open: Boolean(retryAt && Date.parse(retryAt) > Date.now()), retryAt, category: String(entry.category ?? "") };
 }
+function providersCoolingDown(config) {
+  return providers(config).every((provider) => openCircuit(config, provider).open);
+}
 function circuitDelaySeconds(config, category, consecutive) {
   const worker = config.worker && typeof config.worker === "object" && !Array.isArray(config.worker) ? config.worker : {};
   if (category === "agent-auth") return Math.max(60, Number(worker.provider_auth_cooldown_seconds ?? 900));
@@ -63926,15 +63929,22 @@ function interrupted(rows, now) {
   }
   return first2;
 }
-function indexRecovery(store, indexedAt) {
+var groupRetrySeconds = 120;
+function indexRecovery(store, indexedAt, interval2) {
   const last2 = Date.parse(store.getState("context-index.last-recovery") ?? "") || 0;
   const now = Date.now();
   if (now - Math.max(indexedAt, last2) < 6e5) return;
   const rows = backlog(store, "applicability");
-  const slug = interrupted(rows.values(), now);
+  const failed = interrupted(rows.values(), now);
+  const slug = failed ?? (now - last2 >= interval2 && [...rows.values()].find(
+    (row2) => row2.retryAt && ["needs-evidence", "conflict", "review-not-accepted"].includes(row2.reason) && // Older writers sampled the clock twice. Classify in whole seconds
+    // but always honor the exact stored deadline below.
+    Math.floor((Date.parse(row2.retryAt) - Date.parse(row2.updatedAt)) / 1e3) === groupRetrySeconds && now - Date.parse(row2.retryAt) >= interval2
+  )?.slug);
   if (!slug) return;
   const page = store.wikiPage(slug);
-  if (page && !contextMetadata(page.applicability) && rows.get(slug)?.pageHash === page.content_hash) return slug;
+  if (page && !contextMetadata(page.applicability) && rows.get(slug)?.pageHash === page.content_hash)
+    return { slug, split: !failed };
 }
 function contextIndexDemand(store, since) {
   const scores = /* @__PURE__ */ new Map();
@@ -65269,6 +65279,17 @@ async function reviewSegments(store, runner, page, kind, budget, maxCalls, optio
     group2.push(unit);
   }
   if (group2.length) groups.push(group2);
+  if (matched && Array.isArray(old.summaryBreaks)) {
+    const cuts = new Set(old.summaryBreaks);
+    for (let i = 0; i < groups.length; i++) {
+      const items2 = groups[i];
+      const at = items2.findIndex((unit, j) => j > 0 && cuts.has(unit.key));
+      if (at > 0) {
+        (progress.summaryBreaks ??= []).push(items2[at].key);
+        groups.splice(i + 1, 0, items2.splice(at));
+      }
+    }
+  }
   if (matched && groups.length > 1) {
     const held = old.held;
     const active2 = existing?.reason === "needs-evidence" && !existing.retryAt && !existing.waitingForEvidence;
@@ -65283,7 +65304,7 @@ async function reviewSegments(store, runner, page, kind, budget, maxCalls, optio
     }
   }
   progress.total = groups.length + 1;
-  const plan = groups.map((items2, i) => {
+  const planFor = (items2, i) => {
     const original = encode(items2, "segment", i, { restore: true });
     if (progress.jointFindings) return { original, priorLinked: void 0, linked: void 0 };
     const linked = items2.some((u) => citationsByUnit.get(u.key)?.split) ? encode(items2, "segment", i, { link: true, restore: true }) : void 0;
@@ -65292,7 +65313,8 @@ async function reviewSegments(store, runner, page, kind, budget, maxCalls, optio
     const combined = other.length ? encode(items2, "segment", i, { link: true, other }) : void 0;
     const priorLinked = linked?.fits ? linked : void 0;
     return { original, priorLinked, linked: combined?.fits ? combined : priorLinked };
-  });
+  };
+  let plan = groups.map(planFor);
   if (matched) {
     const ids = /* @__PURE__ */ new Map();
     for (const [i, p] of plan.entries()) {
@@ -65312,6 +65334,15 @@ async function reviewSegments(store, runner, page, kind, budget, maxCalls, optio
         return;
       }
     });
+    const failed = old.segment ? ids.get(old.segment) : void 0;
+    if ((old.summaryFailures ?? 0) >= 2 && failed !== void 0 && groups.length > 1 && failed === progress.passed.length + progress.held.length && failed === reviews.next(plan, false) && groups[failed].length > 1) {
+      const items2 = groups[failed];
+      const right = items2.splice(Math.ceil(items2.length / 2));
+      (progress.summaryBreaks ??= []).push(right[0].key);
+      groups.splice(failed + 1, 0, right);
+      progress.total = groups.length + 1;
+      plan = groups.map(planFor);
+    }
   }
   const revisitFinal = existing?.checkOtherCitations && typeof old?.segment === "string" && old.segment.startsWith("F");
   const keepFinding = () => {
@@ -65865,7 +65896,7 @@ async function indexApplicability(store, options2 = {}) {
             verdict: review.verdict,
             finding: redactText(review.reason).slice(0, 800),
             details: redactText(stableJson([review.unsupported_claims, review.conflicts, review.required_actions])).slice(0, 1500)
-          }, shared ? 120 : 21600);
+          }, shared ? groupRetrySeconds : 21600);
           return false;
         });
         if (!accepted.length) {
@@ -70984,7 +71015,8 @@ var Worker = class {
       } else results.lark_collector = { status: "interval-not-due", last_run: this.store.getState("lark.automatic.last-run") };
     }
     let structural;
-    if (runHealth && Date.now() + 3e4 < maintenanceDeadline) {
+    const canReview = () => !providersCoolingDown(this.config);
+    if (runHealth && Date.now() + 3e4 < maintenanceDeadline && canReview()) {
       try {
         results.knowledge_value = await service("value", 2, () => assessKnowledgeUse(this.store, { runner: this.pipeline.runner }));
       } catch (error) {
@@ -70997,22 +71029,25 @@ var Worker = class {
     const retrieval2 = object15(this.config.retrieval);
     const indexBatch = Number(retrieval2.applicability_backfill_batch ?? 3);
     const indexedAt = Date.parse(this.store.getState("context-index.last-run") ?? "");
-    const indexDue = !Number.isFinite(indexedAt) || Date.now() - indexedAt >= Number(retrieval2.applicability_backfill_interval_hours ?? 1) * 36e5;
-    const newDemand = runHealth && indexBatch > 0 && (!Number.isFinite(indexedAt) || Date.now() - indexedAt >= 6e4) && hasIndexDemand(this.store, Number.isFinite(indexedAt) ? indexedAt : 0);
-    const recovery = runHealth && indexBatch > 0 && available >= 2 && !indexDue && !newDemand ? indexRecovery(this.store, indexedAt) : void 0;
-    if (runHealth && indexBatch > 0 && (indexDue || newDemand || recovery) && Date.now() + 3e4 < maintenanceDeadline) {
+    const interval2 = Number(retrieval2.applicability_backfill_interval_hours ?? 1) * 36e5;
+    const indexDue = !Number.isFinite(indexedAt) || Date.now() - indexedAt >= interval2;
+    const indexing = runHealth && indexBatch > 0 && canReview();
+    const newDemand = indexing && (!Number.isFinite(indexedAt) || Date.now() - indexedAt >= 6e4) && hasIndexDemand(this.store, Number.isFinite(indexedAt) ? indexedAt : 0);
+    const recovery = indexing && available >= 2 && !indexDue && !newDemand ? indexRecovery(this.store, indexedAt, interval2) : void 0;
+    const canIndex = indexing && (indexDue || newDemand || recovery !== void 0) && Date.now() + 3e4 < maintenanceDeadline;
+    const busy = canIndex && (this.store.readyWorkCount() > 0 || pendingSpoolCount(this.config) > 0);
+    if (canIndex && !(recovery?.split && busy)) {
       this.store.setState(recovery ? "context-index.last-recovery" : "context-index.last-run", utcNow());
       try {
-        await service("applicability", 5, async (budget) => {
+        await service("applicability", recovery?.split ? 2 : 5, async (budget) => {
           const runner = this.pipeline.runner;
-          const busy = this.store.readyWorkCount() > 0 || pendingSpoolCount(this.config) > 0;
           const allowance = budget.remaining;
           const first2 = await indexApplicability(this.store, {
             limit: indexBatch,
             busy,
             runner,
             reportFailure: true,
-            ...recovery ? { pages: [recovery] } : {}
+            ...recovery ? { pages: [recovery.slug] } : {}
           });
           results.context_index = first2;
           published ||= Boolean(first2.published);
@@ -71100,7 +71135,7 @@ var Worker = class {
         throwIfUpdateRequested();
       }
       for (const [kind, due] of [["semantic", semanticDue], ["deep", deepDue]]) {
-        if (!structuralHealthy || !due || Date.now() >= maintenanceDeadline) continue;
+        if (!structuralHealthy || !due || Date.now() >= maintenanceDeadline || !canReview()) continue;
         try {
           if (!structural || structural.generation_id !== this.store.getState("current_generation")) structural = this.doctor.structural(true);
           if (structural.status !== "healthy") {

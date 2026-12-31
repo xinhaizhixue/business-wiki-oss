@@ -33,17 +33,30 @@ function interrupted(rows: Iterable<Omit<Progress, "data">>, now: number) {
   return first;
 }
 
-/** One isolated recovery between regular scans. Never wake the general
- * scan early or reset its clock just because a provider came back. */
-export function indexRecovery(store: Store, indexedAt: number): string | undefined {
+// A shared rejection needs an individual decision. This short delay is
+// also how older checkpoints distinguish it from a single-page finding.
+export const groupRetrySeconds = 120;
+
+/** Recover a single page without advancing the ordinary scan. */
+export function indexRecovery(store: Store, indexedAt: number, interval: number) {
   const last = Date.parse(store.getState("context-index.last-recovery") ?? "") || 0;
   const now = Date.now();
   if (now - Math.max(indexedAt, last) < 600_000) return;
   const rows = backlog(store, "applicability");
-  const slug = interrupted(rows.values(), now);
+  const failed = interrupted(rows.values(), now);
+  // Allow one overdue split per scan interval. The oldest technical
+  // failure still has the first opportunity on every recovery turn.
+  const slug = failed ?? (now - last >= interval && [...rows.values()].find(row =>
+    row.retryAt && ["needs-evidence", "conflict", "review-not-accepted"].includes(row.reason) &&
+    // Older writers sampled the clock twice. Classify in whole seconds
+    // but always honor the exact stored deadline below.
+    Math.floor((Date.parse(row.retryAt) - Date.parse(row.updatedAt)) / 1000) === groupRetrySeconds &&
+    now - Date.parse(row.retryAt) >= interval
+  )?.slug);
   if (!slug) return;
   const page = store.wikiPage(slug);
-  if (page && !contextMetadata(page.applicability) && rows.get(slug)?.pageHash === page.content_hash) return slug;
+  if (page && !contextMetadata(page.applicability) && rows.get(slug)?.pageHash === page.content_hash)
+    return { slug, split: !failed };
 }
 
 export function contextIndexDemand(store: Store, since?: number) {

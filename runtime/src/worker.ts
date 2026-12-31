@@ -1,4 +1,5 @@
 import { AgentBudgetExhausted, withAgentBudget } from "./agent-budget.js";
+import { providersCoolingDown } from "./agent.js";
 import { assertLocalInstance } from "./local-instance.js";
 import { existsSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
@@ -180,7 +181,10 @@ export class Worker {
       } else results.lark_collector = { status: "interval-not-due", last_run: this.store.getState("lark.automatic.last-run") };
     }
     let structural: JsonObject | undefined;
-    if (runHealth && Date.now() + 30_000 < maintenanceDeadline) {
+    // A preceding stage can open a provider circuit. Leave the next
+    // scan and its page receipts untouched until an adapter can run.
+    const canReview = () => !providersCoolingDown(this.config);
+    if (runHealth && Date.now() + 30_000 < maintenanceDeadline && canReview()) {
       try {
         results.knowledge_value = await service("value",2,()=>assessKnowledgeUse(this.store, { runner: this.pipeline.runner }));
       } catch (error) {
@@ -193,22 +197,26 @@ export class Worker {
     const retrieval = object(this.config.retrieval);
     const indexBatch = Number(retrieval.applicability_backfill_batch ?? 3);
     const indexedAt = Date.parse(this.store.getState("context-index.last-run") ?? "");
-    const indexDue = !Number.isFinite(indexedAt) || Date.now() - indexedAt >= Number(retrieval.applicability_backfill_interval_hours ?? 1) * 3_600_000;
-    const newDemand = runHealth && indexBatch > 0 && (!Number.isFinite(indexedAt) || Date.now() - indexedAt >= 60_000) &&
+    const interval = Number(retrieval.applicability_backfill_interval_hours ?? 1) * 3_600_000;
+    const indexDue = !Number.isFinite(indexedAt) || Date.now() - indexedAt >= interval;
+    const indexing = runHealth && indexBatch > 0 && canReview();
+    const newDemand = indexing && (!Number.isFinite(indexedAt) || Date.now() - indexedAt >= 60_000) &&
       hasIndexDemand(this.store, Number.isFinite(indexedAt) ? indexedAt : 0);
-    const recovery = runHealth && indexBatch > 0 && available >= 2 && !indexDue && !newDemand
-      ? indexRecovery(this.store, indexedAt) : undefined;
+    const recovery = indexing && available >= 2 && !indexDue && !newDemand
+      ? indexRecovery(this.store, indexedAt, interval) : undefined;
     // Reserve one bounded background batch before ingestion consumes the run.
     // Queries only record demand; no foreground lookup invokes a model.
-    if (runHealth && indexBatch > 0 && (indexDue || newDemand || recovery) && Date.now() + 30_000 < maintenanceDeadline) {
+    const canIndex = indexing && (indexDue || newDemand || recovery !== undefined) &&
+      Date.now() + 30_000 < maintenanceDeadline;
+    const busy = canIndex && (this.store.readyWorkCount() > 0 || pendingSpoolCount(this.config) > 0);
+    if (canIndex && !(recovery?.split && busy)) {
       this.store.setState(recovery ? "context-index.last-recovery" : "context-index.last-run", utcNow());
       try {
-        await service("applicability", 5, async budget => {
+        await service("applicability", recovery?.split ? 2 : 5, async budget => {
           const runner = this.pipeline.runner;
-          const busy = this.store.readyWorkCount() > 0 || pendingSpoolCount(this.config) > 0;
           const allowance = budget.remaining;
           const first = await indexApplicability(this.store, {
-            limit: indexBatch, busy, runner, reportFailure: true, ...(recovery ? { pages: [recovery] } : {}),
+            limit: indexBatch, busy, runner, reportFailure: true, ...(recovery ? { pages: [recovery.slug] } : {}),
           });
           results.context_index = first;
           published ||= Boolean(first.published);
@@ -312,7 +320,7 @@ export class Worker {
         throwIfUpdateRequested();
       }
       for (const [kind,due] of [["semantic",semanticDue],["deep",deepDue]] as const) {
-        if (!structuralHealthy || !due || Date.now() >= maintenanceDeadline) continue;
+        if (!structuralHealthy || !due || Date.now() >= maintenanceDeadline || !canReview()) continue;
         try {
           if (!structural || structural.generation_id !== this.store.getState("current_generation")) structural = this.doctor.structural(true);
           if (structural.status !== "healthy") {
