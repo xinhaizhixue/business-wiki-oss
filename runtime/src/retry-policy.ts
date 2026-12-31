@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import type { BusinessWikiConfig } from "./contracts.js";
+import type { BusinessWikiConfig, QueueRow } from "./contracts.js";
 
 type JsonObject = Record<string, unknown>;
 
@@ -22,6 +22,29 @@ export interface ProviderFailureSummary {
 
 export type QueueSchedule = "quick" | "provider" | "cooldown" | "budget" | "review";
 
+// Only a typed output-limit failure can stamp a batch. Keep the first retry
+// intact so a transient failure can still reuse the validated analysis.
+const providerError = "AgentInvocationFailure: all configured Agent providers failed for role ";
+const outputRetry = "AgentInvocationFailure: output limit exceeded ";
+const retryAlone = outputRetry + "(retry separately). ";
+export function outputRetryHint(rows: QueueRow[]): string {
+  if (rows.length < 2) return retryAlone;
+  const ids = rows.map(row => row.id).sort();
+  const key = createHash("sha256").update(JSON.stringify(ids)).digest("hex");
+  const batch = `${outputRetry}(batch ${key}). `;
+  return rows.every(row => String(row.error ?? "").startsWith(batch)) ? retryAlone : batch;
+}
+
+export function retryIndividually(error: unknown): boolean {
+  const value = String(error ?? "");
+  if (value.startsWith(retryAlone)) return true;
+  // Older queues have no group marker. Only isolate a provider failure
+  // whose reported attempts all reached their output limits.
+  if (!value.startsWith(providerError)) return false;
+  const attempts = providerFailureBreakdown(value);
+  return attempts.length > 0 && attempts.every(item => item.category === "output-limit");
+}
+
 // Existing queues carry the scheduler's reason in error. Match its leading
 // marker only. An arbitrary future timestamp may just be a new scheduled item.
 export const scheduleHintLength = 96;
@@ -35,7 +58,7 @@ export function queueSchedule(status: string, attempts: number, error: unknown):
       hint === "source batch exceeds visual review budget" || hint === "remaining complete event windows require review" ||
       hint === "recovered orphaned processing item" || hint === "new provenance arrived during processing") return;
   if (attempts > 0) return "quick";
-  if (hint.startsWith("AgentInvocationFailure: all configured Agent providers failed for role ")) return "provider";
+  if (hint.startsWith(outputRetry) || hint.startsWith(providerError)) return "provider";
 }
 
 export function scheduledReason(schedule: QueueSchedule, error: unknown): QueueFailureCategory | { key: string; label: string; detail: string } {

@@ -15,7 +15,7 @@ import { Pipeline } from "../src/pipeline.js";
 import { scopeReviewer } from "../src/scope-review.js";
 import { Store } from "../src/store.js";
 import { normalizeAnalysis, normalizeProposal, normalizeReview } from "../src/normalization.js";
-import { providerFailureCategory, queueFailureCategory } from "../src/retry-policy.js";
+import { outputRetryHint, providerFailureCategory, queueFailureCategory, queueSchedule, retryIndividually } from "../src/retry-policy.js";
 import { ValidationError, validateWithSchema } from "../src/validation.js";
 import { runWithEvidenceAliases } from "../src/evidence-aliases.js";
 
@@ -312,6 +312,82 @@ test("automatic lookup skips an unavailable, cooling or reconfigured fallback", 
   });
   assert.deepEqual(calls(), ["preferred", "secondary"]);
 });
+
+test("output retries follow the failed group and recognize earlier unambiguous provider records", () => {
+  const first = [{ id: "first", attempts: 0 }, { id: "second", attempts: 0 }];
+  const marker = outputRetryHint(first);
+  const prior = first.map(row => ({ ...row, error: marker }));
+  assert.equal(retryIndividually(marker), false);
+  assert.equal(retryIndividually(outputRetryHint(prior.reverse())), true);
+  assert.equal(retryIndividually(outputRetryHint([prior[0]!, { ...prior[1]!, id: "other" }])), false);
+  const header = "AgentInvocationFailure: all configured Agent providers failed for role extractor: traex/default: ";
+  const limit = "Maximum output tokens exceeded";
+  assert.equal(retryIndividually(header + limit), true);
+  assert.equal(retryIndividually(header + limit + " | claude/default: timeout"), false);
+  assert.equal(retryIndividually(header + "Agent output validation failed: " + limit), false);
+  assert.equal(retryIndividually("Agent quarantine: " + header + limit), false);
+});
+
+for (const table of ["sources", "events"] as const) {
+  test(`${table} retry a batch once, then isolate repeated output limits without advancing evidence`, async t => {
+    const store = new Store(config, { readOnly: false });
+    store.initialize();
+    const ids: string[] = [];
+    for (let n = 0; n < 3; n++) {
+      if (table === "sources") {
+        ids.push((await addText(config, store, "Synthetic example " + n, "Example", "chat-record")).source_id);
+      } else {
+        const id = "evt-example-" + n;
+        store.importSpooledEvent({ id, event_type: "UserPromptSubmit", cwd: root, session_id: "fixture",
+          payload: { prompt: "Sample " + n }, priority: 1, created_at: "2020-01-01T00:00:00Z" });
+        ids.push(id);
+      }
+    }
+    const claim = () => {
+      const fresh = new Store(config, { readOnly: false });
+      return table === "sources" ? fresh.claimSources(2) : fresh.claimEvents(2);
+    };
+    const first = claim();
+    const affected = first.map(row => row.id);
+    const onlyAffected = () => table === "sources" ? store.claimSourceIds(affected, 2) : store.claimEventIds(affected, 2);
+    assert.equal(first.length, 2);
+    useTraex(binary("batch-limit", `console.error("Maximum output tokens exceeded"); process.exit(1);`), 0);
+    let at = Date.now();
+    t.mock.method(Date, "now", () => at);
+    for (let turn = 0; turn < 2; turn++) {
+      const batch = turn === 0 ? first : claim();
+      assert.deepEqual(batch.map(row => row.id), affected);
+      await assert.rejects(new Pipeline(config, store).processItems(table, batch), (error) => {
+        assert.ok(error instanceof AgentInvocationFailure);
+        assert.equal(error.attempts[0]?.category, "output-limit");
+        at = Date.parse(error.retryAt!) - 1;
+        return true;
+      });
+      assert.equal(onlyAffected().length, 0);
+      at++;
+    }
+    assert.equal(store.queueFailureSummary().actual_failed_batches, 2);
+    assert.equal(store.queueFailureSummary().affected_records, 4);
+    const retry = onlyAffected();
+    assert.deepEqual(retry.map(row => row.id), affected.slice(0, 1));
+    assert.equal(retry[0]?.attempts, 0);
+    assert.equal(queueSchedule("queued", 0, retry[0]?.error), "provider");
+    useTraex(binary("recovered", `const answer=input.includes('analysis.schema.json')?${JSON.stringify(emptyAnalysis)}:
+      input.includes('review.schema.json')?${JSON.stringify(acceptedReview)}:${JSON.stringify(deliberateNoop)};
+      writeFileSync(output,JSON.stringify(answer));`));
+    const done: string[] = [];
+    for (let n = 0; n < ids.length; n++) {
+      const rows = n === 0 ? retry : claim();
+      assert.equal(rows.length, 1);
+      assert.equal((await new Pipeline(config, store).processItems(table, rows)).decision, "noop");
+      done.push(rows[0]!.id);
+    }
+    assert.deepEqual(done.slice(0, 2), affected);
+    assert.deepEqual(done.sort(), ids.sort());
+    assert.equal(store.readyWorkCount(), 0);
+    assert.equal(store.evidenceRecords(ids).length, 3);
+  });
+}
 
 test("fresh replay calls bypass cached responses and retain their operation provenance", async () => {
   useTraex(binary("fresh-replay", `writeFileSync(output,JSON.stringify(${JSON.stringify(proposal())}));`));

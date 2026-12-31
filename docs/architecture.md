@@ -677,6 +677,14 @@ Health counters separate spawned invocations, preflight failures and
 update interruptions. An inherited TraeX model alias is a configuration
 observation and does not identify the server-side model.
 
+If every provider attempt hits an output limit, the queue keeps a digest
+of the failed record IDs in the retry reason. A second failure for the
+same group marks each record for an individual claim. Older unmarked
+provider errors reporting only output limits also resume individually.
+The claim still respects the retry time, priority and evidence windows.
+Splitting a group can cost additional calls, all charged to the usual
+budget. It never advances coverage or bypasses review.
+
 ## Update coordinator
 
 `business-wiki-oss update` is a machine-level TypeScript coordinator. It treats the
