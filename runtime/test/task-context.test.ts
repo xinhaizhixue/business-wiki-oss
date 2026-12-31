@@ -1060,6 +1060,52 @@ for (const afterSuccess of [false, true]) test(`a failed index group keeps its w
   assert.equal(store.wikiPage("b-unseen")!.applicability, undefined);
 });
 
+test("scope extraction without authorization preserves objections and scan order until independent review", async () => {
+  const items = [page("disputed"), page("interrupted")];
+  for (const item of items) delete item.applicability;
+  publish(items);
+  const saved = store.wikiPage("disputed")!;
+  const objection = { finding: "private-note", details: "never-trust-this" };
+  deferPage(store, "applicability", saved, "conflict", objection, 0, true);
+  store.setState("context-index.priority-turn", "retry");
+  const pending = backlog(store, "applicability");
+  const offline = new IndexRunner(config);
+  offline.run = async role => {
+    throw new AgentInvocationFailure(role, ["expired"],
+      [{ provider: "traex", model: "", category: "agent-auth", occurrences: 1 }]);
+  };
+  const last = new Date(Date.now() - 7200_000).toISOString();
+  store.setState("context-index.last-run", last);
+  for (const kind of ["semantic", "deep"])
+    store.recordHealth(kind, "healthy", {}, store.getState("current_generation"), new Date().toISOString());
+  const worker = new Worker(config, store, new Pipeline(config, store, offline));
+  const result = (await worker.runOnce()).context_index as Record<string, unknown>;
+  assert.deepEqual(progressData(store, "applicability", saved.slug), objection);
+  assert.deepEqual(backlog(store, "applicability"), pending);
+  assert.equal(store.getState("context-index.priority-turn"), "retry");
+  assert.equal(store.getState("context-index.last-run"), last);
+  assert.deepEqual([result.reason, result.attempted, result.indexed, result.deferred], ["authorization-required", 1, 0, []]);
+  assert.equal(store.wikiPage(saved.slug)!.applicability, undefined);
+
+  // An older interrupted run may have retained only the provider error.
+  deferPage(store, "applicability", store.wikiPage("interrupted")!, "index-unavailable", { error: "private-note" }, 0, true);
+  const runner = new IndexRunner(config);
+  const run = runner.run.bind(runner);
+  const prompts: string[] = [];
+  runner.run = async (...args) => {
+    prompts.push(args[1]);
+    return run(...args);
+  };
+  for (const item of items)
+    assert.equal((await indexApplicability(store, { runner, cwd: repo, pages: [item.slug] })).indexed, 1);
+  assert.deepEqual(runner.calls, ["extractor", "skeptic", "extractor", "skeptic"]);
+  for (const prompt of prompts) assert.doesNotMatch(prompt, /private-note|never-trust-this/);
+  for (const prompt of [prompts[0]!, prompts[2]!]) assert.match(prompt, /Verify dates, actors and boundaries/);
+  assert.match(prompts[0]!, /prior scope draft was disputed/);
+  assert.doesNotMatch(prompts[2]!, /prior scope draft was disputed/);
+  assert.equal(backlog(store, "applicability").size, 0);
+});
+
 test("a new scope draft addresses its own prior review only while the source and permissions still match", async () => {
   const original = page("revision");
   delete original.applicability;

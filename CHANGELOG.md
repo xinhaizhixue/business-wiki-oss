@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.0.12](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.12)
+
+- When every attempt to extract a scope draft fails at sign-in, the worker keeps the review notes, queue position and due scan intact. It reports the login problem and respects the provider cooldown.
+- For older interrupted checks with no verified link to a draft, the worker asks for a fresh check of dates, actors and boundaries against the original evidence. It keeps the independent review and leaves unverified notes out of the prompt.
+
 ## [1.0.11](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.11)
 
 - A busy worker that skips an optional single-page review now yields after a complete ingestion round when the regular scope scan becomes due. The next run observes the same provider cooldowns, budgets and review rules.
