@@ -38858,7 +38858,7 @@ function readerPage(store, slug) {
 }
 
 // runtime/src/version.ts
-var VERSION = "1.0.7";
+var VERSION = "1.0.8";
 
 // runtime/src/lark-native-provider.ts
 import { spawnSync } from "node:child_process";
@@ -64694,9 +64694,9 @@ var maxText = 1e6;
 function eventPackingLimit(chars) {
   return Math.max(chars, Math.min(maxText, 4 * chars));
 }
-function shareEventPassages(texts) {
+function shareEventPassages(texts, allowSingle = false) {
   const size2 = texts.reduce((n, text5) => n + text5.length, 0);
-  if (texts.length < 2 || size2 < 4096 || size2 > maxText) return;
+  if (!allowSingle && texts.length < 2 || size2 < 4096 || size2 > maxText) return;
   const occurrences = /* @__PURE__ */ new Map();
   const rows = texts.map((text5) => {
     const pieces = [];
@@ -66453,9 +66453,10 @@ function aliasCompilerPrompt(prompt3) {
   if (start < 0 || end < start) throw new Error("missing compiler workspace packet");
   const aliases2 = aliasEvidencePacket(JSON.parse(prompt3.slice(start + startTag.length, end)));
   const packet = aliases2.packet;
-  if ((packet.audit_kind === "semantic" || packet.audit_kind === "deep") && Array.isArray(packet.evidence)) {
+  const compiling = Array.isArray(packet.evidence_batch);
+  if ((compiling || packet.audit_kind === "semantic" || packet.audit_kind === "deep") && Array.isArray(packet.evidence)) {
     const events = packet.evidence.filter((record) => record?.evidence_type === "event" && typeof record.text === "string");
-    const shared = shareEventPassages(events.map((record) => record.text));
+    const shared = shareEventPassages(events.map((record) => record.text), compiling);
     if (shared) {
       packet.shared_event_text = shared.table;
       for (const record of events) record.text = shared.text(record.text);

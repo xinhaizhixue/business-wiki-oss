@@ -110,9 +110,12 @@ export function aliasCompilerPrompt(prompt: string): { prompt: string; restore: 
   const aliases = aliasEvidencePacket(JSON.parse(prompt.slice(start + startTag.length, end)) as ObjectValue);
   // Bind the original lengths and citation aliases before sharing any text.
   const packet = aliases.packet;
-  if ((packet.audit_kind === "semantic" || packet.audit_kind === "deep") && Array.isArray(packet.evidence)) {
+  // A single compilation window can repeat a long passage in several
+  // fields. Share it after claiming the window, keeping audit plans stable.
+  const compiling = Array.isArray(packet.evidence_batch);
+  if ((compiling || packet.audit_kind === "semantic" || packet.audit_kind === "deep") && Array.isArray(packet.evidence)) {
     const events = packet.evidence.filter(record => record?.evidence_type === "event" && typeof record.text === "string");
-    const shared = shareEventPassages(events.map(record => record.text));
+    const shared = shareEventPassages(events.map(record => record.text), compiling);
     if (shared) {
       packet.shared_event_text = shared.table;
       for (const record of events) record.text = shared.text(record.text);

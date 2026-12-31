@@ -8,9 +8,9 @@ export function eventPackingLimit(chars: number) {
 /** Share literal spans in an outgoing packet only. Split at common JSON
  * boundaries as a hint, never parse or reserialize the stored text. This
  * also works on partial windows and preserves escapes and numeric tokens. */
-export function shareEventPassages(texts: string[]) {
+export function shareEventPassages(texts: string[], allowSingle = false) {
   const size = texts.reduce((n, text) => n + text.length, 0);
-  if (texts.length < 2 || size < 4096 || size > maxText) return;
+  if ((!allowSingle && texts.length < 2) || size < 4096 || size > maxText) return;
   const occurrences = new Map<string, { count: number; previous: string | undefined }>();
   const rows = texts.map(text => {
     // Nested event JSON can itself contain escaped field separators.

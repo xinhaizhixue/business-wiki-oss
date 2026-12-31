@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.0.8](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.8)
+
+- Event compilation can send long repeated passages once in each analysis, proposal and review request, even when the batch contains a single event. Each occurrence keeps its position in the original evidence. Batch limits and independent review stay in effect.
+
 ## [1.0.7](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.7)
 
 - After a failed review recovers, the indexer can resume a scope draft with unread segments on its next continuation turn. Retry delays, reserved turns for older work and independent final review are unchanged.
