@@ -43443,6 +43443,23 @@ function agentEnvironmentCachePolicy(config, adapter) {
 
 // runtime/src/retry-policy.ts
 import { createHash as createHash3 } from "node:crypto";
+var providerError = "AgentInvocationFailure: all configured Agent providers failed for role ";
+var outputRetry = "AgentInvocationFailure: output limit exceeded ";
+var retryAlone = outputRetry + "(retry separately). ";
+function outputRetryHint(rows) {
+  if (rows.length < 2) return retryAlone;
+  const ids = rows.map((row2) => row2.id).sort();
+  const key2 = createHash3("sha256").update(JSON.stringify(ids)).digest("hex");
+  const batch = `${outputRetry}(batch ${key2}). `;
+  return rows.every((row2) => String(row2.error ?? "").startsWith(batch)) ? retryAlone : batch;
+}
+function retryIndividually(error) {
+  const value = String(error ?? "");
+  if (value.startsWith(retryAlone)) return true;
+  if (!value.startsWith(providerError)) return false;
+  const attempts = providerFailureBreakdown(value);
+  return attempts.length > 0 && attempts.every((item) => item.category === "output-limit");
+}
 var scheduleHintLength = 96;
 function queueSchedule(status, attempts, error) {
   if (status === "quarantined") return "review";
@@ -43452,7 +43469,7 @@ function queueSchedule(status, attempts, error) {
   if (/^Background work deferred by (requests|deadline) budget$/.test(hint)) return "budget";
   if (hint === "preempted by higher-priority Business Wiki update" || hint === "source batch exceeds visual review budget" || hint === "remaining complete event windows require review" || hint === "recovered orphaned processing item" || hint === "new provenance arrived during processing") return;
   if (attempts > 0) return "quick";
-  if (hint.startsWith("AgentInvocationFailure: all configured Agent providers failed for role ")) return "provider";
+  if (hint.startsWith(outputRetry) || hint.startsWith(providerError)) return "provider";
 }
 function scheduledReason(schedule, error) {
   if (schedule === "budget") {
@@ -47224,9 +47241,11 @@ var Store = class _Store {
       let chars = 0;
       for (const row2 of candidates3) {
         const cost = Math.min(windowChars, text3(table2 === "sources" ? row2.extracted_text : row2.payload_json).length);
-        if (rows.length && chars + cost > budget) break;
+        const separate = retryIndividually(row2.error);
+        if (rows.length && (separate || chars + cost > budget)) break;
         rows.push(row2);
         chars += cost;
+        if (separate) break;
       }
       if (rows.length > 0) {
         const placeholders = rows.map(() => "?").join(",");
@@ -66932,14 +66951,15 @@ var Pipeline = class {
         this.store.recordQueueFailure(table2, rows, errorText, error instanceof AgentInvocationFailure ? error.attempts : void 0);
       } catch {
       }
+      const retryText = error instanceof AgentInvocationFailure && error.attempts.length > 0 && error.attempts.every((item) => item.category === "output-limit") ? outputRetryHint(rows) + error.message : errorText;
       if (error instanceof AgentInvocationFailure && error.retryAt) {
-        this.store.deferClaimedItems(table2, ids, error.retryAt, errorText);
+        this.store.deferClaimedItems(table2, ids, error.retryAt, retryText);
         throw error;
       }
       this.store.failItems(
         table2,
         rows,
-        errorText,
+        retryText,
         Number(worker.max_attempts ?? 5),
         Number(worker.base_retry_seconds ?? 60),
         automaticRecheckDelaySeconds(this.config, errorText)

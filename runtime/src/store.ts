@@ -28,6 +28,7 @@ import {
   providerFailureBreakdown, type ProviderFailureSummary,
   queueFailureCategory,
   queueSchedule,
+  retryIndividually,
   scheduleHintLength,
   recoverableAfterAgentSuccess,
 } from "./retry-policy.js";
@@ -770,8 +771,10 @@ export class Store {
       const rows: Row[] = []; let chars = 0;
       for (const row of candidates) {
         const cost = Math.min(windowChars, text(table === "sources" ? row.extracted_text : row.payload_json).length);
-        if (rows.length && chars + cost > budget) break;
+        const separate = retryIndividually(row.error);
+        if (rows.length && (separate || chars + cost > budget)) break;
         rows.push(row); chars += cost;
+        if (separate) break;
       }
       if (rows.length > 0) {
         const placeholders = rows.map(() => "?").join(",");

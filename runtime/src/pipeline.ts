@@ -25,7 +25,7 @@ import { contextActionHints, evidenceContextSubjects } from "./context-identity.
 import { learningFocus } from "./learning.js";
 import { Publisher } from "./publisher.js";
 import { formatContext, search } from "./retrieval.js";
-import { automaticRecheckDelaySeconds } from "./retry-policy.js";
+import { automaticRecheckDelaySeconds, outputRetryHint } from "./retry-policy.js";
 import { authorizeSource, plaintextDeclaration } from "./storage-policy.js";
 import { Store } from "./store.js";
 import { finishSourceWindow, prepareSourceWindow, type SourceWindow } from "./source-coverage.js";
@@ -326,14 +326,17 @@ export class Pipeline {
       } catch {
         // Failure telemetry must never replace the original queue outcome.
       }
+      const retryText = error instanceof AgentInvocationFailure && error.attempts.length > 0 &&
+        error.attempts.every(item => item.category === "output-limit")
+        ? outputRetryHint(rows) + error.message : errorText;
       if (error instanceof AgentInvocationFailure && error.retryAt) {
-        this.store.deferClaimedItems(table, ids, error.retryAt, errorText);
+        this.store.deferClaimedItems(table, ids, error.retryAt, retryText);
         throw error;
       }
       this.store.failItems(
         table,
         rows,
-        errorText,
+        retryText,
         Number(worker.max_attempts ?? 5),
         Number(worker.base_retry_seconds ?? 60),
         automaticRecheckDelaySeconds(this.config, errorText),
