@@ -24,7 +24,7 @@ import { buildPackage, previewPackage, readPackage } from "../src/exchange.js";
 import { generateFederationKeys, openEnvelope, publishDirectory, pullDirectory } from "../src/federation.js";
 import { runConnector } from "../src/connectors.js";
 import { applyPhysicalStoragePlan, ensureSourceMaterialized, physicalStoragePlan } from "../src/physical-storage.js";
-import { ensureSemanticIndex, semanticCandidateWindow } from "../src/semantic.js";
+import { ensureSemanticIndex, pageRankingLimit, semanticCandidateWindow } from "../src/semantic.js";
 import { initializeWorkspace, migrateLegacyTraexModelPins } from "../src/bootstrap.js";
 import { installInstance, uninstallInstance } from "../src/installer.js";
 import {
@@ -270,6 +270,12 @@ test("semantic candidate window stays bounded independently of corpus size", () 
   assert.equal(semanticCandidateWindow(100_000, 10), 2_000);
   assert.equal(semanticCandidateWindow(5, 30), 600);
   assert.equal(semanticCandidateWindow(100_000, 10_000), 2_000);
+  assert.equal(pageRankingLimit(undefined, 1), 12);
+  assert.equal(pageRankingLimit(800, 30), 30);
+  for (const configured of [20, 85, 500]) {
+    const rerank = pageRankingLimit(configured, 1);
+    assert.equal(semanticCandidateWindow(configured, rerank), semanticCandidateWindow(configured, 1));
+  }
 });
 
 test("global npm installation does not invoke a build lifecycle", () => {

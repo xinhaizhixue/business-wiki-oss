@@ -252,10 +252,19 @@ export interface SemanticCandidate {
   cosine: number;
 }
 
+const candidatesPerResult = 20;
+
 export function semanticCandidateWindow(configured: unknown, resultLimit: number): number {
   const value = Number(configured ?? 800);
   const requested = Number.isFinite(value) ? Math.max(1, Math.trunc(value)) : 800;
-  return Math.min(2_000, Math.max(Math.max(1, Math.trunc(resultLimit)) * 20, requested));
+  return Math.min(2_000, Math.max(Math.max(1, Math.trunc(resultLimit)) * candidatesPerResult, requested));
+}
+
+// Give a short answer the same ranking pool as the default brief without
+// expanding the configured index scan or narrowing a larger request.
+export function pageRankingLimit(configured: unknown, limit: number): number {
+  const available = Math.floor(semanticCandidateWindow(configured, limit) / candidatesPerResult);
+  return Math.max(limit, Math.min(12, available));
 }
 
 function semanticFtsQuery(terms: string[]): string {

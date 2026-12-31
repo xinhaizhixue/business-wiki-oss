@@ -70,6 +70,13 @@ function numberValue(value: unknown): number {
   return typeof value === "number" ? value : Number(value ?? 0);
 }
 
+// Queue deadlines use either whole seconds (+00:00) or milliseconds (.sssZ).
+// Use the latter as the indexed upper bound so a retry due this second is
+// eligible at its exact deadline, including on the last wake before a pause.
+export function queueCutoff(at = Date.now()): string {
+  return new Date(at).toISOString();
+}
+
 export class Store {
   readonly config: BusinessWikiConfig;
   readonly path: string;
@@ -707,13 +714,14 @@ export class Store {
   readyWorkCount(): number {
     const database = this.connect();
     try {
+      const now = queueCutoff();
       const row = database
         .prepare(
           `SELECT
              (SELECT COUNT(*) FROM sources WHERE status IN ('queued','processing') AND available_at <= ?) +
              (SELECT COUNT(*) FROM events WHERE status IN ('queued','processing') AND available_at <= ?) count`,
         )
-        .get(utcNow(), utcNow()) as Row;
+        .get(now, now) as Row;
       return numberValue(row.count);
     } finally {
       this.release(database);
@@ -744,7 +752,7 @@ export class Store {
     try {
       database.exec("BEGIN IMMEDIATE");
       const order = table === "sources" ? `${expedite ? "(kind='correction') DESC," : ""}${preferredIds.length ? "CASE WHEN id IN (SELECT value FROM json_each(?)) THEN 0 ELSE 1 END," : ""} created_at ASC,id` : "priority DESC, created_at ASC,id";
-      const now = utcNow();
+      const now = queueCutoff();
       // An earlier cutoff can only narrow eligibility. Select and claim under
       // one lock so a fresh retry cannot inherit another source's wait time.
       const cutoff = availableBy && availableBy < now ? availableBy : now;
@@ -1173,7 +1181,7 @@ export class Store {
       for (const table of ["sources", "events"] as const) {
         const due = database
           .prepare(`SELECT id FROM ${table} WHERE status='quarantined' AND available_at <= ? ORDER BY available_at,created_at LIMIT ?`)
-          .all(utcNow(), Math.max(1, Math.floor(limitPerTable))) as Row[];
+          .all(queueCutoff(), Math.max(1, Math.floor(limitPerTable))) as Row[];
         if (due.length === 0) continue;
         const placeholders = due.map(() => "?").join(",");
         changed += Number(
@@ -1335,7 +1343,7 @@ export class Store {
              COALESCE(MAX(priority),0) priority
            FROM events WHERE status='queued' AND available_at <= ?`,
         )
-        .get(utcNow()) as Row;
+        .get(queueCutoff()) as Row;
       return {
         count: numberValue(row.count),
         bytes: numberValue(row.bytes),

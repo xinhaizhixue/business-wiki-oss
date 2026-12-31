@@ -11,7 +11,7 @@ import type {
 } from "./contracts.js";
 import { compareEvidence } from "./claim-support.js";
 import { Store } from "./store.js";
-import { cosine, createEmbedder, mmrSelect, pageCandidates, planQuery } from "./semantic.js";
+import { cosine, createEmbedder, mmrSelect, pageCandidates, pageRankingLimit, planQuery } from "./semantic.js";
 import { matchesPageFilters, pageFilterSql, versionMatches } from "./retrieval-filter.js";
 import { filteredEvidenceSql, PAGE_FRESHNESS_SQL, verifiedForUse } from "./page-evidence.js";
 import { subjectContains } from "./context-identity.js";
@@ -237,7 +237,8 @@ function readSearch(store: Store, query: string, options: SearchOptions): Search
   const literal = wholeTitle(query);
   try {
     const filter = pageFilterSql(database, store.config, filters, project, includeEphemeral, store.asOf);
-    const { ranks, semantic } = pageCandidates(store, database, plan, limit, ftsQuery(query, plan.lexical_terms), filter);
+    const rankingLimit = pageRankingLimit(store.config.retrieval?.semantic_candidate_limit, limit);
+    const { ranks, semantic } = pageCandidates(store, database, plan, rankingLimit, ftsQuery(query, plan.lexical_terms), filter);
     const ranked = new Set(ranks.map(row => row.slug));
     for (const slug of namedPages(database, literal, filter)) {
       if (!ranked.has(slug)) ranks.push({ slug, rank: 0 });
@@ -347,7 +348,7 @@ function readSearch(store: Store, query: string, options: SearchOptions): Search
         }
         frontier = next;
       }
-      const selectedGraph = [...graphScores].sort((a, b) => b[1].score - a[1].score).slice(0, limit * 3);
+      const selectedGraph = [...graphScores].sort((a, b) => b[1].score - a[1].score).slice(0, rankingLimit * 3);
       const graphPages = store.pageRecordsBySlugs(selectedGraph.map(([slug]) => slug));
       for (const [slug, signal] of selectedGraph) {
         const page = graphPages.get(slug);
@@ -502,7 +503,9 @@ function readSearch(store: Store, query: string, options: SearchOptions): Search
   for (const page of pages) {
     const vector = embed(`${page.title}\n${page.summary}\n${page.body.slice(0, 12_000)}`);
     vectors.set(page.slug, vector);
-    scores.set(page.slug, page.score + cosine(queryVector, vector) * 2);
+    // Give usable evidence a small edge over near ties after corrections.
+    // A stronger match or an explicit name can still surface a warning.
+    scores.set(page.slug, page.score + cosine(queryVector, vector) * 2 + Number(verifiedForUse(page)));
   }
   // A title can itself contain another subject's alias. Keep a unique
   // reference reachable after the leading answer, with its review intact.

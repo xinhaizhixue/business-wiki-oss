@@ -97,6 +97,15 @@ question → query plan → FTS + dense vectors + graph → rerank/MMR → bound
               real-usage evaluation candidates
 ```
 
+With the default scan budget, searches returning one to twelve pages
+rank the same pool of lexical, semantic and graph candidates. This gives
+claims outside the first few full-text hits a chance to score. Smaller
+configured scan windows still cap the pool. The result limit applies to
+the final selection and larger requests keep their existing coverage.
+After corrections, verified pages that pass freshness and review checks
+get one additional point in the final selection. Explicit title priority,
+dispute warnings and required task context remain independent.
+
 `query_log` records the selected page/source identities, filters, mode,
 latency and context size. It does not certify an answer. Explicit feedback and
 possible conversation corrections are stored in `query_feedback`, distinguished
@@ -524,6 +533,11 @@ the worker checks the configured providers again. If all are cooling down,
 the next turn stays due and existing page receipts remain intact. The
 worker still performs local structural checks. An available alternative
 remains eligible under automatic selection.
+
+If an event classification or ingestion batch waits for a provider
+without making a request, its worker receipt records a deferral with
+reason `provider-cooldown`. The queue keeps its retry time and attempt
+budget. A failed request that opens the circuit still counts as a failure.
 
 Between ingestion rounds the worker rechecks page audits and scope
 maintenance that were still waiting at the initial scheduling decision.

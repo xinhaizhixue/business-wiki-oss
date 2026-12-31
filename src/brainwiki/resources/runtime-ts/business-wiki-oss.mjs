@@ -40264,10 +40264,15 @@ function planQuery(store, query, mode = "auto", filters2 = {}) {
   }
   return plan;
 }
+var candidatesPerResult = 20;
 function semanticCandidateWindow(configured, resultLimit) {
   const value = Number(configured ?? 800);
   const requested = Number.isFinite(value) ? Math.max(1, Math.trunc(value)) : 800;
-  return Math.min(2e3, Math.max(Math.max(1, Math.trunc(resultLimit)) * 20, requested));
+  return Math.min(2e3, Math.max(Math.max(1, Math.trunc(resultLimit)) * candidatesPerResult, requested));
+}
+function pageRankingLimit(configured, limit) {
+  const available = Math.floor(semanticCandidateWindow(configured, limit) / candidatesPerResult);
+  return Math.max(limit, Math.min(12, available));
 }
 function semanticFtsQuery(terms) {
   const tokens = terms.filter(Boolean).slice(0, 64);
@@ -40966,7 +40971,8 @@ function readSearch(store, query, options2) {
   const literal = wholeTitle(query);
   try {
     const filter2 = pageFilterSql(database2, store.config, filters2, project, includeEphemeral, store.asOf);
-    const { ranks, semantic } = pageCandidates(store, database2, plan, limit, ftsQuery(query, plan.lexical_terms), filter2);
+    const rankingLimit = pageRankingLimit(store.config.retrieval?.semantic_candidate_limit, limit);
+    const { ranks, semantic } = pageCandidates(store, database2, plan, rankingLimit, ftsQuery(query, plan.lexical_terms), filter2);
     const ranked = new Set(ranks.map((row2) => row2.slug));
     for (const slug of namedPages(database2, literal, filter2)) {
       if (!ranked.has(slug)) ranks.push({ slug, rank: 0 });
@@ -41050,7 +41056,7 @@ function readSearch(store, query, options2) {
         }
         frontier = next;
       }
-      const selectedGraph = [...graphScores].sort((a, b) => b[1].score - a[1].score).slice(0, limit * 3);
+      const selectedGraph = [...graphScores].sort((a, b) => b[1].score - a[1].score).slice(0, rankingLimit * 3);
       const graphPages = store.pageRecordsBySlugs(selectedGraph.map(([slug]) => slug));
       for (const [slug, signal] of selectedGraph) {
         const page = graphPages.get(slug);
@@ -41196,7 +41202,7 @@ function readSearch(store, query, options2) {
 ${page.summary}
 ${page.body.slice(0, 12e3)}`);
     vectors.set(page.slug, vector);
-    scores.set(page.slug, page.score + cosine(queryVector, vector) * 2);
+    scores.set(page.slug, page.score + cosine(queryVector, vector) * 2 + Number(verifiedForUse(page)));
   }
   const selectedPages = mmrSelect(pages, vectors, scores, limit, plan.diversity, 4, priority, titles === 1 ? reference2 : void 0);
   const compare = mode === "related" || mode === "global" || /关系|关联|共同|共性|反例|冲突|对比|异同|排查顺序|综合|\b(compare|related|contrast|conflict|cases|relationship|counterexample|common pattern)\b/i.test(query);
@@ -46554,6 +46560,9 @@ function text3(value) {
 function numberValue2(value) {
   return typeof value === "number" ? value : Number(value ?? 0);
 }
+function queueCutoff(at = Date.now()) {
+  return new Date(at).toISOString();
+}
 var Store = class _Store {
   config;
   path;
@@ -47115,11 +47124,12 @@ var Store = class _Store {
   readyWorkCount() {
     const database2 = this.connect();
     try {
+      const now = queueCutoff();
       const row2 = database2.prepare(
         `SELECT
              (SELECT COUNT(*) FROM sources WHERE status IN ('queued','processing') AND available_at <= ?) +
              (SELECT COUNT(*) FROM events WHERE status IN ('queued','processing') AND available_at <= ?) count`
-      ).get(utcNow(), utcNow());
+      ).get(now, now);
       return numberValue2(row2.count);
     } finally {
       this.release(database2);
@@ -47145,7 +47155,7 @@ var Store = class _Store {
     try {
       database2.exec("BEGIN IMMEDIATE");
       const order = table2 === "sources" ? `${expedite ? "(kind='correction') DESC," : ""}${preferredIds.length ? "CASE WHEN id IN (SELECT value FROM json_each(?)) THEN 0 ELSE 1 END," : ""} created_at ASC,id` : "priority DESC, created_at ASC,id";
-      const now = utcNow();
+      const now = queueCutoff();
       const cutoff2 = availableBy && availableBy < now ? availableBy : now;
       const candidates3 = database2.prepare(
         `SELECT * FROM ${table2}
@@ -47500,7 +47510,7 @@ var Store = class _Store {
     try {
       let changed2 = 0;
       for (const table2 of ["sources", "events"]) {
-        const due = database2.prepare(`SELECT id FROM ${table2} WHERE status='quarantined' AND available_at <= ? ORDER BY available_at,created_at LIMIT ?`).all(utcNow(), Math.max(1, Math.floor(limitPerTable)));
+        const due = database2.prepare(`SELECT id FROM ${table2} WHERE status='quarantined' AND available_at <= ? ORDER BY available_at,created_at LIMIT ?`).all(queueCutoff(), Math.max(1, Math.floor(limitPerTable)));
         if (due.length === 0) continue;
         const placeholders = due.map(() => "?").join(",");
         changed2 += Number(
@@ -47641,7 +47651,7 @@ var Store = class _Store {
              COALESCE(MIN(created_at),'') oldest, COALESCE(MAX(created_at),'') newest,
              COALESCE(MAX(priority),0) priority
            FROM events WHERE status='queued' AND available_at <= ?`
-      ).get(utcNow());
+      ).get(queueCutoff());
       return {
         count: numberValue2(row2.count),
         bytes: numberValue2(row2.bytes),
@@ -70552,7 +70562,7 @@ async function compileReviewedEvents(store, options2 = {}) {
   try {
     ids = db.prepare(`SELECT e.id FROM events e JOIN event_triage_decisions d ON d.event_id=e.id
     WHERE e.status='queued' AND e.available_at<=? AND d.disposition='compile' AND d.payload_sha256=business_wiki_sha256(e.payload_json)
-    ORDER BY e.priority DESC,e.created_at,e.id LIMIT ?`).all(utcNow(), limit).map((row2) => row2.id);
+    ORDER BY e.priority DESC,e.created_at,e.id LIMIT ?`).all(queueCutoff(), limit).map((row2) => row2.id);
   } finally {
     db.close();
   }
@@ -70916,6 +70926,11 @@ function refreshClaimFreshness(config, store) {
 // runtime/src/worker.ts
 var INGESTION_RESERVE_SECONDS = 1200;
 var INGESTION_RESERVE_CALLS = 8;
+function deferralReason(error) {
+  if (error instanceof AgentBudgetExhausted) return error.reason;
+  if (error instanceof AgentProvidersCoolingDown) return "provider-cooldown";
+  return void 0;
+}
 function object15(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
 }
@@ -71175,7 +71190,7 @@ var Worker = class {
         const start = Date.now();
         const slice2 = ingestionReserve * 1e3;
         await withAgentBudget(start + slice2, reservedCalls, async (scope) => {
-          await processSources(isoTimestamp(start - slice2));
+          await processSources(queueCutoff(start - slice2));
           calls.early_sources = scope.calls;
         });
         maintenanceDeadline += Math.min(slice2, Math.max(0, Date.now() - start));
@@ -71217,7 +71232,8 @@ var Worker = class {
         results.event_triage = await service("triage", 3, () => triageQueuedEvents(this.store, { run: true, apply: true, limit, runner: this.pipeline.runner }));
       } catch (error) {
         if (isUpdatePreempted(error)) throw error;
-        results.event_triage = error instanceof AgentBudgetExhausted ? { deferred: true, reason: error.reason } : { error: redactText(error instanceof Error ? error.message : String(error)).slice(0, 1e3) };
+        const reason = deferralReason(error);
+        results.event_triage = reason ? { deferred: true, reason } : { error: redactText(error instanceof Error ? error.message : String(error)).slice(0, 1e3) };
       }
     }
     if (Date.now() >= deadline) {
@@ -71362,7 +71378,8 @@ var Worker = class {
       return await this.pipeline.processItems(table2, rows);
     } catch (error) {
       if (isUpdatePreempted(error)) throw error;
-      if (error instanceof AgentBudgetExhausted) return { processed: 0, deferred: rows.length, published: false, reason: error.reason };
+      const reason = deferralReason(error);
+      if (reason) return { processed: 0, deferred: rows.length, published: false, reason };
       return {
         processed: rows.length,
         published: false,
@@ -71405,6 +71422,7 @@ var codes = /* @__PURE__ */ new Set([
   "max_run_seconds",
   "deadline",
   "requests",
+  "provider-cooldown",
   "diagnosis",
   "review",
   "adjudication",
