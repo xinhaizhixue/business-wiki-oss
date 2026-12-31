@@ -519,6 +519,12 @@ Each scan interval permits at most one such turn with up to two requests.
 Due technical failures take priority. This work leaves the normal scan
 cursor, demand rotation and ingestion reserve intact.
 
+Before starting an outcome assessment, scope scan, recovery or page audit,
+the worker checks the configured providers again. If all are cooling down,
+the next turn stays due and existing page receipts remain intact. The
+worker still performs local structural checks. An available alternative
+remains eligible under automatic selection.
+
 An older key must match the SHA-256 of the original encoded input and
 evidence stamp. For incomplete catalogs, recovery can also reconstruct the
 previous 32 smaller totals while keeping every other field identical and

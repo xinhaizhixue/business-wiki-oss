@@ -43855,6 +43855,9 @@ function openCircuit(config, provider) {
   const retryAt = String(entry.retry_at ?? "") || null;
   return { open: Boolean(retryAt && Date.parse(retryAt) > Date.now()), retryAt, category: String(entry.category ?? "") };
 }
+function providersCoolingDown(config) {
+  return providers(config).every((provider) => openCircuit(config, provider).open);
+}
 function circuitDelaySeconds(config, category, consecutive) {
   const worker = config.worker && typeof config.worker === "object" && !Array.isArray(config.worker) ? config.worker : {};
   if (category === "agent-auth") return Math.max(60, Number(worker.provider_auth_cooldown_seconds ?? 900));
@@ -71012,7 +71015,8 @@ var Worker = class {
       } else results.lark_collector = { status: "interval-not-due", last_run: this.store.getState("lark.automatic.last-run") };
     }
     let structural;
-    if (runHealth && Date.now() + 3e4 < maintenanceDeadline) {
+    const canReview = () => !providersCoolingDown(this.config);
+    if (runHealth && Date.now() + 3e4 < maintenanceDeadline && canReview()) {
       try {
         results.knowledge_value = await service("value", 2, () => assessKnowledgeUse(this.store, { runner: this.pipeline.runner }));
       } catch (error) {
@@ -71027,9 +71031,10 @@ var Worker = class {
     const indexedAt = Date.parse(this.store.getState("context-index.last-run") ?? "");
     const interval2 = Number(retrieval2.applicability_backfill_interval_hours ?? 1) * 36e5;
     const indexDue = !Number.isFinite(indexedAt) || Date.now() - indexedAt >= interval2;
-    const newDemand = runHealth && indexBatch > 0 && (!Number.isFinite(indexedAt) || Date.now() - indexedAt >= 6e4) && hasIndexDemand(this.store, Number.isFinite(indexedAt) ? indexedAt : 0);
-    const recovery = runHealth && indexBatch > 0 && available >= 2 && !indexDue && !newDemand ? indexRecovery(this.store, indexedAt, interval2) : void 0;
-    const canIndex = runHealth && indexBatch > 0 && (indexDue || newDemand || recovery !== void 0) && Date.now() + 3e4 < maintenanceDeadline;
+    const indexing = runHealth && indexBatch > 0 && canReview();
+    const newDemand = indexing && (!Number.isFinite(indexedAt) || Date.now() - indexedAt >= 6e4) && hasIndexDemand(this.store, Number.isFinite(indexedAt) ? indexedAt : 0);
+    const recovery = indexing && available >= 2 && !indexDue && !newDemand ? indexRecovery(this.store, indexedAt, interval2) : void 0;
+    const canIndex = indexing && (indexDue || newDemand || recovery !== void 0) && Date.now() + 3e4 < maintenanceDeadline;
     const busy = canIndex && (this.store.readyWorkCount() > 0 || pendingSpoolCount(this.config) > 0);
     if (canIndex && !(recovery?.split && busy)) {
       this.store.setState(recovery ? "context-index.last-recovery" : "context-index.last-run", utcNow());
@@ -71130,7 +71135,7 @@ var Worker = class {
         throwIfUpdateRequested();
       }
       for (const [kind, due] of [["semantic", semanticDue], ["deep", deepDue]]) {
-        if (!structuralHealthy || !due || Date.now() >= maintenanceDeadline) continue;
+        if (!structuralHealthy || !due || Date.now() >= maintenanceDeadline || !canReview()) continue;
         try {
           if (!structural || structural.generation_id !== this.store.getState("current_generation")) structural = this.doctor.structural(true);
           if (structural.status !== "healthy") {

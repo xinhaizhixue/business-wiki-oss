@@ -1264,6 +1264,46 @@ test("expired index failures resume between scans without advancing the cursor o
   assert.equal(backlog(store, "applicability").get("cooling")?.attempts, 1);
 });
 
+test("a provider cooldown preserves pending reviews and scan turns until an adapter can run", async () => {
+  const item = page("waiting");
+  delete item.applicability;
+  publish([item]);
+  config.agent = { provider: "traex" };
+  const circuit = join(config._brain_home, "state", "provider-circuits.json");
+  const cooling = { category: "agent-auth", retry_at: new Date(Date.now() + 900_000).toISOString() };
+  writeFileSync(circuit, JSON.stringify({ traex: cooling }));
+  const saved = store.wikiPage(item.slug)!;
+  deferPage(store, "applicability", saved, "index-unavailable", { finding: "retry later" }, 1, true);
+  const db = store.connect();
+  try { db.exec("UPDATE maintenance_progress SET retry_at='2020-01-01T00:00:00Z'"); }
+  finally { db.close(); }
+  const pending = backlog(store, "applicability");
+  const last = new Date(Date.now() - 1200_000).toISOString();
+  store.setState("context-index.last-run", last);
+  const worker = new Worker(config, store);
+  assert.equal((await worker.runOnce()).context_index, undefined);
+  assert.equal(store.getState("context-index.last-recovery"), null);
+  assert.deepEqual(backlog(store, "applicability"), pending);
+  assert.deepEqual(progressData(store, "applicability", item.slug), { finding: "retry later" });
+  assert.equal(store.getState("knowledge-value.last-run"), null);
+  assert.ok(store.latestHealth("structural"));
+  for (const kind of ["semantic", "deep"]) {
+    assert.ok(!store.latestHealth(kind));
+    store.recordHealth(kind, "healthy", {}, store.getState("current_generation"), new Date().toISOString());
+  }
+  const overdue = new Date(Date.now() - 7200_000).toISOString();
+  store.setState("context-index.last-run", overdue);
+  assert.equal((await worker.runOnce()).context_index, undefined);
+  assert.equal(store.getState("context-index.last-run"), overdue);
+  assert.deepEqual(backlog(store, "applicability"), pending);
+  writeFileSync(circuit, JSON.stringify({ traex: { ...cooling, retry_at: last } }));
+  const runner = new IndexRunner(config);
+  const result = await new Worker(config, store, new Pipeline(config, store, runner)).runOnce();
+  assert.equal((result.context_index as { indexed: number }).indexed, 1);
+  assert.deepEqual(runner.calls, ["extractor", "skeptic"]);
+  assert.equal(backlog(store, "applicability").size, 0);
+});
+
 test("an idle worker isolates one overdue group finding between scans without repeating extraction", async () => {
   const rows = ["a", "b", "untouched"].map(slug => page(slug));
   for (const item of rows) delete item.applicability;
