@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.0.11](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.11)
+
+- A busy worker that skips an optional single-page review now yields after a complete ingestion round when the regular scope scan becomes due. The next run observes the same provider cooldowns, budgets and review rules.
+
 ## [1.0.10](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.10)
 
 - A resumed task in `auto` mode checks for a validated result from each eligible provider in order before sending another request. A successful fallback can now save a repeated call to the preferred model. The worker checks the current evidence and validation rules again. Pinned providers, independent review, sensitive requests and fresh replays keep their existing boundaries.

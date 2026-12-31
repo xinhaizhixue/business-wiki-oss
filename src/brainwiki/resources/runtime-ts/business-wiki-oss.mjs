@@ -38858,7 +38858,7 @@ function readerPage(store, slug) {
 }
 
 // runtime/src/version.ts
-var VERSION = "1.0.10";
+var VERSION = "1.0.11";
 
 // runtime/src/lark-native-provider.ts
 import { spawnSync } from "node:child_process";
@@ -71178,9 +71178,10 @@ var Worker = class {
     const newDemand = indexing && (!Number.isFinite(indexedAt) || Date.now() - indexedAt >= 6e4) && hasIndexDemand(this.store, Number.isFinite(indexedAt) ? indexedAt : 0);
     const recovery = indexing && available >= 2 && !indexDue && !newDemand ? indexRecovery(this.store, indexedAt, interval2) : void 0;
     const indexWindow = indexing && Date.now() + 3e4 < maintenanceDeadline;
-    const canIndex = indexWindow && (indexDue || newDemand || recovery !== void 0);
-    const busy = canIndex && (this.store.readyWorkCount() > 0 || pendingSpoolCount(this.config) > 0);
-    if (canIndex && !(recovery?.split && busy)) {
+    const indexRequested = indexWindow && (indexDue || newDemand || recovery !== void 0);
+    const busy = indexRequested && (this.store.readyWorkCount() > 0 || pendingSpoolCount(this.config) > 0);
+    const runIndex = indexRequested && !(recovery?.split && busy);
+    if (runIndex) {
       this.store.setState(recovery ? "context-index.last-recovery" : "context-index.last-run", utcNow());
       try {
         await service("applicability", recovery?.split ? 2 : 5, async (budget) => {
@@ -71328,7 +71329,7 @@ var Worker = class {
     const roundLimit = Number.isFinite(requestedRounds) ? Math.max(1, Math.min(1e3, Math.trunc(requestedRounds))) : 4;
     let eventItems = 0;
     let rounds = 0;
-    const maintenanceDue = () => waitingAudits.some((kind) => healthDue(this.config, this.store, kind)) || indexWindow && !canIndex && (Date.now() - indexedAt >= interval2 || indexRecovery(this.store, indexedAt, interval2)?.split === false);
+    const maintenanceDue = () => waitingAudits.some((kind) => healthDue(this.config, this.store, kind)) || indexWindow && !runIndex && (Date.now() - indexedAt >= interval2 || indexRecovery(this.store, indexedAt, interval2)?.split === false);
     while (!results.timed_out && rounds < roundLimit && Date.now() < deadline) {
       if (rounds && runHealth && !force && this.store.readyWorkCount() && canReview() && maintenanceDue()) {
         results.stop_reason = "maintenance-due";

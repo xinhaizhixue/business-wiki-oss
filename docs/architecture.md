@@ -562,8 +562,9 @@ maintenance that were still waiting at the initial scheduling decision.
 If one becomes due and a provider is available, the worker can return
 `maintenance-due` before claiming the next items. The pending queue keeps
 the usual wake signal. The next run uses the same review gates and budgets.
-Idle-only split reviews, forced runs and runs without health checks do
-not trigger this handoff.
+Skipping an idle-only review leaves the regular scan pending. The skipped
+review alone never triggers a handoff. Forced runs and runs without health
+checks continue as usual.
 
 An older key must match the SHA-256 of the original encoded input and
 evidence stamp. For incomplete catalogs, recovery can also reconstruct the

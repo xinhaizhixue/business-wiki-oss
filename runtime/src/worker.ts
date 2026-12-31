@@ -213,9 +213,12 @@ export class Worker {
     // Reserve one bounded background batch before ingestion consumes the run.
     // Queries only record demand; no foreground lookup invokes a model.
     const indexWindow = indexing && Date.now() + 30_000 < maintenanceDeadline;
-    const canIndex = indexWindow && (indexDue || newDemand || recovery !== undefined);
-    const busy = canIndex && (this.store.readyWorkCount() > 0 || pendingSpoolCount(this.config) > 0);
-    if (canIndex && !(recovery?.split && busy)) {
+    const indexRequested = indexWindow && (indexDue || newDemand || recovery !== undefined);
+    const busy = indexRequested && (this.store.readyWorkCount() > 0 || pendingSpoolCount(this.config) > 0);
+    // An idle-only recovery skipped for ingestion leaves the regular scan
+    // eligible to become due before the next round.
+    const runIndex = indexRequested && !(recovery?.split && busy);
+    if (runIndex) {
       this.store.setState(recovery ? "context-index.last-recovery" : "context-index.last-run", utcNow());
       try {
         await service("applicability", recovery?.split ? 2 : 5, async budget => {
@@ -380,7 +383,7 @@ export class Worker {
     // The usual pending-work signal wakes the next turn with fresh budgets.
     const maintenanceDue = () =>
       waitingAudits.some(kind => healthDue(this.config, this.store, kind)) ||
-      (indexWindow && !canIndex && (Date.now() - indexedAt >= interval ||
+      (indexWindow && !runIndex && (Date.now() - indexedAt >= interval ||
         indexRecovery(this.store, indexedAt, interval)?.split === false));
     while (!results.timed_out && rounds < roundLimit && Date.now() < deadline) {
       if (rounds && runHealth && !force && this.store.readyWorkCount() && canReview() && maintenanceDue()) {

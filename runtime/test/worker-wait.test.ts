@@ -4,7 +4,9 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { reserveAgentCall } from "../src/agent-budget.js";
 import type { AgentRunner } from "../src/agent.js";
+import { indexRecovery } from "../src/applicability-schedule.js";
 import { addText } from "../src/ingest.js";
+import { deferPage } from "../src/maintenance-progress.js";
 import { Pipeline } from "../src/pipeline.js";
 import { Publisher } from "../src/publisher.js";
 import { sha256, stableJson } from "../src/util.js";
@@ -155,16 +157,20 @@ test("a deep check due during ingestion gets the next turn after a complete sour
   assert.equal(store.readyWorkCount(), 0);
 });
 
-test("a newly due scope scan waits for a round boundary and respects provider cooldown", async t => {
-  const { config, store, worker, pipeline, order, consume, root } = await setup(t);
+test("a busy worker that skips group recovery yields to a newly due scope scan after cooldown", async t => {
+  const { config, store, worker, pipeline, order, consume, root, page } = await setup(t);
   config.worker = { ...(config.worker as Record<string, unknown>), max_ingestion_rounds_per_run: 3, max_events_per_compile: 1 };
   config.agent = { provider: "traex" };
   config.retrieval = { ...config.retrieval, applicability_backfill_batch: 1, applicability_backfill_interval_hours: 1 };
-  for (const kind of ["structural", "semantic", "deep"]) store.recordHealth(kind, "healthy", {}, null, new Date().toISOString());
-  let now = Date.now();
+  new Publisher(config, store).publish(proposal([page("legacy")]), "fixture");
+  deferPage(store, "applicability", store.wikiPage("legacy")!, "needs-evidence", {}, 120, true);
+  let now = Date.now() + 2 * 3_600_000;
+  for (const kind of ["structural", "semantic", "deep"])
+    store.recordHealth(kind, "healthy", {}, store.getState("current_generation"), new Date(now).toISOString());
   t.mock.method(Date, "now", () => now);
   const previous = new Date(now - 30 * 60_000).toISOString();
   store.setState("context-index.last-run", previous);
+  assert.deepEqual(indexRecovery(store, Date.parse(previous), 3_600_000), { slug: "legacy", split: true });
   for (let i = 0; i < 3; i++) store.importSpooledEvent({ id: "evt-scan-" + i, event_type: "Stop",
     cwd: root, payload: { prompt: "Progress " + i }, priority: 10, created_at: "2020-01-01T00:00:00Z" });
   pipeline.processItems = async (table, rows) => {
@@ -179,6 +185,8 @@ test("a newly due scope scan waits for a round boundary and respects provider co
   assert.deepEqual(order, ["sources", "events", "events"]);
   assert.equal(result.stop_reason, "maintenance-due");
   assert.equal(result.pending, 1);
+  assert.equal(result.context_index, undefined);
+  assert.equal(store.getState("context-index.last-recovery"), null);
   assert.equal(store.getState("context-index.last-run"), previous);
   assert.equal((result.agent_budget as { calls: number }).calls, 0);
 });
