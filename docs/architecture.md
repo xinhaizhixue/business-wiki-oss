@@ -525,6 +525,14 @@ the next turn stays due and existing page receipts remain intact. The
 worker still performs local structural checks. An available alternative
 remains eligible under automatic selection.
 
+Between ingestion rounds the worker rechecks page audits and scope
+maintenance that were still waiting at the initial scheduling decision.
+If one becomes due and a provider is available, the worker can return
+`maintenance-due` before claiming the next items. The pending queue keeps
+the usual wake signal. The next run uses the same review gates and budgets.
+Idle-only split reviews, forced runs and runs without health checks do
+not trigger this handoff.
+
 An older key must match the SHA-256 of the original encoded input and
 evidence stamp. For incomplete catalogs, recovery can also reconstruct the
 previous 32 smaller totals while keeping every other field identical and

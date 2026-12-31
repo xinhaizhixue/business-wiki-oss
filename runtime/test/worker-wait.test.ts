@@ -115,6 +115,74 @@ test("an eligible event batch or a smaller reserve keeps normal ordering", async
   assert.deepEqual(order, ["structure", "semantic", "deep", "sources"]);
 });
 
+test("a deep check due during ingestion gets the next turn after a complete source and event round", async t => {
+  const { config, store, worker, pipeline, order, consume, root, ids } = await setup(t);
+  config.worker = { ...(config.worker as Record<string, unknown>), max_ingestion_rounds_per_run: 4, max_events_per_compile: 2 };
+  config.health = { ...(config.health as Record<string, unknown>), batch_interval_hours: 1 };
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const generation = store.getState("current_generation");
+  for (const kind of ["structural", "semantic"]) store.recordHealth(kind, "healthy", {}, generation, new Date().toISOString());
+  store.recordHealth("deep", "partial", { backlog: { pending: 1 }, coverage: { audited_pages: 1 } }, generation, new Date().toISOString());
+  const db = store.connect();
+  try {
+    const ended = new Date(now - 44 * 60_000).toISOString();
+    db.prepare("UPDATE health_runs SET started_at=?, finished_at=? WHERE kind='deep'").run(ended, ended);
+  } finally { db.close(); }
+  for (let i = 0; i < 4; i++) store.importSpooledEvent({ id: "evt-boundary-" + i, event_type: "UserPromptSubmit",
+    cwd: root, payload: { prompt: "Progress " + i }, priority: 10, created_at: "2020-01-01T00:00:00Z" });
+  pipeline.processItems = async (table, rows) => {
+    now += (table === "sources" ? 17 : 12) * 60_000;
+    return consume(table, rows);
+  };
+  const first = await worker.runOnce();
+  assert.deepEqual(order, ["sources", "events"]);
+  assert.equal(schedule(first).rounds, 1);
+  assert.equal(first.stop_reason, "maintenance-due");
+  const receipt = workerReceipt(first);
+  assert.ok("stop_reason" in receipt && receipt.stop_reason === "maintenance-due");
+  assert.equal(first.timed_out, false);
+  assert.equal(first.pending, 2);
+  const pending = store.connect();
+  try {
+    assert.equal((pending.prepare("SELECT count(*) n FROM events WHERE status='queued' AND attempts=0").get() as { n: number }).n, 2);
+  } finally { pending.close(); }
+  order.length = 0;
+  pipeline.processItems = consume;
+  await worker.runOnce();
+  assert.deepEqual(order, ["structure", "deep", "events"]);
+  assert.equal(new Set(ids).size, 5);
+  assert.equal(store.readyWorkCount(), 0);
+});
+
+test("a newly due scope scan waits for a round boundary and respects provider cooldown", async t => {
+  const { config, store, worker, pipeline, order, consume, root } = await setup(t);
+  config.worker = { ...(config.worker as Record<string, unknown>), max_ingestion_rounds_per_run: 3, max_events_per_compile: 1 };
+  config.agent = { provider: "traex" };
+  config.retrieval = { ...config.retrieval, applicability_backfill_batch: 1, applicability_backfill_interval_hours: 1 };
+  for (const kind of ["structural", "semantic", "deep"]) store.recordHealth(kind, "healthy", {}, null, new Date().toISOString());
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const previous = new Date(now - 30 * 60_000).toISOString();
+  store.setState("context-index.last-run", previous);
+  for (let i = 0; i < 3; i++) store.importSpooledEvent({ id: "evt-scan-" + i, event_type: "Stop",
+    cwd: root, payload: { prompt: "Progress " + i }, priority: 10, created_at: "2020-01-01T00:00:00Z" });
+  pipeline.processItems = async (table, rows) => {
+    if (table === "events" && !order.includes("events")) {
+      now += 31 * 60_000;
+      writeFileSync(join(config._brain_home, "state", "provider-circuits.json"),
+        JSON.stringify({ traex: { category: "agent-auth", retry_at: new Date(now + 900_000).toISOString() } }));
+    } else if (table === "events") now += 16 * 60_000;
+    return consume(table, rows);
+  };
+  const result = await worker.runOnce();
+  assert.deepEqual(order, ["sources", "events", "events"]);
+  assert.equal(result.stop_reason, "maintenance-due");
+  assert.equal(result.pending, 1);
+  assert.equal(store.getState("context-index.last-run"), previous);
+  assert.equal((result.agent_budget as { calls: number }).calls, 0);
+});
+
 test("a deferred reserved turn refunds attempts and the next eligible batch can use the ordinary budget", async t => {
   const { config, store, order, age, old, worker } = await setup(t);
   const runner = { async run() {

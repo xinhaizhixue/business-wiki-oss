@@ -25,6 +25,8 @@ business-wiki-oss context citations "$SOURCE_ID"
 
 Read the Worker receipt, then inspect the resulting page, citations and remaining queue. The model can decline to publish. A proposal must pass validation and review. A failed call, rejected proposal or incomplete window should remain visible in the corresponding status.
 
+A Worker receipt with `stop_reason` set to `maintenance-due` means the Worker finished a source and event round and left the remaining items queued for the next run. Check the following receipt to see which audits ran.
+
 Repeat with `revision.md` and the **same** source URI. Check which instruction supersedes the old placement, the exception for transparencies and the unchanged drying interval. Compare the original and revised source IDs. Corrections should have a clear source and scope. When two versions remain in conflict, inspect the unresolved issues and supporting evidence before treating either as current. The timeline and knowledge map help review dependencies across generations.
 
 ## Sources and privacy
