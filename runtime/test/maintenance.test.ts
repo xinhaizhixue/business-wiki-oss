@@ -376,6 +376,46 @@ for (const { failureKind, heavy, groups } of [
   });
 }
 
+test("a lighter pair can grow without bypassing an earlier overrun on the next heavy batch", async t => {
+  config.health = { deep_batch_pages: 4, batch_interval_hours: 1 };
+  const pages = [..."abcdefghijkl"].map(page);
+  for (const item of pages) {
+    if ("ab".includes(item.slug)) item.body = item.body.repeat(20);
+    if ("ef".includes(item.slug)) item.body = item.body.repeat(300);
+  }
+  new Publisher(config, store).publish(proposal(pages), "fixture");
+  store.setState("health_batch_limit_deep", "2");
+  const audit = (runner = segmentRunner(() => {})) =>
+    new Doctor(config, new Store(config, { readOnly: false }), runner).semantic(true);
+  const error = new AgentInvocationFailure("doctor", ["output limit exceeded"],
+    [{ provider: "traex", model: "default", category: "output-limit", occurrences: 1 }]);
+  await assert.rejects(audit({ async run() { throw error; } } as unknown as AgentRunner), error);
+  const size = JSON.parse(String(store.latestHealth("deep")!.report_json)).input_budget.estimated_prompt_tokens;
+  for (const expected of ["a", "b", "cd", "e", "f", "gh", "ijkl"]) {
+    const result = await audit();
+    assert.deepEqual((result.coverage as { audited_slugs: string[] }).audited_slugs, [...expected]);
+    const budget = result.input_budget as Record<string, number>;
+    if (expected === "cd") assert.ok(budget.estimated_prompt_tokens! < size);
+    if (expected === "e") {
+      assert.ok(budget.deferred_batch_tokens! >= 2 * size);
+      assert.ok(budget.deferred_pair_tokens! >= size);
+    }
+    if (expected === "gh") {
+      assert.ok(budget.estimated_prompt_tokens! < size);
+      assert.equal(JSON.parse(store.getState("health_sweep_deep")!).retry_pair_tokens, undefined);
+    }
+    if (["e", "f", "gh"].includes(expected)) {
+      const finished = Date.parse(String(store.latestHealth("deep")!.finished_at));
+      const clock = t.mock.method(Date, "now", () => finished + 299_999);
+      assert.equal(healthDue(config, store, "deep"), false);
+      clock.mock.mockImplementation(() => finished + 300_000);
+      assert.equal(healthDue(config, store, "deep"), expected !== "gh");
+      clock.mock.restore();
+    }
+  }
+  assert.equal(store.getState("health_batch_limit_deep"), "4");
+});
+
 test("nested splits keep the original audit due until its last page, across restarts", async t => {
   config.health = { deep_batch_pages: 4, batch_interval_hours: 1 };
   const pages = [..."abcdef"].map(page);

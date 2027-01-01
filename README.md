@@ -6,7 +6,7 @@
 
 Suppose a print studio moves a proof to another wall. An old drawing still shows the previous location. A search should find both records. A task brief should distinguish the current rule from the old one, show that it applies only to paper samples and let you inspect the underlying note. Try the [Night Garden exercise](examples/night-garden/README.md) to follow both source revisions without a model.
 
-[Version 1.0.25](CHANGELOG.md) reduces repeated text in background audits. When a page and its draft contain the same verified claim, the final reviewer can read one full copy with its exact evidence. If part of a batch splits again, the remaining pages keep their five-minute retry. See how to check a claim and its sources in [the guide](docs/guide.md#recall-and-verify). If you are upgrading from 0.9.16 or earlier, [check your retention settings](docs/manual-upgrade.md#before-upgrading).
+[Version 1.0.26](CHANGELOG.md) helps background audits recover after a timeout or an output limit. When the worker tries a larger batch, it checks the average input per page against the failed pair. It can split a heavy batch before calling the Agent and keep lighter pages together. See how to check a claim and its sources in [the guide](docs/guide.md#recall-and-verify). If you are upgrading from 0.9.16 or earlier, [check your retention settings](docs/manual-upgrade.md#before-upgrading).
 
 Reinstalling an Agent integration preserves disabled Hooks and existing trust decisions. If setup asks for review, check the command in the Agent's [Hook settings](docs/troubleshooting.md#hooks-or-scheduling-are-inactive). A failed Git lookup now stops a scoped query before it can use the wrong project identity.
 
@@ -14,7 +14,7 @@ Reinstalling an Agent integration preserves disabled Hooks and existing trust de
 
 Use **macOS or Linux, Node.js 22.17+ and npm**. You can store and search local sources without Git, a model subscription or a collaboration account.
 
-Install the [public npm package](https://www.npmjs.com/package/business-wiki-oss) and check the running version. To pin [v1.0.25](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.25), replace `@latest` with `@1.0.25`.
+Install the [public npm package](https://www.npmjs.com/package/business-wiki-oss) and check the running version. To pin [v1.0.26](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.26), replace `@latest` with `@1.0.26`.
 
 ```sh
 npm install -g --ignore-scripts business-wiki-oss@latest --registry=https://registry.npmjs.org
@@ -66,7 +66,7 @@ business-wiki-oss instances
 business-wiki-oss update --check
 ```
 
-Review the target version and active workspaces before running `business-wiki-oss update`. It updates **all active registrations** for this user and distribution on this machine. To upgrade from 1.0.24 to this exact release, use `business-wiki-oss update --package-version 1.0.25`. Restart any running Web UI and verify the managed launcher with `"$HOME/.config/business-wiki-oss/bin/business-wiki-oss" version`.
+Review the target version and active workspaces before running `business-wiki-oss update`. It updates **all active registrations** for this user and distribution on this machine. To upgrade from 1.0.25 to this exact release, use `business-wiki-oss update --package-version 1.0.26`. Restart any running Web UI and verify the managed launcher with `"$HOME/.config/business-wiki-oss/bin/business-wiki-oss" version`.
 
 To undo the last managed update, review the [rollback steps](docs/manual-upgrade.md#interrupted-updates-and-rollback) and run `business-wiki-oss update --rollback`. A separately installed global npm package keeps its own version.
 
