@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.0.24](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.24)
+
+- If the last page of a split audit also times out or reaches the output limit on its own, the worker checks the next pair separately, even after a successful single page. This applies once within the current scan. It can save a failed request and its retry delay or cost an extra call if both pages would have passed together.
+- When the first page of a deferred pair needs a separate investigation, the second page keeps its turn. Temporary pair limits expire when the scan ends.
+- Fixed the links to the upgrade and retention instructions.
+
 ## [1.0.23](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.23)
 
 - After a two-page audit times out or runs out of output space, a successful smaller pair no longer clears the size of the failed request. During the same run of pairs, the first pair at or above that size gets separate reviews. Smaller pairs still run together. This can avoid a failed request and its retry delay, at the cost of an extra call if that pair would have passed together.

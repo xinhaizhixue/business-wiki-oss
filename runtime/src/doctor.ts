@@ -119,6 +119,7 @@ export class Doctor {
   readonly runner: AgentRunner;
   readonly publisher: Publisher;
   private attempt: JsonObject = {};
+  private heldPair: { end: string; tokens: number } | undefined;
   // Private page-bound notes must stay out of health reports.
   private interruptedReview: JsonObject = {};
   private budgetAdjustments: JsonObject[] = [];
@@ -145,6 +146,7 @@ export class Doctor {
         // an objection, leave room to diagnose, review and resolve it again.
         if (this.budgetAdjustments.length && this.attempt.phase === "adjudication") requireAgentCalls(3);
         this.attempt = {};
+        this.heldPair = undefined;
         this.interruptedReview = {};
         if (!structural || structural.generation_id !== this.store.getState("current_generation")) structural = this.structural(true);
         return await this.semanticBatch(deep, structural, sweep);
@@ -162,9 +164,9 @@ export class Doctor {
         const message = redactText(error instanceof Error ? error.message : String(error)).slice(0, 2000);
         const audited = Number(object(this.attempt.coverage).audited_pages ?? 0);
         const attempts = error instanceof AgentInvocationFailure ? error.attempts : [];
-        const pairOverrun = audited === 2 && attempts.length > 0 &&
+        const overrun = audited <= 2 && attempts.length > 0 &&
           attempts.every(item => item.category === "output-limit" || item.category === "agent-timeout");
-        const exhausted = pairOverrun || attempts.some(item => item.category === "output-limit");
+        const exhausted = overrun || attempts.some(item => item.category === "output-limit");
         const inputFailure = exhausted || error instanceof AgentInputBudgetExceeded || invalidAgentOutput(error) || /timed out|input.*budget|prompt.*budget|duplicate normalized|schema|evidence.*match/i.test(message) || error instanceof ValidationError;
         const nextBatch = inputFailure && audited > 1 ? Math.max(1, Math.floor(audited / 2)) : null;
         if (nextBatch) this.store.setState(`health_batch_limit_${kind}`, String(nextBatch));
@@ -176,7 +178,7 @@ export class Doctor {
         const attempted = object(this.attempt.coverage);
         if (exhausted && nextBatch && Array.isArray(attempted.audited_slugs)) {
           this.store.setState(`health_sweep_${kind}`, stableJson({ ...sweep, single_until: attempted.audited_slugs.at(-1),
-            retry_pair_tokens: pairOverrun ? object(this.attempt.input_budget).estimated_prompt_tokens : undefined }));
+            retry_pair_tokens: overrun ? object(this.attempt.input_budget).estimated_prompt_tokens : undefined }));
         }
         let isolated = false;
         if (audited === 1 && Array.isArray(attempted.audited_slugs) && (inputFailure || /invalid JSON|not valid JSON/i.test(message))) {
@@ -185,7 +187,10 @@ export class Doctor {
             deferPage(this.store,kind,failed,"isolated-single-page", {phase:this.attempt.phase,error:message,...this.interruptedReview},120,true);
             this.store.setState(`health_sweep_${kind}`,stableJson({generation_id:attempted.generation_id,
               after_slug:failed.slug,scan_complete:attempted.remaining_pages===0,
-              single_until: splitBoundary(sweep, failed.slug, attempted.remaining_pages === 0),
+              single_until: this.splitUntil(kind, sweep, failed.slug, attempted.remaining_pages === 0),
+              // The last page could not fit even on its own. A successful
+              // recovery page cannot establish that two will fit together.
+              split_next_pair: overrun && sweep.single_until === failed.slug && attempted.remaining_pages !== 0 ? true : undefined,
               ...ordinaryTurn(sweep, Number(attempted.pending_pages)>0)}));
             isolated = true;
           }
@@ -199,6 +204,14 @@ export class Doctor {
         throw error;
       }
     }
+  }
+
+  // Commit the other half only when the cursor advances. An isolated
+  // failure or a transfer to segmented review also advances the cursor.
+  private splitUntil(kind: string, sweep: JsonObject, after: string, complete: boolean): string | undefined {
+    if (!this.heldPair) return splitBoundary(sweep, after, complete);
+    this.store.setState(`health_batch_limit_${kind}`, "1");
+    return this.heldPair.end;
   }
 
   private async semanticBatch(deep: boolean, structural: JsonObject, sweep: JsonObject): Promise<Record<string, unknown>> {
@@ -248,8 +261,9 @@ export class Doctor {
           scan_complete:scanDone,sweep_complete:done,next_offset:done ? 0:position,remaining_pages:Math.max(0,pages.length-position),
           pending_pages:debt.pending, segmented:true } };
       this.store.setState(stateKey, stableJson({ generation_id:generation,after_slug:done?"":cursor,scan_complete:scanDone,
-        single_until: splitBoundary(sweep, cursor, scanDone),
-        retry_pair_tokens: sweep.retry_pair_tokens,
+        single_until: this.splitUntil(kind, sweep, cursor, scanDone),
+        retry_pair_tokens: this.heldPair || scanDone ? undefined : sweep.retry_pair_tokens,
+        split_next_pair: this.heldPair || scanDone ? undefined : sweep.split_next_pair,
         ...(turn.deferred ? turn.deferredState : turn.ordinaryState) }));
       this.store.recordHealth(kind,status,report,generation,started);
       return report;
@@ -266,7 +280,6 @@ export class Doctor {
     let packet: JsonObject = {};
     let coverage: JsonObject = {};
     let inputBudget: JsonObject = {};
-    let heldPair: { end: string; tokens: number } | undefined;
     let nextOffset = offset;
     let complete = false;
     for (;;) {
@@ -355,14 +368,15 @@ export class Doctor {
       const charsHeld = selected.length > 1 ? Math.min(limits.chars / 4, 12000) : 0;
       const tokensHeld = selected.length > 1 ? Math.min(limits.tokens / 4, 3000) : 0;
       if (!incomplete && encoded.length + charsHeld <= limits.chars && tokens + tokensHeld <= limits.tokens) {
-        // Check the first comparable pair separately, keeping both pages
-        // in the rotation. A lighter pair can still run together.
+        // Check one pair separately. Normally a smaller pair can run
+        // together unless the split itself also ended in an overrun.
         const previous = sweep.retry_pair_tokens;
-        if (!sweep.single_until && selected.length === 2 && typeof previous === "number" && previous > 0 && tokens >= previous) {
-          heldPair = { end: selected.pop()!.slug, tokens };
+        const comparable = typeof previous === "number" && previous > 0 && tokens >= previous;
+        if (!sweep.single_until && selected.length === 2 && (sweep.split_next_pair === true || comparable)) {
+          this.heldPair = { end: selected.pop()!.slug, tokens };
           continue;
         }
-        if (heldPair) inputBudget.deferred_pair_tokens = heldPair.tokens;
+        if (this.heldPair) inputBudget.deferred_pair_tokens = this.heldPair.tokens;
         break;
       }
       if (selected.length === 1) {
@@ -449,12 +463,11 @@ export class Doctor {
     }
     const debt = progressSummary(this.store,kind);
     coverage.pending_pages = debt.pending;
-    const splitUntil = heldPair?.end ?? splitBoundary(sweep, selected.at(-1)?.slug ?? "", complete);
+    const splitUntil = this.splitUntil(kind, sweep, selected.at(-1)?.slug ?? "", complete);
     const grow = !splitUntil && acceptable && !this.budgetAdjustments.length && adaptive < configuredPages &&
       selected.length === pageLimit && Number(inputBudget.prompt_chars) < limits.chars * 0.75 &&
       Number(inputBudget.estimated_prompt_tokens) < limits.tokens * 0.75;
-    if (heldPair) this.store.setState(`health_batch_limit_${kind}`, "1");
-    else if (grow) {
+    if (grow) {
       // A small, clean batch can recover from a previous split quickly. A
       // repair still grows one page at a time. Always preflight the next batch.
       const small = proposal.decision === "noop" && Number(inputBudget.prompt_chars) < limits.chars / 2 &&
@@ -478,10 +491,11 @@ export class Doctor {
     };
     // A smaller pair passing review only proves that the smaller input fit.
     // Splitting a comparable pair selects one page here and spends the guard.
-    const lighterPair = acceptable && selected.length === 2 && !complete;
+    const lighterPair = acceptable && selected.length === 2;
     this.store.setState(stateKey, stableJson({ generation_id: published.generation_id, offset: complete ? 0 : nextOffset,
       single_until: splitUntil,
-      retry_pair_tokens: sweep.single_until || lighterPair ? sweep.retry_pair_tokens : undefined,
+      split_next_pair: acceptable && !complete && pageLimit === 1 ? sweep.split_next_pair : undefined,
+      retry_pair_tokens: !complete && (sweep.single_until || lighterPair) ? sweep.retry_pair_tokens : undefined,
       after_slug: complete ? debt.pending ? pages.at(-1)?.slug ?? "" : "" : selected.at(-1)?.slug ?? "", ...turn.ordinaryState, scan_complete:complete }));
     this.store.recordHealth(kind, report.status, report, String(report.generation_id ?? "") || null, started);
     return report;

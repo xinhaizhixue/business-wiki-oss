@@ -331,10 +331,11 @@ test("output exhaustion splits the same batch, isolates a failing singleton and 
 for (const { failureKind, heavy, groups } of [
   { failureKind: "output-limit", heavy: true, groups: [["a"], ["z"], ["b"], ["c"], ["d"], ["e", "f"]] },
   { failureKind: "agent-timeout", heavy: false, groups: [["a"], ["b"], ["c", "d"], ["e"], ["f"], ["g", "h"]] },
+  { failureKind: "output-limit", heavy: false, groups: [["a"], ["b"]] },
 ] as const) {
-  test(`a pair after ${failureKind} finishes separately and splits the next comparable pair just once`, async t => {
+  test(`a pair after ${failureKind} finishes separately and protects at most one later pair in ${groups.length} turns`, async t => {
     config.health = { semantic_batch_pages: 2 };
-    const pages = [...(heavy ? "abcdef" : "abcdefgh")].map(page);
+    const pages = groups.flat().filter(slug => slug !== "z").map(page);
     for (const item of pages) {
       if (!heavy && "ab".includes(item.slug)) item.body = item.body.repeat(20);
       if ((heavy ? "cdef" : "efgh").includes(item.slug)) item.body = item.body.repeat(40);
@@ -374,6 +375,34 @@ for (const { failureKind, heavy, groups } of [
     assert.equal(store.getState("health_sweep_deep"), null);
   });
 }
+
+test("a split tail that also overruns keeps the next pair separate through recovery and isolation", async () => {
+  config.health = { semantic_batch_pages: 2 };
+  const pages = [..."abcdefg"].map(page);
+  pages[1]!.body = pages[1]!.body.repeat(40);
+  new Publisher(config, store).publish(proposal(pages), "fixture");
+  const audit = (runner = segmentRunner(() => {})) => new Doctor(config, store, runner).semantic();
+  const overrun = async (category: "agent-timeout" | "output-limit") => {
+    const error = new AgentInvocationFailure("doctor", [category],
+      [{ provider: "traex", model: "default", category, occurrences: 1 }]);
+    await assert.rejects(audit({ async run() { throw error; } } as unknown as AgentRunner), error);
+    const report = JSON.parse(String(store.latestHealth("semantic")!.report_json));
+    assert.equal(report.coverage.audited_pages, 0);
+    return report;
+  };
+  const passed = async () => ((await audit()).coverage as { audited_slugs: string[] }).audited_slugs;
+  assert.deepEqual((await overrun("agent-timeout")).coverage.attempted_slugs, ["a", "b"]);
+  assert.deepEqual(await passed(), ["a"]);
+  const tail = await overrun("output-limit");
+  assert.deepEqual(tail.coverage.attempted_slugs, ["b"]);
+  assert.deepEqual(await passed(), ["c"]);
+  const first = await overrun("output-limit");
+  assert.deepEqual(first.coverage.attempted_slugs, ["d"]);
+  assert.ok(first.input_budget.deferred_pair_tokens < tail.input_budget.estimated_prompt_tokens);
+  assert.deepEqual(await passed(), ["e"]);
+  assert.deepEqual(await passed(), ["f", "g"]);
+  assert.deepEqual([...backlog(store, "semantic").keys()].sort(), ["b", "d"]);
+});
 
 for (const { size, groups } of [
   { size: 3, groups: [["a"], ["b"], ["c"], ["d", "e"]] },
