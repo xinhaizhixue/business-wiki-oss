@@ -328,6 +328,39 @@ test("output exhaustion splits the same batch, isolates a failing singleton and 
   assert.ok(backlog(store, "semantic").has("a"));
 });
 
+for (const { failureKind, heavy, groups } of [
+  { failureKind: "output-limit", heavy: true, groups: [["a"], ["z"], ["b"], ["c"], ["d"], ["e", "f"]] },
+  { failureKind: "agent-timeout", heavy: false, groups: [["a"], ["b"], ["c", "d"], ["e", "f"]] },
+] as const) {
+  test(`a pair after ${failureKind} finishes separately and tests the next input size just once`, async () => {
+    config.health = { semantic_batch_pages: 2 };
+    const pages = [..."abcdef"].map(page);
+    for (const item of pages) if ((heavy ? "cdef" : "ab").includes(item.slug)) item.body = item.body.repeat(40);
+    new Publisher(config, store).publish(proposal(pages), "fixture");
+    const failure = new AgentInvocationFailure("doctor", [failureKind === "agent-timeout" ? "timed out" : "output limit exceeded"],
+      [{ provider: "traex", model: "default", category: failureKind, occurrences: 1 }]);
+    const runner = { async run() { throw failure; } } as unknown as AgentRunner;
+    await assert.rejects(new Doctor(config, store, runner).semantic(), failure);
+    const first = JSON.parse(String(store.latestHealth("semantic")!.report_json));
+    assert.deepEqual(first.coverage.attempted_slugs, ["a", "b"]);
+    assert.equal(first.coverage.audited_pages, 0);
+    if (heavy) {
+      new Publisher(config, store).publish(proposal([page("z")]), "new evidence");
+      deferPage(store, "semantic", store.wikiPage("z")!, "in-progress");
+    }
+    const resume = async () => new Doctor(config, new Store(config, { readOnly: false }), segmentRunner(() => {})).semantic();
+    for (const expected of groups) {
+      const result = await resume();
+      assert.deepEqual((result.coverage as { audited_slugs: string[] }).audited_slugs, expected);
+      const held = (result.input_budget as Record<string, number>).deferred_pair_tokens;
+      if (heavy && expected[0] === "c") assert.ok(held && held >= first.input_budget.estimated_prompt_tokens);
+      else assert.equal(held, undefined);
+    }
+    assert.equal(store.getState("health_batch_limit_semantic"), "2");
+    assert.equal(store.getState("health_sweep_deep"), null);
+  });
+}
+
 for (const { size, groups } of [
   { size: 3, groups: [["a"], ["b"], ["c"], ["d", "e"]] },
   { size: 4, groups: [["a", "b"], ["c", "d"], ["e", "f", "g", "h"]] },

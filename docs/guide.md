@@ -116,6 +116,8 @@ When event triage proposes skipping compilation for several groups, the independ
 
 An event queued for a separate retry can use the worker's reserved time before a due semantic or deep audit. It must lead the queue, have waited at least 20 minutes beyond its retry time, and have no ready source ahead of it. With automatic triage, its compilation decision must still match the original event and the current triage rules. The first round still processes only one event batch. If the reserve runs out, the worker refunds the attempt and gives the next event batch the ordinary budget.
 
+If a two-page audit runs out of time or output space, the worker checks those pages separately. When it resumes batching, it compares the next pair's estimated input tokens with the failed pair. If that request is as large or larger, the worker checks these two pages separately too. This one-time precaution can cost an extra call when a pair would have succeeded. It leaves the evidence and review requirements in place.
+
 When an independent applicability check hits its output limit on a single page, the next eligible run can use the saved draft for a segmented review. The page, evidence and review inputs must still match. Each section and the final check must pass before the scope is published.
 
 When a reviewer disputes a segment, the next check sees the objection alongside the original material. The final reviewer also sees it. If repeated checks confirm an objection on unchanged material, the queue can show that page as waiting for evidence. Inspect the finding and update the cited source or correct the page. The worker can then reconsider it. A provider outage or an invalid response still follows the retry schedule.
