@@ -1,8 +1,8 @@
 # Upgrades and recovery
 
-## Before upgrading to 1.0.21
+## Before upgrading to 1.0.22
 
-Use the [upgrade steps](#upgrade-from-1020-to-1021) to update a registered installation. Keep queued events, saved reviews and the current audit cursor in place. If a previous audit split a batch, the next eligible worker run can pick up the remaining pages without a manual replay.
+Use the [upgrade steps](#upgrade-from-1021-to-1022) to update a registered installation. Keep queued events, saved reviews and the current audit cursor in place. If a previous audit split a batch, the next eligible worker run can pick up the remaining pages without a manual replay.
 
 After an update, check the active workspace with `business-wiki-oss agent`. TraeX can match a default alias to a unique ID in the same provider’s local catalog. If the alias is missing or ambiguous, check the native model list before retrying.
 
@@ -42,9 +42,9 @@ When ready, run `business-wiki-oss update` **once for the machine account**. Thi
 
 For a trusted mirror, pass `--registry "$TRUSTED_REGISTRY_URL"` to both commands that query or install the release, or set `BUSINESS_WIKI_OSS_NPM_REGISTRY`. Use HTTPS, or HTTP on loopback for a local registry. Keep credentials in the native npm configuration. Credentials, query parameters and fragments are rejected in registry URLs.
 
-### Upgrade from 1.0.20 to 1.0.21
+### Upgrade from 1.0.21 to 1.0.22
 
-No migration or manual replay is needed. The worker can reuse exact copies of a verified claim when a final review would exceed its input budget. Keep existing review holds and retry times in place.
+No migration or manual replay is needed. Audits can send identical metadata once for multiple captures of the same source. The stored evidence and citation format stay the same. Keep existing review holds and retry times in place.
 
 Repeated login failures on a pinned Agent share the queue's default backoff across roles, up to an hour. After signing in again, you can wait for the next attempt or run `business-wiki-oss probe-models` to check the login. This command sends real model requests. It respects custom cooldowns. If a model keeps returning invalid answers for one record, check the retry time. Once the worker uses the configured correction attempts, it counts one failure for the record. At the attempt limit the worker sets that record aside and rechecks it later. An unavailable pinned client still leaves work queued without spending an attempt.
 
@@ -52,13 +52,13 @@ Keep a consistent backup and review every active registration before updating. I
 
 ```sh
 business-wiki-oss instances
-business-wiki-oss update --check --package-version 1.0.21
+business-wiki-oss update --check --package-version 1.0.22
 ```
 
 After reviewing the source and version, run the update once, then check each registered workspace.
 
 ```sh
-business-wiki-oss update --package-version 1.0.21
+business-wiki-oss update --package-version 1.0.22
 "$HOME/.config/business-wiki-oss/bin/business-wiki-oss" version
 "$HOME/.config/business-wiki-oss/bin/business-wiki-oss" --registered-cwd "$PWD" status
 ```
@@ -71,13 +71,13 @@ Earlier standalone builds such as `0.9.16-rc.5` used the `next` tag and had no d
 
 ```sh
 business-wiki-oss instances
-business-wiki-oss update --check --registry https://registry.npmjs.org --package-version 1.0.21
+business-wiki-oss update --check --registry https://registry.npmjs.org --package-version 1.0.22
 ```
 
 Confirm the returned package, version and registry before running the transaction.
 
 ```sh
-business-wiki-oss update --registry https://registry.npmjs.org --package-version 1.0.21
+business-wiki-oss update --registry https://registry.npmjs.org --package-version 1.0.22
 "$HOME/.config/business-wiki-oss/bin/business-wiki-oss" version
 ```
 
@@ -94,7 +94,7 @@ change invalidates results from the previous registry.
 # Disable background notices. Explicit checks still work.
 export BUSINESS_WIKI_OSS_UPDATE_NOTIFY=0
 business-wiki-oss update --check
-VERSION=1.0.21
+VERSION=1.0.22
 business-wiki-oss update --check --package-version "$VERSION"
 unset BUSINESS_WIKI_OSS_UPDATE_NOTIFY
 ```
@@ -112,10 +112,10 @@ if the registry or the upstream source itself is untrusted.**
 
 ### Git installation and updates
 
-The [official release tree](https://github.com/xinhaizhixue/business-wiki-oss/tree/v1.0.21) includes the generated runtime and UI. With npm 10.9.2, a global install from a GitHub URL can fail during Git dependency preparation with `ENOTEMPTY`, even in an empty prefix. Clone the release, compare the commit with the [release record](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.21) and install the checked-out files locally.
+The [official release tree](https://github.com/xinhaizhixue/business-wiki-oss/tree/v1.0.22) includes the generated runtime and UI. With npm 10.9.2, a global install from a GitHub URL can fail during Git dependency preparation with `ENOTEMPTY`, even in an empty prefix. Clone the release, compare the commit with the [release record](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.22) and install the checked-out files locally.
 
 ```sh
-git clone --branch v1.0.21 --single-branch https://github.com/xinhaizhixue/business-wiki-oss.git
+git clone --branch v1.0.22 --single-branch https://github.com/xinhaizhixue/business-wiki-oss.git
 cd business-wiki-oss
 git rev-parse HEAD
 npm install -g --install-links=true --ignore-scripts --offline .
@@ -125,14 +125,14 @@ business-wiki-oss version
 `--install-links=true` copies the package into the npm prefix so the installed command can run after the checkout moves. The install step can run offline. With npm 11.21.3, you can also install directly from GitHub.
 
 ```sh
-npm install -g --install-links=true --ignore-scripts "git+https://github.com/xinhaizhixue/business-wiki-oss.git#v1.0.21"
+npm install -g --install-links=true --ignore-scripts "git+https://github.com/xinhaizhixue/business-wiki-oss.git#v1.0.22"
 ```
 
 For **managed Git updates**, use the following check. For a stronger pin, replace the tag with a reviewed full commit ID.
 
 ```sh
 REMOTE=https://github.com/xinhaizhixue/business-wiki-oss.git
-REVISION=v1.0.21
+REVISION=v1.0.22
 business-wiki-oss update --check --remote "$REMOTE" --revision "$REVISION"
 ```
 

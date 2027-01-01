@@ -1,7 +1,7 @@
 {
   "name": "@business-wiki-oss/ui",
   "private": true,
-  "version": "1.0.21",
+  "version": "1.0.22",
   "type": "module",
   "engines": {
     "node": ">=22.17"

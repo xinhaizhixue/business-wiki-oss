@@ -22,6 +22,53 @@ async function fixture(t: TestContext) {
   return f;
 }
 
+test("audit observations share only identical fields within each source and retain every citation", async t => {
+  const { config } = await fixture(t);
+  const evidence = ["first", "second"].map(id => ({
+    id, evidence_type: "source", text: "full source",
+    observations: Array.from({ length: 6 }, (_, i) => ({
+      id: id + i, source_id: id, origin_id: "origin-" + id, observed_at: String(i),
+      repository: "repo-" + id, repo_path: "guide/" + id, original_uri: '目录/"' + id,
+      git_blob_oid: i ? "a".repeat(40) : null, path_state: i ? "changed" : "added",
+      branch: "main", base_commit: String(i), repo_dirty: false, content_hash: id.repeat(12),
+    })),
+  }));
+  const packet = { audit_kind: "semantic", evidence, current_pages: [], extractor_proposal: proposal([]) };
+  const inline = aliasCompilerPrompt(render({ ...packet, audit_kind: "baseline" })).prompt;
+  const encoded = (text: string) => agentInputPrompt(config, text, "proposal.schema.json");
+  const budget = { maxChars: 90000, maxTokens: estimatedTokenCount(encoded(inline)) - 300 };
+  const prompt = auditReviewPrompt(config, packet, "adjudicator", budget, render);
+  const sent = aliasCompilerPrompt(prompt, { config, budget });
+  assert.ok(estimatedTokenCount(encoded(sent.prompt)) <= budget.maxTokens);
+  assert.equal(sent.observationCharsSaved, inline.length - sent.prompt.length);
+  assert.match(sent.prompt, /Apply observation_common/);
+  const received = parse(sent.prompt);
+  for (const [index, original] of evidence.entries()) {
+    const record = received.evidence[index];
+    const { observation_common: common } = record;
+    assert.deepEqual(Object.keys(common).sort(), ["content_hash", "origin_id", "original_uri", "repo_path", "repository"]);
+    for (const row of record.observations) Object.assign(row, common);
+    delete record.observation_common;
+    const refs = structuredClone(record.citation_references);
+    sent.restore({ sources: refs });
+    assert.deepEqual(refs, original.observations.map(row => ({
+      source_id: original.id, observation_id: row.id, locator: "chars:0-11",
+    })));
+  }
+  assert.deepEqual(received, { ...parse(inline), audit_kind: "semantic" });
+  const mixed = { ...received.evidence[0].citation_references[0], observation_id: "O7" };
+  assert.throws(() => sent.restore({ sources: [mixed] }), /does not match/);
+  assert.throws(() => auditReviewPrompt(config, packet, "adjudicator", { maxChars: 100 }, render), AgentInputBudgetExceeded);
+  const deep = { ...packet, audit_kind: "deep" };
+  assert.equal(aliasCompilerPrompt(render(deep)).observationCharsSaved, sent.observationCharsSaved);
+  const receipt = workerReceipt({ health: [{ kind: "deep", input_budget: { observation_chars_saved: sent.observationCharsSaved, evidence } }] });
+  assert.ok(JSON.stringify(receipt).includes(`"observation_chars_saved":${sent.observationCharsSaved}`));
+  assert.doesNotMatch(JSON.stringify(receipt), /repo-first/);
+  assert.equal(aliasCompilerPrompt(render({ ...deep, evidence_batch: ["first", "second"] })).observationCharsSaved, 0);
+  const small = [{ id: "one", evidence_type: "source", observations: [1, 2].map(i => ({ id: String(i), source_id: "one", repository: "repo" })) }];
+  assert.equal(aliasCompilerPrompt(render({ ...deep, evidence: small })).observationCharsSaved, 0);
+});
+
 for (const stage of ["semantic review", "adjudicator"] as const) {
   test(stage + " shares only exact repeated values after counting the full contract", async (t) => {
     const { config, page } = await fixture(t);
