@@ -332,7 +332,7 @@ for (const { failureKind, heavy, groups } of [
   { failureKind: "output-limit", heavy: true, groups: [["a"], ["z"], ["b"], ["c"], ["d"], ["e", "f"]] },
   { failureKind: "agent-timeout", heavy: false, groups: [["a"], ["b"], ["c", "d"], ["e", "f"]] },
 ] as const) {
-  test(`a pair after ${failureKind} finishes separately and tests the next input size just once`, async () => {
+  test(`a pair after ${failureKind} finishes separately and tests the next input size just once`, async t => {
     config.health = { semantic_batch_pages: 2 };
     const pages = [..."abcdef"].map(page);
     for (const item of pages) if ((heavy ? "cdef" : "ab").includes(item.slug)) item.body = item.body.repeat(40);
@@ -345,7 +345,8 @@ for (const { failureKind, heavy, groups } of [
     assert.deepEqual(first.coverage.attempted_slugs, ["a", "b"]);
     assert.equal(first.coverage.audited_pages, 0);
     if (heavy) {
-      new Publisher(config, store).publish(proposal([page("z")]), "new evidence");
+      new Publisher(config, store).publish(proposal([page("held"), page("z")]), "new evidence");
+      deferPage(store, "semantic", store.wikiPage("held")!, "needs-evidence", {}, 21600);
       deferPage(store, "semantic", store.wikiPage("z")!, "in-progress");
     }
     const resume = async () => new Doctor(config, new Store(config, { readOnly: false }), segmentRunner(() => {})).semantic();
@@ -355,6 +356,15 @@ for (const { failureKind, heavy, groups } of [
       const held = (result.input_budget as Record<string, number>).deferred_pair_tokens;
       if (heavy && expected[0] === "c") assert.ok(held && held >= first.input_budget.estimated_prompt_tokens);
       else assert.equal(held, undefined);
+      // A segment can finish between the two halves. Neither a held finding
+      // nor an empty backlog should hide the rest of the selected group.
+      const finished = Date.parse(String(store.latestHealth("semantic")!.finished_at));
+      const clock = t.mock.method(Date, "now", () => finished + 299_999);
+      assert.equal(healthDue(config, store, "semantic"), false);
+      clock.mock.mockImplementation(() => finished + 300_000);
+      const split = expected[0] === "a" || expected[0] === "z" || Boolean(held);
+      assert.equal(healthDue(config, store, "semantic"), split, "next turn after " + expected);
+      clock.mock.restore();
     }
     assert.equal(store.getState("health_batch_limit_semantic"), "2");
     assert.equal(store.getState("health_sweep_deep"), null);

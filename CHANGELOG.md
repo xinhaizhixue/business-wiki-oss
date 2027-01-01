@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.0.20](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.20)
+
+- After an audit splits a batch, the worker can resume the remaining pages after five minutes, even if a separate review finishes in between. Previously, the rest of the batch could wait a full scan interval. The worker still respects review holds, provider cooldowns and the existing call budget.
+
 ## [1.0.19](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.19)
 
 - After a two-page audit times out or reaches an output limit, the worker checks both pages separately. It also checks the next pair separately once if the estimated input is at least as large.

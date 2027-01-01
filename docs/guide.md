@@ -118,6 +118,8 @@ An event queued for a separate retry can use the worker's reserved time before a
 
 If a two-page audit runs out of time or output space, the worker checks those pages separately. When it resumes batching, it compares the next pair's estimated input tokens with the failed pair. If that request is as large or larger, the worker checks these two pages separately too. This one-time precaution can cost an extra call when a pair would have succeeded. It leaves the evidence and review requirements in place.
 
+The worker can resume a split batch five minutes after the last check, even if another page finished its final review in between. The scheduler still needs an available run and an authorized Agent. Pages awaiting evidence keep their own review conditions. Once the worker clears the split, ordinary scan timing resumes.
+
 When an independent applicability check hits its output limit on a single page, the next eligible run can use the saved draft for a segmented review. The page, evidence and review inputs must still match. Each section and the final check must pass before the scope is published.
 
 When a reviewer disputes a segment, the next check sees the objection alongside the original material. The final reviewer also sees it. If repeated checks confirm an objection on unchanged material, the queue can show that page as waiting for evidence. Inspect the finding and update the cited source or correct the page. The worker can then reconsider it. A provider outage or an invalid response still follows the retry schedule.
