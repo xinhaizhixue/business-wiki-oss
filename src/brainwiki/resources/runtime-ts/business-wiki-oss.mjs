@@ -38858,7 +38858,7 @@ function readerPage(store, slug) {
 }
 
 // runtime/src/version.ts
-var VERSION = "1.0.22";
+var VERSION = "1.0.23";
 
 // runtime/src/lark-native-provider.ts
 import { spawnSync } from "node:child_process";
@@ -68373,11 +68373,12 @@ var Doctor = class {
       budget_adjustments: this.budgetAdjustments,
       runtime: "typescript"
     };
+    const lighterPair = acceptable && selected.length === 2 && !complete;
     this.store.setState(stateKey, stableJson({
       generation_id: published.generation_id,
       offset: complete ? 0 : nextOffset,
       single_until: splitUntil,
-      retry_pair_tokens: sweep.single_until ? sweep.retry_pair_tokens : void 0,
+      retry_pair_tokens: sweep.single_until || lighterPair ? sweep.retry_pair_tokens : void 0,
       after_slug: complete ? debt.pending ? pages.at(-1)?.slug ?? "" : "" : selected.at(-1)?.slug ?? "",
       ...turn.ordinaryState,
       scan_complete: complete

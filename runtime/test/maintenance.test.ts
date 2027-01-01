@@ -330,12 +330,15 @@ test("output exhaustion splits the same batch, isolates a failing singleton and 
 
 for (const { failureKind, heavy, groups } of [
   { failureKind: "output-limit", heavy: true, groups: [["a"], ["z"], ["b"], ["c"], ["d"], ["e", "f"]] },
-  { failureKind: "agent-timeout", heavy: false, groups: [["a"], ["b"], ["c", "d"], ["e", "f"]] },
+  { failureKind: "agent-timeout", heavy: false, groups: [["a"], ["b"], ["c", "d"], ["e"], ["f"], ["g", "h"]] },
 ] as const) {
-  test(`a pair after ${failureKind} finishes separately and tests the next input size just once`, async t => {
+  test(`a pair after ${failureKind} finishes separately and splits the next comparable pair just once`, async t => {
     config.health = { semantic_batch_pages: 2 };
-    const pages = [..."abcdef"].map(page);
-    for (const item of pages) if ((heavy ? "cdef" : "ab").includes(item.slug)) item.body = item.body.repeat(40);
+    const pages = [...(heavy ? "abcdef" : "abcdefgh")].map(page);
+    for (const item of pages) {
+      if (!heavy && "ab".includes(item.slug)) item.body = item.body.repeat(20);
+      if ((heavy ? "cdef" : "efgh").includes(item.slug)) item.body = item.body.repeat(40);
+    }
     new Publisher(config, store).publish(proposal(pages), "fixture");
     const failure = new AgentInvocationFailure("doctor", [failureKind === "agent-timeout" ? "timed out" : "output limit exceeded"],
       [{ provider: "traex", model: "default", category: failureKind, occurrences: 1 }]);
@@ -354,7 +357,7 @@ for (const { failureKind, heavy, groups } of [
       const result = await resume();
       assert.deepEqual((result.coverage as { audited_slugs: string[] }).audited_slugs, expected);
       const held = (result.input_budget as Record<string, number>).deferred_pair_tokens;
-      if (heavy && expected[0] === "c") assert.ok(held && held >= first.input_budget.estimated_prompt_tokens);
+      if (expected[0] === (heavy ? "c" : "e")) assert.ok(held && held >= first.input_budget.estimated_prompt_tokens);
       else assert.equal(held, undefined);
       // A segment can finish between the two halves. Neither a held finding
       // nor an empty backlog should hide the rest of the selected group.
@@ -367,6 +370,7 @@ for (const { failureKind, heavy, groups } of [
       clock.mock.restore();
     }
     assert.equal(store.getState("health_batch_limit_semantic"), "2");
+    assert.equal(JSON.parse(store.getState("health_sweep_semantic")!).retry_pair_tokens, undefined);
     assert.equal(store.getState("health_sweep_deep"), null);
   });
 }

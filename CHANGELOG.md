@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.0.23](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.23)
+
+- After a two-page audit times out or runs out of output space, a successful smaller pair no longer clears the size of the failed request. During the same run of pairs, the first pair at or above that size gets separate reviews. Smaller pairs still run together. This can avoid a failed request and its retry delay, at the cost of an extra call if that pair would have passed together.
+
 ## [1.0.22](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.22)
 
 - Semantic and deep audits send identical repository metadata once per source when this shortens the request. Each capture keeps its own citation, time, branch, commit and working tree state. This can keep a review within its original budget without splitting the page.
