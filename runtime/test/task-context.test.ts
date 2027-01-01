@@ -2059,6 +2059,56 @@ test("an interrupted group review splits validated drafts for independent checks
   assert.deepEqual(await resume("changed"), ["extractor", "skeptic"]);
 });
 
+for (const legacy of [false, true]) test(`a limited scope review resumes with the same evidence and a final pass (${legacy ? "legacy group objection" : "typed failure"})`, async () => {
+  const item = page("bounded-reread");
+  delete item.applicability;
+  publish([item]);
+  const original = store.wikiPage(item.slug)!;
+  const path: string[] = [];
+  class Limited extends IndexRunner {
+    override async run(...args: Parameters<AgentRunner["run"]>) {
+      const [role, prompt, schema, options] = args;
+      if (role === "extractor") { path.push(role); return super.run(...args); }
+      assert.equal(role, "skeptic");
+      if (schema === "review.schema.json") {
+        path.push("whole");
+        throw new AgentInvocationFailure(role, ["fixture"], [{ provider: "traex", model: "default", category: "output-limit", occurrences: 1 }]);
+      }
+      assert.equal(schema, "segment-review.schema.json");
+      const packet = JSON.parse(prompt.split("<review_packet>\n")[1]!.split("\n</review_packet>")[0]!);
+      assert.deepEqual(packet.proposed_applicability.evidence, original.sources);
+      if (legacy) assert.match(packet.previous_scope_review.details, /Check the date exception/);
+      else assert.equal(packet.previous_scope_review, undefined);
+      assert.equal(store.wikiPage(item.slug)!.applicability, undefined);
+      path.push(packet.phase);
+      const response = { segment: packet.segment, checked: packet.units.map((u: { key: string }) => u.key),
+        verdict: "clear", summary: "Matched each condition to its source." };
+      options?.validate?.(response);
+      return response;
+    }
+  }
+  const attempt = () => indexApplicability(new Store(config, { readOnly: false }),
+    { runner: new Limited(config), pages: [item.slug], reportFailure: true });
+  const first = await attempt();
+  assert.equal(first.indexed, 0);
+  assert.equal(first.deferred[0]?.reason, "review-unavailable");
+  assert.deepEqual(store.wikiPage(item.slug), original);
+  if (legacy) {
+    const receipt = progressData(store, "applicability", item.slug) as Record<string, unknown>;
+    delete receipt.reviewOutputLimited;
+    receipt.batchReview = "Check the date exception in the original evidence.";
+    receipt.error = "all configured Agent providers failed for role skeptic: traex/default: output limit exceeded";
+    deferPage(store, "applicability", original, "review-unavailable", receipt);
+  }
+  const second = await attempt();
+  assert.deepEqual(path, ["extractor", "whole", "segment", "coherence"]);
+  assert.equal(second.indexed, 1);
+  const written = store.wikiPage(item.slug)!;
+  assert.deepEqual(written.applicability?.evidence, original.sources);
+  assert.deepEqual(written.claims, original.claims);
+  assert.equal(written.body, original.body);
+});
+
 test("a partial group verdict before an outage cannot be bypassed by resuming a draft", async () => {
   const rows = ["a", "b"].map(slug => page(slug));
   for (const row of rows) delete row.applicability;

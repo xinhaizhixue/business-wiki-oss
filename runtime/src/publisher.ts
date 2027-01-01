@@ -15,7 +15,7 @@ import { join, relative } from "node:path";
 import type { BusinessWikiConfig, WikiPage, WikiProposal } from "./contracts.js";
 import { Store } from "./store.js";
 import { atomicWrite, sha256, stableJson, utcNow } from "./util.js";
-import { ValidationError, referenceKey, validateProposal } from "./validation.js";
+import { ValidationError, pageTitleKey, referenceKey, validateProposal } from "./validation.js";
 import { sourceRoles } from "./source-roles.js";
 
 const WIKI_LINK = /\[\[([a-z0-9][a-z0-9-]{0,79})(?:\|[^\]]+)?\]\]/g;
@@ -72,7 +72,7 @@ export function structuralReport(store: Store, pages: Map<string, WikiPage>): St
   for (const page of pages.values()) for (const id of evidenceIds(page)) ids.add(id);
   const found = store.knownEvidence(ids);
   for (const [slug, page] of pages) {
-    const normalizedTitle = page.title.trim().toLocaleLowerCase();
+    const normalizedTitle = pageTitleKey(page.title);
     titles.set(normalizedTitle, [...(titles.get(normalizedTitle) ?? []), slug]);
     const links = wikiLinkTargets(page.body, page.links);
     outbound.set(slug, links.size);

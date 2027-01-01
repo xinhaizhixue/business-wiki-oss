@@ -5,11 +5,12 @@ import test, { type TestContext } from "node:test";
 import { reserveAgentCall } from "../src/agent-budget.js";
 import { AgentInvocationFailure, type AgentRunner } from "../src/agent.js";
 import { indexRecovery } from "../src/applicability-schedule.js";
+import { eventTriageContract } from "../src/event-triage.js";
 import { addText } from "../src/ingest.js";
 import { deferPage } from "../src/maintenance-progress.js";
 import { Pipeline } from "../src/pipeline.js";
 import { Publisher } from "../src/publisher.js";
-import { retryAlone } from "../src/retry-policy.js";
+import { deferredRetry, proposalRetry, queueSchedule, retryAlone } from "../src/retry-policy.js";
 import { UpdatePreempted } from "../src/update-intent.js";
 import { sha256, stableJson } from "../src/util.js";
 import { Worker } from "../src/worker.js";
@@ -117,6 +118,103 @@ test("an eligible event batch or a smaller reserve keeps normal ordering", async
   config.worker = { ...(config.worker as Record<string, unknown>), max_run_seconds: 900, max_agent_calls_per_run: 12 };
   await worker.runOnce({ force: true });
   assert.deepEqual(order, ["structure", "semantic", "deep", "sources"]);
+});
+
+test("only the winning overdue isolated event can use the first round's reserve before audits", async t => {
+  const { root, config, store, old, worker, pipeline, consume, order, ids, page } = await setup(t);
+  store.finishItems("sources", [old]);
+  const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  for (const id of ["older", "due-first", "cooling"]) {
+    store.importSpooledEvent({ id, event_type: "UserPromptSubmit", cwd: root, payload: { prompt: id },
+      priority: 2, created_at: ago(id === "older" ? 180 : 120) });
+  }
+  const db = store.connect();
+  try {
+    const fail = db.prepare("UPDATE events SET attempts=1,error=?,available_at=? WHERE id=?");
+    fail.run(retryAlone, ago(25), "older");
+    fail.run(retryAlone, ago(40), "due-first");
+    fail.run(retryAlone, ago(-10), "cooling");
+  } finally { db.close(); }
+  pipeline.processItems = async (table, rows) => {
+    const result = await consume(table, rows);
+    assert.ok(reserveAgentCall(3600) <= 1200);
+    new Publisher(config, store).publish(proposal([page("from-event")]), "fixture");
+    return { ...result, published: true };
+  };
+  const result = await worker.runOnce({ force: true });
+  assert.deepEqual(order, ["structure", "events", "structure", "semantic", "deep"]);
+  assert.deepEqual(ids, ["due-first"]);
+  assert.equal(store.queueCounts()["events.queued"], 2);
+  assert.deepEqual(schedule(result), { rounds: 1, round_limit: 1, early_sources: 0, early_events: 1, early_deferred: false });
+  assert.equal((result.agent_budget as { calls: number }).calls, 3);
+  assert.equal(store.claimEventIds(["cooling"]).length, 0);
+});
+
+test("a reserved event respects ready sources, priority and the exact triage decision", async t => {
+  const { root, store, old } = await setup(t);
+  const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  for (const id of ["retry", "urgent"]) store.importSpooledEvent({ id, event_type: "UserPromptSubmit", cwd: root,
+    payload: { prompt: id }, priority: id === "urgent" ? 10 : 1, created_at: ago(90) });
+  const db = store.connect();
+  try {
+    db.prepare("UPDATE events SET attempts=1,error=?,available_at=? WHERE id='retry'").run(retryAlone, ago(25));
+    const cutoff = ago(20);
+    assert.deepEqual(store.claimOverdueEvent(cutoff, null), []);
+    store.finishItems("events", ["urgent"]);
+    assert.deepEqual(store.claimOverdueEvent(cutoff, null), []);
+    store.finishItems("sources", [old]);
+    assert.deepEqual(store.claimOverdueEvent(ago(30), null), []);
+    const { protocol } = eventTriageContract(store);
+    const claim = () => store.claimOverdueEvent(cutoff, protocol);
+    assert.deepEqual(claim(), []);
+    db.prepare(`INSERT INTO event_triage_decisions(event_id,payload_sha256,protocol_sha256,disposition,run_id,reviewed_at)
+      SELECT id,business_wiki_sha256(payload_json),'old','compile','fixture',? FROM events WHERE id='retry'`).run(ago(50));
+    assert.deepEqual(claim(), []);
+    db.prepare("UPDATE event_triage_decisions SET protocol_sha256=?,payload_sha256='old'").run(protocol);
+    assert.deepEqual(claim(), []);
+    db.exec("UPDATE event_triage_decisions SET payload_sha256=(SELECT business_wiki_sha256(payload_json) FROM events WHERE id='retry')");
+    const [winner] = claim();
+    assert.equal(winner?.id, "retry");
+    assert.equal(winner?.attempts, 1);
+  } finally { db.close(); }
+});
+
+test("a deferred isolated event keeps its ruling stage and can use a full ordinary run", async t => {
+  const { root, config, store, old, worker, order } = await setup(t);
+  store.finishItems("sources", [old]);
+  const when = "2020-01-01T00:00:00.000Z";
+  const marker = retryAlone + "Redraft for review. all configured Agent providers failed for role adjudicator: fixture";
+  store.importSpooledEvent({ id: "oversize", event_type: "UserPromptSubmit", cwd: root, payload: { prompt: "review" },
+    priority: 2, created_at: when });
+  const db = store.connect();
+  try {
+    db.prepare("UPDATE events SET attempts=2,error=?,available_at=? WHERE id='oversize'").run(marker, when);
+    const runner = { async run() {
+      order.push("compile");
+      for (let i = 0; i < 9; i++) reserveAgentCall(10);
+      throw new Error("the ninth call should not run");
+    } } as unknown as AgentRunner;
+    const attempt = new Worker(config, store, new Pipeline(config, store, runner));
+    attempt.doctor.structural = worker.doctor.structural;
+    attempt.doctor.semantic = worker.doctor.semantic;
+    const result = await attempt.runOnce({ force: true });
+    assert.deepEqual(order, ["structure", "compile", "semantic", "deep"]);
+    assert.equal((result.agent_budget as { calls: number }).calls, 10);
+    assert.equal(schedule(result)?.early_deferred, true);
+    const row = db.prepare("SELECT attempts,status,error FROM events WHERE id='oversize'").get()!;
+    assert.equal(row.attempts, 2);
+    assert.equal(queueSchedule(String(row.status), 2, row.error), "budget");
+    assert.equal(proposalRetry(row.error), "redraft");
+    const cooled = deferredRetry(row.error, "cooling", "cooldown");
+    assert.equal(queueSchedule("queued", 2, cooled), "cooldown");
+    assert.equal(proposalRetry(cooled), "redraft");
+    assert.equal(deferredRetry(cooled, "deferred", "budget"), row.error);
+    db.prepare("UPDATE events SET available_at=? WHERE id='oversize'").run(when);
+  } finally { db.close(); }
+  order.length = 0;
+  await worker.runOnce({ force: true });
+  assert.deepEqual(order, ["structure", "semantic", "deep", "events"]);
+  assert.equal(store.readyWorkCount(), 0);
 });
 
 test("one long overdue single retry can regain its place without taking the next round or overriding priority", async t => {

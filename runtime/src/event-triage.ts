@@ -133,17 +133,24 @@ export function decodeTriageValue(value: unknown, dictionary: Record<string, str
   throw new Error("unknown triage value encoding");
 }
 
-export async function triageQueuedEvents(store: Store, options: { limit?: number; apply?: boolean; run?: boolean; maxChars?: number; runner?: AgentRunner; reconsider?: boolean; enable?: boolean } = {}): Promise<Record<string, unknown>> {
-  const limit = options.limit ?? 256;
-  if (!Number.isInteger(limit) || limit < 1 || limit > 1000) throw new Error("triage limit must be between 1 and 1000");
-  const maxChars = options.maxChars ?? 96000;
-  if (!Number.isFinite(maxChars) || maxChars < 12000 || maxChars > 180000) throw new Error("triage packet budget must be 12000..180000 characters");
+const defaultTriageChars = 96_000;
+
+export function eventTriageContract(store: Store, maxChars = defaultTriageChars) {
   const instructions = readFileSync(join(store.config._brain_home, "prompts", "event-triage.md"), "utf8");
   const reviewInstructions = readFileSync(join(store.config._brain_home, "prompts", "event-triage-review.md"), "utf8");
   const groupSchema = join(store.config._brain_home, "schema", "scope-review.schema.json");
   const groupContract = existsSync(groupSchema) ? readFileSync(groupSchema, "utf8") : null;
   const protocol = sha256(stableJson({ version: 3, maxChars, instructions, reviewInstructions, groupContract,
     schemas: ["event-triage.schema.json", "review.schema.json"].map(name => readFileSync(join(store.config._brain_home, "schema", name), "utf8")) }));
+  return { instructions, reviewInstructions, groupContract, protocol };
+}
+
+export async function triageQueuedEvents(store: Store, options: { limit?: number; apply?: boolean; run?: boolean; maxChars?: number; runner?: AgentRunner; reconsider?: boolean; enable?: boolean } = {}): Promise<Record<string, unknown>> {
+  const limit = options.limit ?? 256;
+  if (!Number.isInteger(limit) || limit < 1 || limit > 1000) throw new Error("triage limit must be between 1 and 1000");
+  const maxChars = options.maxChars ?? defaultTriageChars;
+  if (!Number.isFinite(maxChars) || maxChars < 12000 || maxChars > 180000) throw new Error("triage packet budget must be 12000..180000 characters");
+  const { instructions, reviewInstructions, groupContract, protocol } = eventTriageContract(store, maxChars);
   if (options.enable) {
     if (!options.run || !options.apply || store.readOnly) throw new Error("enabling automatic triage requires a writable owner --run --apply operation");
     store.setState("event-triage.enabled", "1");

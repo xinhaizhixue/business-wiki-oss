@@ -18,6 +18,10 @@ const REPOSITORY_LOCATOR = /^repo=(?<repository>(?:[A-Za-z0-9_.-]|%[0-9A-F]{2})+
 
 type JsonObject = Record<string, unknown>;
 
+export function pageTitleKey(title: string): string {
+  return title.trim().toLocaleLowerCase();
+}
+
 export class ValidationError extends Error {
   readonly errors: string[];
 
@@ -201,7 +205,7 @@ export function validateProposal(
   for (const [pageIndex, page] of proposal.pages.entries()) {
     const prefix = `$.pages[${pageIndex}]`;
     if (containsUnapproved(page, allowedFor(page.sources))) errors.push(`${prefix}: possible secret or personal identifier detected`);
-    const title = page.title.trim().toLocaleLowerCase();
+    const title = pageTitleKey(page.title);
     if (slugs.has(page.slug)) errors.push(`${prefix}.slug: duplicate slug`);
     if (titles.has(title)) errors.push(`${prefix}.title: duplicate title`);
     slugs.add(page.slug);

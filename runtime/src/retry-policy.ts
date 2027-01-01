@@ -34,6 +34,7 @@ export const retryAlone = limited + "(retry separately). ";
 const rejectedAlone = rejected + "(retry separately). ";
 const isolated = [retryAlone, rejectedAlone];
 const redraft = "Redraft for review. ";
+const pause = /^\[(budget|cooldown)\] /;
 export const isolatedOutputPatterns = isolated.map(prefix => prefix + "*");
 export function outputRetryHint(rows: QueueRow[], kind: "output-limit" | "ruling-limit" | "invalid-output" = "output-limit"): string {
   const invalid = kind === "invalid-output";
@@ -64,15 +65,35 @@ export function retryIndividually(error: unknown): boolean {
   // Older queues have no group marker. Only isolate a provider failure
   // whose reported attempts all reached their output limits.
   if (!value.startsWith(providerError)) return false;
-  const attempts = providerFailureBreakdown(value);
+  return onlyOutputLimits(providerFailureBreakdown(value));
+}
+
+export function onlyOutputLimits(attempts: ProviderFailureSummary[]): boolean {
   return attempts.length > 0 && attempts.every(item => item.category === "output-limit");
+}
+
+export function legacyReviewLimit(error: unknown): boolean {
+  return typeof error === "string" && error.startsWith(roleFailure + "skeptic: ") &&
+    onlyOutputLimits(providerFailureBreakdown(error));
+}
+
+// Keep the isolation prefix used for ordering. Replace the pause on
+// successive deferrals so the original stage never moves out of reach.
+export function deferredRetry(error: unknown, reason: string, kind: "budget" | "cooldown"): string {
+  if (!retryIndividually(error)) return reason;
+  const value = String(error);
+  const prefix = isolated.find(p => value.startsWith(p));
+  const stage = prefix ? value.slice(prefix.length).replace(pause, "") : value.slice("AgentInvocationFailure: ".length);
+  return (prefix ?? retryAlone) + `[${kind}] ` + stage;
 }
 
 /** Only the leading provider role identifies the failed stage. An
  * adjudication retry can keep the original extraction and review inputs. */
 export function proposalRetry(error: unknown): "extractor" | "adjudicator" | "both" | "redraft" | "validation" | undefined {
   if (!retryIndividually(error)) return;
-  const value = String(error);
+  const raw = String(error);
+  const prefix = isolated.find(p => raw.startsWith(p));
+  const value = prefix ? prefix + raw.slice(prefix.length).replace(pause, "") : raw;
   if (isolated.some(prefix => value.startsWith(prefix + redraft))) return "redraft";
   // Preserve the compact draft request AND the need to review a new
   // no-op if that draft previously reached adjudication.
@@ -95,6 +116,9 @@ export function queueSchedule(status: string, attempts: number, error: unknown):
   const hint = String(error ?? "").slice(0, scheduleHintLength);
   if (hint.startsWith("all Agent providers cooling down until ")) return "cooldown";
   if (/^Background work deferred by (requests|deadline) budget$/.test(hint)) return "budget";
+  const prefix = isolated.find(p => hint.startsWith(p));
+  const paused = prefix && pause.exec(hint.slice(prefix.length))?.[1];
+  if (paused === "budget" || paused === "cooldown") return paused;
   if (hint === updateInterruption ||
       hint === "source batch exceeds visual review budget" || hint === "remaining complete event windows require review" ||
       hint === "recovered orphaned processing item" || hint === "new provenance arrived during processing") return;

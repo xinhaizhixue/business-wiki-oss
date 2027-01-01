@@ -14,6 +14,18 @@ function hasPageNames(db: DatabaseSync) {
   return db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='page_names'").get();
 }
 
+/** Publisher hints need the real titles, even if an alias matched. SQLite
+ * NOCASE only folds ASCII, so let the caller compare other cased scripts. */
+export function titleCandidates(db: DatabaseSync, titles: string[]) {
+  const unicodeCase = titles.some(title => {
+    const rest = title.replace(/[\u0000-\u007f]/g, "");
+    return rest.toUpperCase() !== rest.toLowerCase();
+  });
+  if (unicodeCase || !hasPageNames(db)) return db.prepare("SELECT slug,title FROM pages").iterate();
+  return db.prepare(`SELECT p.slug,p.title FROM page_names n JOIN pages p ON p.slug=n.slug
+    WHERE n.name IN (SELECT value FROM json_each(?))`).iterate(JSON.stringify(titles));
+}
+
 /** Index only the names, not every mention of those names in prose. Install
  * after the legacy aliases column exists. Triggers keep the derived rows in
  * the same transaction as full publication, small edits and rollback. */
