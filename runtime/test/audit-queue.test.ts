@@ -206,12 +206,15 @@ test("a split deep audit cannot wake unrelated work for a missing or held bounda
   const state = readAuditCursor(f.store, "deep");
   const finished = Date.parse(String(f.store.latestHealth("deep")!.finished_at));
   t.mock.method(Date, "now", () => finished + 300_000);
-  for (const boundary of ["a", "gone", "held", "b"]) {
-    f.store.setState(f.state, JSON.stringify({ ...state, single_until: boundary }));
-    assert.equal(healthDue(f.config, f.store, "deep"), boundary === "b", boundary);
+  for (const field of ["retry_through_slug", "single_until"]) {
+    for (const boundary of ["a", "gone", "held", "b"]) {
+      f.store.setState(f.state, JSON.stringify({ ...state, [field]: boundary }));
+      assert.equal(healthDue(f.config, f.store, "deep"), boundary === "b", field + " " + boundary);
+    }
   }
   assert.deepEqual(coverage(await f.run()).audited_slugs, ["b"]);
   assert.equal(readAuditCursor(f.store, "deep").single_until, undefined);
+  assert.equal(readAuditCursor(f.store, "deep").retry_through_slug, undefined);
   assert.equal(healthDue(f.config, f.store, "deep"), false);
   assert.equal(f.queue().get("held")?.waitingForEvidence, true);
 });
