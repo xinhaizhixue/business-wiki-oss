@@ -93,7 +93,7 @@ function audit(input: unknown) {
   const issues = list(entry.issues);
   const budget = row(entry.input_budget);
   const split = list(entry.budget_adjustments).map(row).find(item => item.reason === "review-needs-split");
-  const sizes = "shared_fields original_chars original_tokens input_chars estimated_tokens";
+  const sizes = "shared_fields shared_verified_claims original_chars original_tokens input_chars estimated_tokens";
   return {
     kind: code(entry.kind), phase: code(entry.phase), decision: code(entry.decision),
     ...(budget.review ? { review: counters(budget.review, sizes) } : {}),
