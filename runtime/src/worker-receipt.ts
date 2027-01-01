@@ -96,6 +96,7 @@ function audit(input: unknown) {
   const sizes = "shared_fields shared_verified_claims original_chars original_tokens input_chars estimated_tokens";
   return {
     kind: code(entry.kind), phase: code(entry.phase), decision: code(entry.decision),
+    ...counters(budget, "observation_chars_saved"),
     ...(budget.review ? { review: counters(budget.review, sizes) } : {}),
     ...(budget.adjudication ? { adjudication: counters(budget.adjudication, sizes) } : {}),
     ...(split ? { split: { stage: code(split.stage), reason: code(split.reason), ...counters(split, "actual_chars estimated_tokens") } } : {}),

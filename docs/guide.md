@@ -120,6 +120,8 @@ If a two-page audit runs out of time or output space, the worker checks those pa
 
 If a final audit would exceed the input budget, the worker checks for verified claims repeated in the current page, draft and protected history. When all three copies match exactly, the reviewer can read one complete record and its references in both page versions. Changes in confidence, status or evidence stay visible. Every objection still goes to the final reviewer. If the request remains too large, the worker splits it.
 
+When an audit sees several captures of one source, it can send a repeated path or content hash once for that source. Different values stay with their captures. Each citation still identifies the original observation. When present, `input_budget.observation_chars_saved` measures the net reduction in the planned diagnosis prompt, including the instructions for reading the shared fields. It excludes later review calls.
+
 The worker can resume a split batch five minutes after the last check, even if another page finished its final review in between. The scheduler still needs an available run and an authorized Agent. Pages awaiting evidence keep their own review conditions. Once the worker clears the split, ordinary scan timing resumes.
 
 When an independent applicability check hits its output limit on a single page, the next eligible run can use the saved draft for a segmented review. The page, evidence and review inputs must still match. Each section and the final check must pass before the scope is published.

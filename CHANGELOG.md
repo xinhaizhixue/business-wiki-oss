@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.0.22](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.22)
+
+- Semantic and deep audits send identical repository metadata once per source when this shortens the request. Each capture keeps its own citation, time, branch, commit and working tree state. This can keep a review within its original budget without splitting the page.
+
 ## [1.0.21](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.21)
 
 - A final audit can now refer to a protected claim when the same page and its proposed revision contain identical copies. This can avoid repeating the diagnosis and independent review after a batch splits. The final reviewer still sees the full claim, its evidence and every objection. Oversized cases still split when needed.

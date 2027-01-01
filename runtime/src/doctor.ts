@@ -342,9 +342,11 @@ export class Doctor {
         repositories: Array.isArray(this.config.roots) ? this.config.roots : [], pages: pageViews, evidence };
       // Charge the real encoded prompt, including instructions, structural details
       // and citation transport. Counting pages alone hid an unbounded report.
-      const encoded = agentInputPrompt(this.config, aliasCompilerPrompt(prompt(this.config, "doctor", packet)).prompt, "proposal.schema.json");
+      const transport = aliasCompilerPrompt(prompt(this.config, "doctor", packet));
+      const encoded = agentInputPrompt(this.config, transport.prompt, "proposal.schema.json");
       const tokens = estimatedTokenCount(encoded);
       inputBudget = { prompt_chars: encoded.length, estimated_prompt_tokens: tokens, max_chars: limits.chars, max_tokens: limits.tokens };
+      if (transport.observationCharsSaved) inputBudget.observation_chars_saved = transport.observationCharsSaved;
       this.attempt = { phase:"preflight", coverage, input_budget:inputBudget };
       const incomplete = tooLarge || missingPassage || evidence.length !== allIds.length;
       // Reserve room for a possible repair without leaving a quarter of
