@@ -38858,7 +38858,7 @@ function readerPage(store, slug) {
 }
 
 // runtime/src/version.ts
-var VERSION = "1.0.23";
+var VERSION = "1.0.24";
 
 // runtime/src/lark-native-provider.ts
 import { spawnSync } from "node:child_process";
@@ -67949,6 +67949,7 @@ var Doctor = class {
   runner;
   publisher;
   attempt = {};
+  heldPair;
   // Private page-bound notes must stay out of health reports.
   interruptedReview = {};
   budgetAdjustments = [];
@@ -67965,6 +67966,7 @@ var Doctor = class {
       try {
         if (this.budgetAdjustments.length && this.attempt.phase === "adjudication") requireAgentCalls(3);
         this.attempt = {};
+        this.heldPair = void 0;
         this.interruptedReview = {};
         if (!structural || structural.generation_id !== this.store.getState("current_generation")) structural = this.structural(true);
         return await this.semanticBatch(deep, structural, sweep);
@@ -67987,8 +67989,8 @@ var Doctor = class {
         const message = redactText(error instanceof Error ? error.message : String(error)).slice(0, 2e3);
         const audited = Number(object10(this.attempt.coverage).audited_pages ?? 0);
         const attempts = error instanceof AgentInvocationFailure ? error.attempts : [];
-        const pairOverrun = audited === 2 && attempts.length > 0 && attempts.every((item) => item.category === "output-limit" || item.category === "agent-timeout");
-        const exhausted = pairOverrun || attempts.some((item) => item.category === "output-limit");
+        const overrun = audited <= 2 && attempts.length > 0 && attempts.every((item) => item.category === "output-limit" || item.category === "agent-timeout");
+        const exhausted = overrun || attempts.some((item) => item.category === "output-limit");
         const inputFailure = exhausted || error instanceof AgentInputBudgetExceeded || invalidAgentOutput(error) || /timed out|input.*budget|prompt.*budget|duplicate normalized|schema|evidence.*match/i.test(message) || error instanceof ValidationError;
         const nextBatch = inputFailure && audited > 1 ? Math.max(1, Math.floor(audited / 2)) : null;
         if (nextBatch) this.store.setState(`health_batch_limit_${kind}`, String(nextBatch));
@@ -68007,7 +68009,7 @@ var Doctor = class {
           this.store.setState(`health_sweep_${kind}`, stableJson({
             ...sweep,
             single_until: attempted.audited_slugs.at(-1),
-            retry_pair_tokens: pairOverrun ? object10(this.attempt.input_budget).estimated_prompt_tokens : void 0
+            retry_pair_tokens: overrun ? object10(this.attempt.input_budget).estimated_prompt_tokens : void 0
           }));
         }
         let isolated2 = false;
@@ -68019,7 +68021,10 @@ var Doctor = class {
               generation_id: attempted.generation_id,
               after_slug: failed.slug,
               scan_complete: attempted.remaining_pages === 0,
-              single_until: splitBoundary(sweep, failed.slug, attempted.remaining_pages === 0),
+              single_until: this.splitUntil(kind, sweep, failed.slug, attempted.remaining_pages === 0),
+              // The last page could not fit even on its own. A successful
+              // recovery page cannot establish that two will fit together.
+              split_next_pair: overrun && sweep.single_until === failed.slug && attempted.remaining_pages !== 0 ? true : void 0,
               ...ordinaryTurn(sweep, Number(attempted.pending_pages) > 0)
             }));
             isolated2 = true;
@@ -68041,6 +68046,13 @@ var Doctor = class {
         throw error;
       }
     }
+  }
+  // Commit the other half only when the cursor advances. An isolated
+  // failure or a transfer to segmented review also advances the cursor.
+  splitUntil(kind, sweep, after2, complete) {
+    if (!this.heldPair) return splitBoundary(sweep, after2, complete);
+    this.store.setState(`health_batch_limit_${kind}`, "1");
+    return this.heldPair.end;
   }
   async semanticBatch(deep, structural, sweep) {
     const started = utcNow();
@@ -68121,8 +68133,9 @@ var Doctor = class {
         generation_id: generation2,
         after_slug: done ? "" : cursor,
         scan_complete: scanDone,
-        single_until: splitBoundary(sweep, cursor, scanDone),
-        retry_pair_tokens: sweep.retry_pair_tokens,
+        single_until: this.splitUntil(kind, sweep, cursor, scanDone),
+        retry_pair_tokens: this.heldPair || scanDone ? void 0 : sweep.retry_pair_tokens,
+        split_next_pair: this.heldPair || scanDone ? void 0 : sweep.split_next_pair,
         ...turn.deferred ? turn.deferredState : turn.ordinaryState
       }));
       this.store.recordHealth(kind, status, report2, generation2, started);
@@ -68140,7 +68153,6 @@ var Doctor = class {
     let packet = {};
     let coverage = {};
     let inputBudget = {};
-    let heldPair;
     let nextOffset = offset;
     let complete = false;
     for (; ; ) {
@@ -68246,11 +68258,12 @@ var Doctor = class {
       const tokensHeld = selected.length > 1 ? Math.min(limits.tokens / 4, 3e3) : 0;
       if (!incomplete && encoded.length + charsHeld <= limits.chars && tokens + tokensHeld <= limits.tokens) {
         const previous = sweep.retry_pair_tokens;
-        if (!sweep.single_until && selected.length === 2 && typeof previous === "number" && previous > 0 && tokens >= previous) {
-          heldPair = { end: selected.pop().slug, tokens };
+        const comparable = typeof previous === "number" && previous > 0 && tokens >= previous;
+        if (!sweep.single_until && selected.length === 2 && (sweep.split_next_pair === true || comparable)) {
+          this.heldPair = { end: selected.pop().slug, tokens };
           continue;
         }
-        if (heldPair) inputBudget.deferred_pair_tokens = heldPair.tokens;
+        if (this.heldPair) inputBudget.deferred_pair_tokens = this.heldPair.tokens;
         break;
       }
       if (selected.length === 1) {
@@ -68350,10 +68363,9 @@ var Doctor = class {
     }
     const debt = progressSummary(this.store, kind);
     coverage.pending_pages = debt.pending;
-    const splitUntil = heldPair?.end ?? splitBoundary(sweep, selected.at(-1)?.slug ?? "", complete);
+    const splitUntil = this.splitUntil(kind, sweep, selected.at(-1)?.slug ?? "", complete);
     const grow = !splitUntil && acceptable && !this.budgetAdjustments.length && adaptive < configuredPages && selected.length === pageLimit && Number(inputBudget.prompt_chars) < limits.chars * 0.75 && Number(inputBudget.estimated_prompt_tokens) < limits.tokens * 0.75;
-    if (heldPair) this.store.setState(`health_batch_limit_${kind}`, "1");
-    else if (grow) {
+    if (grow) {
       const small = proposal.decision === "noop" && Number(inputBudget.prompt_chars) < limits.chars / 2 && Number(inputBudget.estimated_prompt_tokens) < limits.tokens / 2;
       this.store.setState(`health_batch_limit_${kind}`, String(Math.min(configuredPages, small ? adaptive * 2 : adaptive + 1)));
     }
@@ -68373,12 +68385,13 @@ var Doctor = class {
       budget_adjustments: this.budgetAdjustments,
       runtime: "typescript"
     };
-    const lighterPair = acceptable && selected.length === 2 && !complete;
+    const lighterPair = acceptable && selected.length === 2;
     this.store.setState(stateKey, stableJson({
       generation_id: published.generation_id,
       offset: complete ? 0 : nextOffset,
       single_until: splitUntil,
-      retry_pair_tokens: sweep.single_until || lighterPair ? sweep.retry_pair_tokens : void 0,
+      split_next_pair: acceptable && !complete && pageLimit === 1 ? sweep.split_next_pair : void 0,
+      retry_pair_tokens: !complete && (sweep.single_until || lighterPair) ? sweep.retry_pair_tokens : void 0,
       after_slug: complete ? debt.pending ? pages.at(-1)?.slug ?? "" : "" : selected.at(-1)?.slug ?? "",
       ...turn.ordinaryState,
       scan_complete: complete
