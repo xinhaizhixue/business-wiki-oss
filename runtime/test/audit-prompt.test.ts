@@ -162,6 +162,43 @@ test("a bounded ruling retains every protected claim and the independent objecti
   }
 });
 
+test("a ruling that fits shares exact history only when the complete request shrinks", async t => {
+  const { config, page } = await fixture(t);
+  const current = page("terrace");
+  current.claims[0]!.status = "verified";
+  const review = { verdict: "revise", required_actions: ["Keep the preview exception."] };
+  const packet = { audit_kind: "deep", current_pages: [current], extractor_proposal: proposal([current]),
+    skeptic_or_gate_review: review, protected_existing_verified_claims: [{ slug: current.slug, claims: current.claims }] };
+  const budget = { maxChars: 120000, maxTokens: 32000 };
+  const encode = (text: string) => agentInputPrompt(config, aliasCompilerPrompt(text, { config, budget }).prompt, "proposal.schema.json");
+  const counters: AuditTransport[] = [];
+  const send = () => auditReviewPrompt(config, packet, "adjudicator", budget, render, info => counters.push(info));
+  assert.equal(send(), render(packet));
+  assert.equal(counters.length, 0);
+
+  current.claims[0]!.text += " 限定在预览环境。".repeat(90);
+  const original = render(packet);
+  const sent = send();
+  const received = parse(sent);
+  assert.equal(counters.length, 1);
+  assert.equal(counters[0]!.shared_verified_claims, 1);
+  const before = encode(original);
+  const after = encode(sent);
+  assert.ok(before.length <= budget.maxChars && estimatedTokenCount(before) <= budget.maxTokens);
+  assert.ok(after.length < before.length && estimatedTokenCount(after) < estimatedTokenCount(before));
+  const prior = received.current_pages[0];
+  const draft = received.extractor_proposal.pages[0];
+  assert.deepEqual(prior.unchanged_from_proposal, ["sources"]);
+  prior.sources = draft.sources;
+  delete prior.unchanged_from_proposal;
+  for (const view of [prior, draft]) {
+    assert.deepEqual(view.claims, [{ protected_claim: 1 }]);
+    view.claims = received.protected_existing_verified_claims[0].claims;
+  }
+  assert.deepEqual(received, packet);
+  assert.equal(render(packet), original);
+});
+
 test("ruling references preserve claim order and leave every differing binding inline", async t => {
   const { config, page } = await fixture(t);
   const current = page("orchid");

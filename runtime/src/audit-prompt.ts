@@ -95,10 +95,14 @@ export function auditReviewPrompt(
   const encode = (text: string) => agentInputPrompt(config, aliasCompilerPrompt(text, ruling).prompt, schema);
   const full = render(packet);
   const original = encode(full);
-  if (withinAgentInputBudget(original, budget)) return full;
+  const fits = withinAgentInputBudget(original, budget);
+  if (fits && !adjudicating) return full;
   const proposal = packet[key] as WikiProposal;
   let lastCount = 0;
   for (const mode of ["prose", "fields", "history"] as const) {
+    // A ruling may repeat each protected claim three times even when it fits.
+    // For an oversized packet, keep trying the least intrusive encoding first.
+    if (fits && mode !== "history") continue;
     if (mode === "history" && !adjudicating) break;
     const shared = shareCurrentFields(packet, proposal, mode);
     if (!shared || (mode !== "history" && shared.count === lastCount)) continue;
@@ -107,20 +111,22 @@ export function auditReviewPrompt(
       "Each current_pages[].unchanged_from_proposal lists fields identical to the same slug in " +
       key + ".pages. Read those exact values for BOTH versions. All other fields are independent. " +
       "Do not copy this transport marker into a response. A shared value is not independent evidence.\n" +
-      (shared.sharedClaims ? "In current_pages and extractor_proposal.pages, a claim object with only protected_claim " +
-        "refers to that 1-based position in protected_existing_verified_claims for the SAME slug. " +
-        "Read the complete claim, including status, confidence and exact evidence. " +
-        "Never emit these markers. Address all objections.\n" : "") +
+      (shared.sharedClaims ? "Read each {\"protected_claim\":n} as claim n (1-based) in protected_existing_verified_claims " +
+        "for the same slug, including status, confidence and exact evidence. Resolve all objections. Never emit markers. " +
+        "Omit unchanged protected claims only if another cited claim remains.\n" : "") +
       render({ ...packet, current_pages: shared.pages, [key]: shared.draft });
     const encoded = encode(compact);
     if (!withinAgentInputBudget(encoded, budget)) continue;
+    const originalTokens = estimatedTokenCount(original);
+    const encodedTokens = estimatedTokenCount(encoded);
+    if (fits && (encoded.length >= original.length || encodedTokens >= originalTokens)) return full;
     record?.({
       shared_fields: shared.count,
       ...(shared.sharedClaims ? { shared_verified_claims: shared.sharedClaims } : {}),
       original_chars: original.length,
-      original_tokens: estimatedTokenCount(original),
+      original_tokens: originalTokens,
       input_chars: encoded.length,
-      estimated_tokens: estimatedTokenCount(encoded),
+      estimated_tokens: encodedTokens,
     });
     return compact;
   }
