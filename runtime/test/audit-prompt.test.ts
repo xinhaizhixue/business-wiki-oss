@@ -60,6 +60,89 @@ for (const stage of ["semantic review", "adjudicator"] as const) {
   });
 }
 
+test("a bounded ruling retains every protected claim and the independent objection without restarting the audit", async t => {
+  const { config, store, page } = await fixture(t);
+  config.health = { deep_batch_pages: 2, max_prompt_chars: 50000, max_prompt_tokens: 8500 };
+  const originals = ["fern", "sage"].map(slug => {
+    const old = page(slug);
+    const claim = old.claims[0]!;
+    old.claims = Array.from({ length: 5 }, (_, i) => ({
+      ...claim, status: "verified", confidence: 0.9,
+      text: `${slug} condition ${i}. ` + "The menu needs a matching release target. ".repeat(13).trim(),
+    }));
+    return old;
+  });
+  new Publisher(config, store).publish(proposal(originals), "fixture");
+  const review = { verdict: "revise", reason: "Narrow the release scope", unsupported_claims: [], conflicts: [],
+    required_actions: ["Keep the documented target condition."] };
+  const roles: string[] = [];
+  const runner = { config, async run(role: string, text: string) {
+    roles.push(role);
+    const packet = parse(text);
+    if (role === "doctor") return proposal(packet.pages.map(({ slug }: { slug: string }) => page(slug)));
+    if (role === "skeptic") {
+      assert.equal(packet.proposal.pages[0].claims.length, 6);
+      return review;
+    }
+    assert.equal(role, "adjudicator");
+    assert.deepEqual(packet.skeptic_or_gate_review, review);
+    assert.equal(packet.evidence.length, 1);
+    for (const [i, current] of packet.current_pages.entries()) {
+      const old = originals.find(item => item.slug === current.slug)!;
+      const history = packet.protected_existing_verified_claims[i];
+      assert.equal(history.slug, old.slug);
+      assert.deepEqual(history.claims.map((c: { text: string }) => c.text), old.claims.map(c => c.text));
+      const refs = old.claims.map((_, j) => ({ protected_claim: j + 1 }));
+      assert.deepEqual(packet.current_pages[i].claims, refs);
+      assert.deepEqual(packet.extractor_proposal.pages[i].claims.slice(1), refs);
+      assert.equal(packet.extractor_proposal.pages[i].claims[0].status, "provisional");
+    }
+    return proposal(packet.current_pages.map(({ slug }: { slug: string }) =>
+      ({ ...page(slug), summary: "Only for the documented target." })));
+  } } as unknown as AgentRunner;
+  const result = await new Doctor(config, store, runner).semantic(true);
+  assert.deepEqual(roles, ["doctor", "skeptic", "adjudicator"]);
+  const { adjudication } = result.input_budget as { adjudication: AuditTransport };
+  assert.ok(adjudication.original_tokens > 8500 && adjudication.estimated_tokens <= 8500);
+  const log = JSON.stringify(workerReceipt({ health: [result] }));
+  assert.match(log, /"shared_verified_claims":10/);
+  assert.doesNotMatch(log, /matching release target|Keep the documented target/);
+  assert.equal((result.coverage as { audited_pages: number }).audited_pages, 2);
+  for (const old of originals) {
+    const stored = store.wikiPage(old.slug)!;
+    assert.equal(stored.summary, "Only for the documented target.");
+    assert.deepEqual(stored.claims.filter(c => c.status === "verified"), old.claims);
+  }
+});
+
+test("ruling references preserve claim order and leave every differing binding inline", async t => {
+  const { config, page } = await fixture(t);
+  const current = page("orchid");
+  const prior = { ...current.claims[0]!, status: "verified" as const, text: "Only on the original target. ".repeat(50) };
+  current.claims = [{ ...prior, text: "Previous source." }, prior, current.claims[0]!];
+  const draft = structuredClone(current);
+  draft.claims[0]!.evidence = [{ ...prior.evidence[0]!, locator: "chars:1-59" }];
+  draft.claims.push(draft.claims.shift()!);
+  const history = [{ slug: current.slug, claims: current.claims.slice(0, 2) }];
+  const packet = { audit_kind: "semantic", current_pages: [current], extractor_proposal: proposal([draft]),
+    protected_existing_verified_claims: history };
+  const original = render(packet);
+  const maxChars = agentInputPrompt(config, aliasCompilerPrompt(original).prompt, "proposal.schema.json").length - 700;
+  const call = (data: Record<string, unknown>) => auditReviewPrompt(config, data, "adjudicator", { maxChars }, render);
+  const view = parse(call(packet));
+  assert.deepEqual(view.protected_existing_verified_claims, history);
+  assert.deepEqual(view.current_pages[0].claims, [current.claims[0], { protected_claim: 2 }, current.claims[2]]);
+  assert.deepEqual(view.extractor_proposal.pages[0].claims, [{ protected_claim: 2 }, draft.claims[1], draft.claims[2]]);
+  assert.equal(render(packet), original);
+  for (const changed of [
+    { protected_existing_verified_claims: [{ ...history[0], slug: "other" }] },
+    { protected_existing_verified_claims: [...history, ...history] },
+    { current_pages: [{ ...current, body_truncated: true }] },
+  ]) assert.throws(() => call({ ...packet, ...changed }), AgentInputBudgetExceeded);
+  draft.claims[0]!.confidence = 0.4;
+  assert.throws(() => call(packet), AgentInputBudgetExceeded);
+});
+
 test("only a complete same-page draft body can be reused in a ruling and only within budget", async t => {
   const { config, page } = await fixture(t);
   const draft = page("alpha");

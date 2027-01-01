@@ -38858,7 +38858,7 @@ function readerPage(store, slug) {
 }
 
 // runtime/src/version.ts
-var VERSION = "1.0.20";
+var VERSION = "1.0.21";
 
 // runtime/src/lark-native-provider.ts
 import { spawnSync } from "node:child_process";
@@ -66733,28 +66733,59 @@ async function runWithEvidenceAliases(runner, ...args) {
 }
 
 // runtime/src/audit-prompt.ts
-function shareCurrentFields(packet, proposal, includeClaims) {
+function sharedHistory(current, draft, history, slug) {
+  const lists = history.filter((item) => item.slug === slug);
+  const claims = lists[0]?.claims;
+  if (lists.length !== 1 || !Array.isArray(claims) || stableJson(current.filter((c) => c.status === "verified")) !== stableJson(claims)) return;
+  const keys2 = new Set(draft.map(stableJson));
+  const positions = /* @__PURE__ */ new Map();
+  claims.forEach((claim, index) => {
+    const key2 = stableJson(claim);
+    if (keys2.has(key2)) positions.set(key2, index + 1);
+  });
+  if (!positions.size) return;
+  const reference2 = (claim) => {
+    const position = positions.get(stableJson(claim));
+    return position ? { protected_claim: position } : claim;
+  };
+  return { current: current.map(reference2), draft: draft.map(reference2), count: positions.size };
+}
+function shareCurrentFields(packet, proposal, mode) {
   if (!Array.isArray(packet.current_pages) || !["semantic", "deep"].includes(String(packet.audit_kind))) return;
+  const history = mode === "history" ? packet.protected_existing_verified_claims : void 0;
+  if (mode === "history" && (!Array.isArray(history) || !history.length)) return;
+  const drafts = /* @__PURE__ */ new Map();
   let count = 0;
+  let sharedClaims = 0;
   const pages = packet.current_pages.map((item) => {
     const matches = proposal.pages.filter((page) => page.slug === item.slug);
     if (matches.length !== 1 || item.body_truncated || Object.hasOwn(item, "unchanged_from_proposal")) return item;
     const candidate = matches[0];
     const view = { ...item };
     const shared = [];
-    const fields2 = includeClaims ? ["body", "summary", "claims", "links", "tags", "sources", "applicability"] : ["body", "summary"];
+    const refs = Array.isArray(history) && Array.isArray(item.claims) ? sharedHistory(item.claims, candidate.claims, history, candidate.slug) : void 0;
+    if (refs) {
+      view.claims = refs.current;
+      drafts.set(candidate.slug, { ...candidate, claims: refs.draft });
+      sharedClaims += refs.count;
+      count += 2;
+    }
+    const fields2 = mode !== "prose" ? ["body", "summary", "claims", "links", "tags", "sources", "applicability"] : ["body", "summary"];
     for (const key2 of fields2) {
+      if (key2 === "claims" && refs) continue;
       if (item[key2] == null || candidate[key2] == null) continue;
       const value = stableJson(item[key2]);
       if (value.length < 64 || value !== stableJson(candidate[key2])) continue;
       shared.push(key2);
       delete view[key2];
     }
-    if (!shared.length) return item;
+    if (!shared.length) return view;
     count += shared.length;
     return { ...view, unchanged_from_proposal: shared };
   });
-  return count ? { pages, count } : void 0;
+  if (!count || mode === "history" && !drafts.size) return;
+  const draft = drafts.size ? { ...proposal, pages: proposal.pages.map((p) => drafts.get(p.slug) ?? p) } : proposal;
+  return { pages, count, draft, sharedClaims };
 }
 function auditReviewPrompt(config, packet, stage, budget, render, record) {
   const adjudicating = stage === "adjudicator";
@@ -66767,15 +66798,17 @@ function auditReviewPrompt(config, packet, stage, budget, render, record) {
   if (withinAgentInputBudget(original, budget)) return full;
   const proposal = packet[key2];
   let lastCount = 0;
-  for (const includeClaims of [false, true]) {
-    const shared = shareCurrentFields(packet, proposal, includeClaims);
-    if (!shared || shared.count === lastCount) continue;
+  for (const mode of ["prose", "fields", "history"]) {
+    if (mode === "history" && !adjudicating) break;
+    const shared = shareCurrentFields(packet, proposal, mode);
+    if (!shared || mode !== "history" && shared.count === lastCount) continue;
     lastCount = shared.count;
-    const compact2 = "Each current_pages[].unchanged_from_proposal lists fields identical to the same slug in " + key2 + ".pages. Read those exact values for BOTH versions. All other fields are independent. Do not copy this transport marker into a response. A shared value is not independent evidence.\n" + render({ ...packet, current_pages: shared.pages });
+    const compact2 = "Each current_pages[].unchanged_from_proposal lists fields identical to the same slug in " + key2 + ".pages. Read those exact values for BOTH versions. All other fields are independent. Do not copy this transport marker into a response. A shared value is not independent evidence.\n" + (shared.sharedClaims ? "In current_pages and extractor_proposal.pages, a claim object with only protected_claim refers to that 1-based position in protected_existing_verified_claims for the SAME slug. Read the complete claim, including status, confidence and exact evidence. Never emit these markers. Address all objections.\n" : "") + render({ ...packet, current_pages: shared.pages, [key2]: shared.draft });
     const encoded = encode(compact2);
     if (!withinAgentInputBudget(encoded, budget)) continue;
     record?.({
       shared_fields: shared.count,
+      ...shared.sharedClaims ? { shared_verified_claims: shared.sharedClaims } : {},
       original_chars: original.length,
       original_tokens: estimatedTokenCount(original),
       input_chars: encoded.length,
@@ -71905,7 +71938,7 @@ function audit(input) {
   const issues = list3(entry.issues);
   const budget = row(entry.input_budget);
   const split = list3(entry.budget_adjustments).map(row).find((item) => item.reason === "review-needs-split");
-  const sizes = "shared_fields original_chars original_tokens input_chars estimated_tokens";
+  const sizes = "shared_fields shared_verified_claims original_chars original_tokens input_chars estimated_tokens";
   return {
     kind: code(entry.kind),
     phase: code(entry.phase),

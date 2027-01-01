@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.0.21](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.21)
+
+- A final audit can now refer to a protected claim when the same page and its proposed revision contain identical copies. This can avoid repeating the diagnosis and independent review after a batch splits. The final reviewer still sees the full claim, its evidence and every objection. Oversized cases still split when needed.
+
 ## [1.0.20](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.20)
 
 - After an audit splits a batch, the worker can resume the remaining pages after five minutes, even if a separate review finishes in between. Previously, the rest of the batch could wait a full scan interval. The worker still respects review holds, provider cooldowns and the existing call budget.
