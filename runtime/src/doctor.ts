@@ -145,7 +145,10 @@ export class Doctor {
         }
         const message = redactText(error instanceof Error ? error.message : String(error)).slice(0, 2000);
         const audited = Number(object(this.attempt.coverage).audited_pages ?? 0);
-        const exhausted = error instanceof AgentInvocationFailure && error.attempts.some(item => item.category === "output-limit");
+        const attempts = error instanceof AgentInvocationFailure ? error.attempts : [];
+        const pairOverrun = audited === 2 && attempts.length > 0 &&
+          attempts.every(item => item.category === "output-limit" || item.category === "agent-timeout");
+        const exhausted = pairOverrun || attempts.some(item => item.category === "output-limit");
         const inputFailure = exhausted || error instanceof AgentInputBudgetExceeded || invalidAgentOutput(error) || /timed out|input.*budget|prompt.*budget|duplicate normalized|schema|evidence.*match/i.test(message) || error instanceof ValidationError;
         const nextBatch = inputFailure && audited > 1 ? Math.max(1, Math.floor(audited / 2)) : null;
         if (nextBatch) this.store.setState(`health_batch_limit_${kind}`, String(nextBatch));
@@ -156,7 +159,8 @@ export class Doctor {
         }
         const attempted = object(this.attempt.coverage);
         if (exhausted && nextBatch && Array.isArray(attempted.audited_slugs)) {
-          this.store.setState(`health_sweep_${kind}`, stableJson({ ...sweep, single_until: attempted.audited_slugs.at(-1) }));
+          this.store.setState(`health_sweep_${kind}`, stableJson({ ...sweep, single_until: attempted.audited_slugs.at(-1),
+            retry_pair_tokens: pairOverrun ? object(this.attempt.input_budget).estimated_prompt_tokens : undefined }));
         }
         let isolated = false;
         if (audited === 1 && Array.isArray(attempted.audited_slugs) && (inputFailure || /invalid JSON|not valid JSON/i.test(message))) {
@@ -229,6 +233,7 @@ export class Doctor {
           pending_pages:debt.pending, segmented:true } };
       this.store.setState(stateKey, stableJson({ generation_id:generation,after_slug:done?"":cursor,scan_complete:scanDone,
         single_until: splitBoundary(sweep, cursor, scanDone),
+        retry_pair_tokens: sweep.retry_pair_tokens,
         ...(turn.deferred ? turn.deferredState : turn.ordinaryState) }));
       this.store.recordHealth(kind,status,report,generation,started);
       return report;
@@ -245,6 +250,7 @@ export class Doctor {
     let packet: JsonObject = {};
     let coverage: JsonObject = {};
     let inputBudget: JsonObject = {};
+    let heldPair: { end: string; tokens: number } | undefined;
     let nextOffset = offset;
     let complete = false;
     for (;;) {
@@ -331,6 +337,15 @@ export class Doctor {
       const charsHeld = selected.length > 1 ? Math.min(limits.chars / 4, 12000) : 0;
       const tokensHeld = selected.length > 1 ? Math.min(limits.tokens / 4, 3000) : 0;
       if (!incomplete && encoded.length + charsHeld <= limits.chars && tokens + tokensHeld <= limits.tokens) {
+        // One successful singleton says little about the cost of a pair.
+        // After covering the failed group, defer only the next pairing if
+        // its actual encoded prompt is at least as large. Still audit both.
+        const previous = sweep.retry_pair_tokens;
+        if (!sweep.single_until && selected.length === 2 && typeof previous === "number" && previous > 0 && tokens >= previous) {
+          heldPair = { end: selected.pop()!.slug, tokens };
+          continue;
+        }
+        if (heldPair) inputBudget.deferred_pair_tokens = heldPair.tokens;
         break;
       }
       if (selected.length === 1) {
@@ -417,11 +432,12 @@ export class Doctor {
     }
     const debt = progressSummary(this.store,kind);
     coverage.pending_pages = debt.pending;
-    const splitUntil = splitBoundary(sweep, selected.at(-1)?.slug ?? "", complete);
+    const splitUntil = heldPair?.end ?? splitBoundary(sweep, selected.at(-1)?.slug ?? "", complete);
     const grow = !splitUntil && acceptable && !this.budgetAdjustments.length && adaptive < configuredPages &&
       selected.length === pageLimit && Number(inputBudget.prompt_chars) < limits.chars * 0.75 &&
       Number(inputBudget.estimated_prompt_tokens) < limits.tokens * 0.75;
-    if (grow) {
+    if (heldPair) this.store.setState(`health_batch_limit_${kind}`, "1");
+    else if (grow) {
       // A small, clean batch can recover from a previous split quickly. A
       // repair still grows one page at a time. Always preflight the next batch.
       const small = proposal.decision === "noop" && Number(inputBudget.prompt_chars) < limits.chars / 2 &&
@@ -445,6 +461,7 @@ export class Doctor {
     };
     this.store.setState(stateKey, stableJson({ generation_id: published.generation_id, offset: complete ? 0 : nextOffset,
       single_until: splitUntil,
+      retry_pair_tokens: sweep.single_until ? sweep.retry_pair_tokens : undefined,
       after_slug: complete ? debt.pending ? pages.at(-1)?.slug ?? "" : "" : selected.at(-1)?.slug ?? "", ...turn.ordinaryState, scan_complete:complete }));
     this.store.recordHealth(kind, report.status, report, String(report.generation_id ?? "") || null, started);
     return report;

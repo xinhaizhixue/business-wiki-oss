@@ -67914,7 +67914,9 @@ var Doctor = class {
         }
         const message = redactText(error instanceof Error ? error.message : String(error)).slice(0, 2e3);
         const audited = Number(object10(this.attempt.coverage).audited_pages ?? 0);
-        const exhausted = error instanceof AgentInvocationFailure && error.attempts.some((item) => item.category === "output-limit");
+        const attempts = error instanceof AgentInvocationFailure ? error.attempts : [];
+        const pairOverrun = audited === 2 && attempts.length > 0 && attempts.every((item) => item.category === "output-limit" || item.category === "agent-timeout");
+        const exhausted = pairOverrun || attempts.some((item) => item.category === "output-limit");
         const inputFailure = exhausted || error instanceof AgentInputBudgetExceeded || invalidAgentOutput(error) || /timed out|input.*budget|prompt.*budget|duplicate normalized|schema|evidence.*match/i.test(message) || error instanceof ValidationError;
         const nextBatch = inputFailure && audited > 1 ? Math.max(1, Math.floor(audited / 2)) : null;
         if (nextBatch) this.store.setState(`health_batch_limit_${kind}`, String(nextBatch));
@@ -67930,7 +67932,11 @@ var Doctor = class {
         }
         const attempted = object10(this.attempt.coverage);
         if (exhausted && nextBatch && Array.isArray(attempted.audited_slugs)) {
-          this.store.setState(`health_sweep_${kind}`, stableJson({ ...sweep, single_until: attempted.audited_slugs.at(-1) }));
+          this.store.setState(`health_sweep_${kind}`, stableJson({
+            ...sweep,
+            single_until: attempted.audited_slugs.at(-1),
+            retry_pair_tokens: pairOverrun ? object10(this.attempt.input_budget).estimated_prompt_tokens : void 0
+          }));
         }
         let isolated2 = false;
         if (audited === 1 && Array.isArray(attempted.audited_slugs) && (inputFailure || /invalid JSON|not valid JSON/i.test(message))) {
@@ -68044,6 +68050,7 @@ var Doctor = class {
         after_slug: done ? "" : cursor,
         scan_complete: scanDone,
         single_until: splitBoundary(sweep, cursor, scanDone),
+        retry_pair_tokens: sweep.retry_pair_tokens,
         ...turn.deferred ? turn.deferredState : turn.ordinaryState
       }));
       this.store.recordHealth(kind, status, report2, generation2, started);
@@ -68061,6 +68068,7 @@ var Doctor = class {
     let packet = {};
     let coverage = {};
     let inputBudget = {};
+    let heldPair;
     let nextOffset = offset;
     let complete = false;
     for (; ; ) {
@@ -68163,6 +68171,12 @@ var Doctor = class {
       const charsHeld = selected.length > 1 ? Math.min(limits.chars / 4, 12e3) : 0;
       const tokensHeld = selected.length > 1 ? Math.min(limits.tokens / 4, 3e3) : 0;
       if (!incomplete && encoded.length + charsHeld <= limits.chars && tokens + tokensHeld <= limits.tokens) {
+        const previous = sweep.retry_pair_tokens;
+        if (!sweep.single_until && selected.length === 2 && typeof previous === "number" && previous > 0 && tokens >= previous) {
+          heldPair = { end: selected.pop().slug, tokens };
+          continue;
+        }
+        if (heldPair) inputBudget.deferred_pair_tokens = heldPair.tokens;
         break;
       }
       if (selected.length === 1) {
@@ -68262,9 +68276,10 @@ var Doctor = class {
     }
     const debt = progressSummary(this.store, kind);
     coverage.pending_pages = debt.pending;
-    const splitUntil = splitBoundary(sweep, selected.at(-1)?.slug ?? "", complete);
+    const splitUntil = heldPair?.end ?? splitBoundary(sweep, selected.at(-1)?.slug ?? "", complete);
     const grow = !splitUntil && acceptable && !this.budgetAdjustments.length && adaptive < configuredPages && selected.length === pageLimit && Number(inputBudget.prompt_chars) < limits.chars * 0.75 && Number(inputBudget.estimated_prompt_tokens) < limits.tokens * 0.75;
-    if (grow) {
+    if (heldPair) this.store.setState(`health_batch_limit_${kind}`, "1");
+    else if (grow) {
       const small = proposal.decision === "noop" && Number(inputBudget.prompt_chars) < limits.chars / 2 && Number(inputBudget.estimated_prompt_tokens) < limits.tokens / 2;
       this.store.setState(`health_batch_limit_${kind}`, String(Math.min(configuredPages, small ? adaptive * 2 : adaptive + 1)));
     }
@@ -68288,6 +68303,7 @@ var Doctor = class {
       generation_id: published.generation_id,
       offset: complete ? 0 : nextOffset,
       single_until: splitUntil,
+      retry_pair_tokens: sweep.single_until ? sweep.retry_pair_tokens : void 0,
       after_slug: complete ? debt.pending ? pages.at(-1)?.slug ?? "" : "" : selected.at(-1)?.slug ?? "",
       ...turn.ordinaryState,
       scan_complete: complete
