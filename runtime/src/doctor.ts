@@ -121,7 +121,7 @@ export class Doctor {
   readonly runner: AgentRunner;
   readonly publisher: Publisher;
   private attempt: JsonObject = {};
-  private heldBatch: { pages: number; tokens: number } | undefined;
+  private heldLimit = 0;
   // Private page-bound notes must stay out of health reports.
   private interruptedReview: JsonObject = {};
   private budgetAdjustments: JsonObject[] = [];
@@ -148,7 +148,7 @@ export class Doctor {
         // an objection, leave room to diagnose, review and resolve it again.
         if (this.budgetAdjustments.length && this.attempt.phase === "adjudication") requireAgentCalls(3);
         this.attempt = {};
-        this.heldBatch = undefined;
+        this.heldLimit = 0;
         this.interruptedReview = {};
         if (!structural || structural.generation_id !== this.store.getState("current_generation")) structural = this.structural(true);
         return await this.semanticBatch(deep, structural, sweep);
@@ -215,7 +215,7 @@ export class Doctor {
   // Commit the other half only when the cursor advances. An isolated
   // failure or a transfer to segmented review also advances the cursor.
   private splitState(kind: string, sweep: JsonObject, after: string, complete: boolean) {
-    if (this.heldBatch) this.store.setState(`health_batch_limit_${kind}`, String(Math.floor(this.heldBatch.pages / 2)));
+    if (this.heldLimit) this.store.setState(`health_batch_limit_${kind}`, String(this.heldLimit));
     return {
       single_until: splitBoundary(sweep.single_until, after, complete),
       retry_through_slug: splitBoundary(sweep.retry_through_slug, after, complete),
@@ -288,6 +288,7 @@ export class Doctor {
     let packet: JsonObject = {};
     let coverage: JsonObject = {};
     let inputBudget: JsonObject = {};
+    const deferred: JsonObject = {};
     let nextOffset = offset;
     let complete = false;
     for (;;) {
@@ -382,21 +383,22 @@ export class Doctor {
         const count = selected.length;
         const comparable = typeof previous === "number" && previous > 0 && tokens * 2 >= previous * count;
         if (!sweep.single_until && count >= 2 && (comparable || (count === 2 && sweep.split_next_pair === true))) {
-          // Change the in-memory cursor only. A further split must retain
-          // the outer end, even if the first half fails before publication.
-          this.heldBatch = { pages: count, tokens };
+          // Retry the smaller packet locally, applying the same test to
+          // each resulting pair. Keep the outer deadline through both halves.
           const end = selected.at(-1)!.slug;
-          sweep.retry_through_slug = splitBoundary(sweep.retry_through_slug, end);
-          sweep.single_until = end;
-          delete sweep.retry_pair_tokens;
-          delete sweep.split_next_pair;
-          selected.length = Math.floor(count / 2);
+          deferred[count === 2 ? "deferred_pair_tokens" : "deferred_batch_tokens"] = tokens;
+          this.heldLimit = Math.floor(count / 2);
+          if (this.heldLimit > 1) {
+            sweep.retry_through_slug = splitBoundary(sweep.retry_through_slug, end) ?? end;
+          } else {
+            sweep.single_until = end;
+            if (!sweep.retry_through_slug) delete sweep.retry_pair_tokens;
+            delete sweep.split_next_pair;
+          }
+          selected.length = this.heldLimit;
           continue;
         }
-        if (this.heldBatch) {
-          const key = this.heldBatch.pages === 2 ? "deferred_pair_tokens" : "deferred_batch_tokens";
-          inputBudget[key] = this.heldBatch.tokens;
-        }
+        Object.assign(inputBudget, deferred);
         break;
       }
       if (selected.length === 1) {
@@ -509,13 +511,14 @@ export class Doctor {
       budget_adjustments: this.budgetAdjustments,
       runtime: "typescript",
     };
-    // A smaller pair passing review only proves that the smaller input fit.
-    // The first comparable batch spends the guard, even after growth.
-    const lighterPair = acceptable && selected.length === 2;
+    // A lighter pair can grow again. Inside a split, keep comparing
+    // pairs only until the original group has been processed.
+    const keepThreshold = sweep.retry_through_slug ? split.retry_through_slug
+      : sweep.single_until || (acceptable && selected.length === 2);
     this.store.setState(stateKey, stableJson({ generation_id: published.generation_id, offset: complete ? 0 : nextOffset,
       ...split,
       split_next_pair: acceptable && !complete && pageLimit === 1 ? sweep.split_next_pair : undefined,
-      retry_pair_tokens: !complete && (sweep.single_until || lighterPair) ? sweep.retry_pair_tokens : undefined,
+      retry_pair_tokens: !complete && keepThreshold ? sweep.retry_pair_tokens : undefined,
       after_slug: complete ? debt.pending ? pages.at(-1)?.slug ?? "" : "" : selected.at(-1)?.slug ?? "", ...turn.ordinaryState, scan_complete:complete }));
     this.store.recordHealth(kind, report.status, report, String(report.generation_id ?? "") || null, started);
     return report;
