@@ -3,6 +3,7 @@
 ## [1.0.25](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.25)
 
 - Background audits can now send a verified claim once for the current page and its draft even when the full request fits. The final reviewer gets the complete claim, confidence, evidence and independent objections. The worker uses the shorter form only when it saves both characters and estimated tokens. Differing claims keep their own evidence.
+- When a split audit needs to split again, the remaining pages of the original batch keep their five-minute retry. Previously they could wait for the normal scan interval. Smaller pairs can still run together.
 
 ## [1.0.24](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.24)
 

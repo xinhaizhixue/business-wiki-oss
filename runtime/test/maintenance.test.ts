@@ -376,6 +376,34 @@ for (const { failureKind, heavy, groups } of [
   });
 }
 
+test("nested splits keep the original audit due until its last page, across restarts", async t => {
+  config.health = { deep_batch_pages: 4, batch_interval_hours: 1 };
+  const pages = [..."abcdef"].map(page);
+  // A lighter second half can still run together once the first pair is done.
+  for (const item of pages.slice(0, 2)) item.body = item.body.repeat(20);
+  new Publisher(config, store).publish(proposal(pages), "fixture");
+  const audit = (runner = segmentRunner(() => {})) =>
+    new Doctor(config, new Store(config, { readOnly: false }), runner).semantic(true);
+  for (const [category, slugs] of [
+    ["output-limit", ["a", "b", "c", "d"]], ["agent-timeout", ["a", "b"]],
+  ] as const) {
+    const failure = new AgentInvocationFailure("doctor", [category],
+      [{ provider: "traex", model: "default", category, occurrences: 1 }]);
+    await assert.rejects(audit({ async run() { throw failure; } } as unknown as AgentRunner), failure);
+    assert.deepEqual(JSON.parse(String(store.latestHealth("deep")!.report_json)).coverage.attempted_slugs, slugs);
+  }
+  for (const expected of [["a"], ["b"], ["c", "d"]]) {
+    const result = await audit();
+    assert.deepEqual((result.coverage as { audited_slugs: string[] }).audited_slugs, expected);
+    const end = Date.parse(String(store.latestHealth("deep")!.finished_at));
+    const clock = t.mock.method(Date, "now", () => end + 299_999);
+    assert.equal(healthDue(config, store, "deep"), false);
+    clock.mock.mockImplementation(() => end + 300_000);
+    assert.equal(healthDue(config, store, "deep"), !expected.includes("d"), "after " + expected);
+    clock.mock.restore();
+  }
+});
+
 test("a split tail that also overruns keeps the next pair separate through recovery and isolation", async () => {
   config.health = { semantic_batch_pages: 2 };
   const pages = [..."abcdefg"].map(page);

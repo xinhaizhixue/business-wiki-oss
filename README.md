@@ -6,7 +6,7 @@
 
 Suppose a print studio moves a proof to another wall. An old drawing still shows the previous location. A search should find both records. A task brief should distinguish the current rule from the old one, show that it applies only to paper samples and let you inspect the underlying note. Try the [Night Garden exercise](examples/night-garden/README.md) to follow both source revisions without a model.
 
-[Version 1.0.25](CHANGELOG.md) reduces repeated text in background audits. When a page and its draft contain the same verified claim, the final reviewer can read one full copy with its exact evidence. See how to check a claim and its sources in [the guide](docs/guide.md#recall-and-verify). If you are upgrading from 0.9.16 or earlier, [check your retention settings](docs/manual-upgrade.md#before-upgrading).
+[Version 1.0.25](CHANGELOG.md) reduces repeated text in background audits. When a page and its draft contain the same verified claim, the final reviewer can read one full copy with its exact evidence. If part of a batch splits again, the remaining pages keep their five-minute retry. See how to check a claim and its sources in [the guide](docs/guide.md#recall-and-verify). If you are upgrading from 0.9.16 or earlier, [check your retention settings](docs/manual-upgrade.md#before-upgrading).
 
 Reinstalling an Agent integration preserves disabled Hooks and existing trust decisions. If setup asks for review, check the command in the Agent's [Hook settings](docs/troubleshooting.md#hooks-or-scheduling-are-inactive). A failed Git lookup now stops a scoped query before it can use the wrong project identity.
 

@@ -29,8 +29,7 @@ function object(value: unknown): JsonObject {
 
 // Keep the smaller batch until the cursor clears the group that overflowed.
 // Retain the original cursor key so in-progress sweeps survive upgrades.
-function splitBoundary(sweep: JsonObject, after: string, complete: boolean): string | undefined {
-  const end = sweep.single_until;
+function splitBoundary(end: unknown, after: string, complete = false): string | undefined {
   return !complete && typeof end === "string" && after.localeCompare(end) < 0 ? end : undefined;
 }
 
@@ -41,12 +40,15 @@ const auditRetrySeconds = 300;
 function splitDue(store: Store, kind: "semantic" | "deep", elapsed: number): boolean {
   if (elapsed < auditRetrySeconds * 1000) return false;
   const sweep = readAuditCursor(store, kind);
-  const end = splitBoundary(sweep, String(sweep.after_slug ?? ""), sweep.scan_complete === true);
-  if (!end) return false;
+  if (sweep.scan_complete === true) return false;
+  const after = String(sweep.after_slug ?? "");
+  const end = splitBoundary(sweep.single_until, after);
+  const outer = splitBoundary(sweep.retry_through_slug, after);
+  if (!end && !outer) return false;
   const db = store.connect();
   try {
-    return Boolean(db.prepare(`SELECT 1 FROM pages p WHERE p.slug=? AND NOT EXISTS (
-      SELECT 1 FROM maintenance_progress WHERE kind=? AND slug=p.slug)`).get(end, kind));
+    return Boolean(db.prepare(`SELECT 1 FROM pages p WHERE p.slug IN (?, ?) AND NOT EXISTS (
+      SELECT 1 FROM maintenance_progress WHERE kind=? AND slug=p.slug)`).get(end ?? null, outer ?? null, kind));
   } finally { store.release(db); }
 }
 
@@ -164,7 +166,7 @@ export class Doctor {
         const message = redactText(error instanceof Error ? error.message : String(error)).slice(0, 2000);
         const audited = Number(object(this.attempt.coverage).audited_pages ?? 0);
         const attempts = error instanceof AgentInvocationFailure ? error.attempts : [];
-        const overrun = audited <= 2 && attempts.length > 0 &&
+        const overrun = attempts.length > 0 &&
           attempts.every(item => item.category === "output-limit" || item.category === "agent-timeout");
         const exhausted = overrun || attempts.some(item => item.category === "output-limit");
         const inputFailure = exhausted || error instanceof AgentInputBudgetExceeded || invalidAgentOutput(error) || /timed out|input.*budget|prompt.*budget|duplicate normalized|schema|evidence.*match/i.test(message) || error instanceof ValidationError;
@@ -177,8 +179,12 @@ export class Doctor {
         }
         const attempted = object(this.attempt.coverage);
         if (exhausted && nextBatch && Array.isArray(attempted.audited_slugs)) {
-          this.store.setState(`health_sweep_${kind}`, stableJson({ ...sweep, single_until: attempted.audited_slugs.at(-1),
-            retry_pair_tokens: overrun ? object(this.attempt.input_budget).estimated_prompt_tokens : undefined }));
+          // Splitting the first half again shortens the batch-size restriction.
+          // The rest of the original group still qualifies for the same retry.
+          const end = String(attempted.audited_slugs.at(-1));
+          this.store.setState(`health_sweep_${kind}`, stableJson({ ...sweep, single_until: end,
+            retry_through_slug: splitBoundary(sweep.retry_through_slug ?? sweep.single_until, end),
+            retry_pair_tokens: overrun && audited === 2 ? object(this.attempt.input_budget).estimated_prompt_tokens : undefined }));
         }
         let isolated = false;
         if (audited === 1 && Array.isArray(attempted.audited_slugs) && (inputFailure || /invalid JSON|not valid JSON/i.test(message))) {
@@ -187,7 +193,7 @@ export class Doctor {
             deferPage(this.store,kind,failed,"isolated-single-page", {phase:this.attempt.phase,error:message,...this.interruptedReview},120,true);
             this.store.setState(`health_sweep_${kind}`,stableJson({generation_id:attempted.generation_id,
               after_slug:failed.slug,scan_complete:attempted.remaining_pages===0,
-              single_until: this.splitUntil(kind, sweep, failed.slug, attempted.remaining_pages === 0),
+              ...this.splitState(kind, sweep, failed.slug, attempted.remaining_pages === 0),
               // The last page could not fit even on its own. A successful
               // recovery page cannot establish that two will fit together.
               split_next_pair: overrun && sweep.single_until === failed.slug && attempted.remaining_pages !== 0 ? true : undefined,
@@ -208,10 +214,12 @@ export class Doctor {
 
   // Commit the other half only when the cursor advances. An isolated
   // failure or a transfer to segmented review also advances the cursor.
-  private splitUntil(kind: string, sweep: JsonObject, after: string, complete: boolean): string | undefined {
-    if (!this.heldPair) return splitBoundary(sweep, after, complete);
-    this.store.setState(`health_batch_limit_${kind}`, "1");
-    return this.heldPair.end;
+  private splitState(kind: string, sweep: JsonObject, after: string, complete: boolean) {
+    if (this.heldPair) this.store.setState(`health_batch_limit_${kind}`, "1");
+    return {
+      single_until: this.heldPair?.end ?? splitBoundary(sweep.single_until, after, complete),
+      retry_through_slug: splitBoundary(sweep.retry_through_slug, after, complete),
+    };
   }
 
   private async semanticBatch(deep: boolean, structural: JsonObject, sweep: JsonObject): Promise<Record<string, unknown>> {
@@ -261,7 +269,7 @@ export class Doctor {
           scan_complete:scanDone,sweep_complete:done,next_offset:done ? 0:position,remaining_pages:Math.max(0,pages.length-position),
           pending_pages:debt.pending, segmented:true } };
       this.store.setState(stateKey, stableJson({ generation_id:generation,after_slug:done?"":cursor,scan_complete:scanDone,
-        single_until: this.splitUntil(kind, sweep, cursor, scanDone),
+        ...this.splitState(kind, sweep, cursor, scanDone),
         retry_pair_tokens: this.heldPair || scanDone ? undefined : sweep.retry_pair_tokens,
         split_next_pair: this.heldPair || scanDone ? undefined : sweep.split_next_pair,
         ...(turn.deferred ? turn.deferredState : turn.ordinaryState) }));
@@ -463,8 +471,8 @@ export class Doctor {
     }
     const debt = progressSummary(this.store,kind);
     coverage.pending_pages = debt.pending;
-    const splitUntil = this.splitUntil(kind, sweep, selected.at(-1)?.slug ?? "", complete);
-    const grow = !splitUntil && acceptable && !this.budgetAdjustments.length && adaptive < configuredPages &&
+    const split = this.splitState(kind, sweep, selected.at(-1)?.slug ?? "", complete);
+    const grow = !split.single_until && acceptable && !this.budgetAdjustments.length && adaptive < configuredPages &&
       selected.length === pageLimit && Number(inputBudget.prompt_chars) < limits.chars * 0.75 &&
       Number(inputBudget.estimated_prompt_tokens) < limits.tokens * 0.75;
     if (grow) {
@@ -493,7 +501,7 @@ export class Doctor {
     // Splitting a comparable pair selects one page here and spends the guard.
     const lighterPair = acceptable && selected.length === 2;
     this.store.setState(stateKey, stableJson({ generation_id: published.generation_id, offset: complete ? 0 : nextOffset,
-      single_until: splitUntil,
+      ...split,
       split_next_pair: acceptable && !complete && pageLimit === 1 ? sweep.split_next_pair : undefined,
       retry_pair_tokens: !complete && (sweep.single_until || lighterPair) ? sweep.retry_pair_tokens : undefined,
       after_slug: complete ? debt.pending ? pages.at(-1)?.slug ?? "" : "" : selected.at(-1)?.slug ?? "", ...turn.ordinaryState, scan_complete:complete }));
