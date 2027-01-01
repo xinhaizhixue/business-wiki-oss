@@ -6,7 +6,7 @@
 
 例如，工作室把纸质样张从东墙移到北墙，但旧布展图还在。搜索“样张”应该能找到两份资料。准备布展时，还需要确认哪条指令更新，透明片是否适用，谁在什么资料里提出了改动。你可以用[夜间花园示例](examples/night-garden/README.md)亲手验证两版原始证据如何保留。
 
-[1.0.19 版](CHANGELOG.md)让退避到期后仍等待的单条事件有机会使用预留时间，先于长审核处理。适用范围复核超限时可转为分段检查，仍须通过独立终审。可以在[知识价值](docs/guide.zh-CN.md#智能体检索与知识价值)查看哪些问题已经解决、哪些仍缺依据。从 0.9.16 或更早版本升级时，请先[检查历史保留设置](docs/guide.zh-CN.md#压缩派生的知识代次历史)。
+[1.0.20 版](CHANGELOG.md)修复了巡检拆批后剩余页面久等的问题。后台可在上轮结束五分钟后继续检查，缺证的页面仍等候补证。可以在[知识价值](docs/guide.zh-CN.md#智能体检索与知识价值)查看哪些问题已经解决、哪些仍缺依据。从 0.9.16 或更早版本升级时，请先[检查历史保留设置](docs/guide.zh-CN.md#压缩派生的知识代次历史)。
 
 重装 Agent 集成时会保留已禁用的 Hook 和已有信任设置。若回执提示需要复核，请在[客户端中核对命令](docs/troubleshooting.md#hooks-or-scheduling-are-inactive)。Git 读取失败时，按项目检索会暂停，以免把知识归入错误的项目。
 
@@ -14,7 +14,7 @@
 
 需要 macOS 或 Linux、Node.js 22.17 及以上版本和 npm。保存和搜索本地资料无需 Git 仓库、模型账号或飞书授权。
 
-从 [npm 公共仓库](https://www.npmjs.com/package/business-wiki-oss) 安装并核对运行版本。要固定安装 [v1.0.19](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.19)，将 `@latest` 替换成 `@1.0.19`。
+从 [npm 公共仓库](https://www.npmjs.com/package/business-wiki-oss) 安装并核对运行版本。要固定安装 [v1.0.20](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.20)，将 `@latest` 替换成 `@1.0.20`。
 
 ```sh
 npm install -g --ignore-scripts business-wiki-oss@latest --registry=https://registry.npmjs.org
@@ -69,7 +69,7 @@ business-wiki-oss instances
 business-wiki-oss update --check
 ```
 
-核对目标版本和工作区后，运行 `business-wiki-oss update`。这会更新**本机当前用户在此发行版注册的所有活动实例**。从 1.0.18 升级到指定的 1.0.19 时，使用 `business-wiki-oss update --package-version 1.0.19`。重启已打开的网页服务，再用 `"$HOME/.config/business-wiki-oss/bin/business-wiki-oss" version` 核对受管启动器版本。
+核对目标版本和工作区后，运行 `business-wiki-oss update`。这会更新**本机当前用户在此发行版注册的所有活动实例**。从 1.0.19 升级到指定的 1.0.20 时，使用 `business-wiki-oss update --package-version 1.0.20`。重启已打开的网页服务，再用 `"$HOME/.config/business-wiki-oss/bin/business-wiki-oss" version` 核对受管启动器版本。
 
 需要撤销上一次受管更新时，先查看[回滚步骤](docs/manual-upgrade.md#interrupted-updates-and-rollback)，再执行 `business-wiki-oss update --rollback`。另行安装的全局 npm 包仍会保留自己的版本。
 

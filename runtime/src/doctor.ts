@@ -34,6 +34,22 @@ function splitBoundary(sweep: JsonObject, after: string, complete: boolean): str
   return !complete && typeof end === "string" && after.localeCompare(end) < 0 ? end : undefined;
 }
 
+const auditRetrySeconds = 300;
+
+// The unprocessed part of a split lives in the sweep cursor. Its final page
+// may since have disappeared or moved to the independent review queue.
+function splitDue(store: Store, kind: "semantic" | "deep", elapsed: number): boolean {
+  if (elapsed < auditRetrySeconds * 1000) return false;
+  const sweep = readAuditCursor(store, kind);
+  const end = splitBoundary(sweep, String(sweep.after_slug ?? ""), sweep.scan_complete === true);
+  if (!end) return false;
+  const db = store.connect();
+  try {
+    return Boolean(db.prepare(`SELECT 1 FROM pages p WHERE p.slug=? AND NOT EXISTS (
+      SELECT 1 FROM maintenance_progress WHERE kind=? AND slug=p.slug)`).get(end, kind));
+  } finally { store.release(db); }
+}
+
 function interruptedCoverage(batch: JsonObject, isolated = false): JsonObject {
   const at = batch.start_offset, total = batch.total_pages;
   // Selecting the last batch does not advance the cursor if it must be retried.
@@ -179,7 +195,7 @@ export class Doctor {
           backlog:debt,
           coverage: { ...interruptedCoverage(attempted, isolated), pending_pages: debt.pending },
           budget_adjustments: this.budgetAdjustments,
-          next_batch_pages: nextBatch, retry_after_seconds: 300, runtime: "typescript" }, this.store.getState("current_generation"), started);
+          next_batch_pages: nextBatch, retry_after_seconds: auditRetrySeconds, runtime: "typescript" }, this.store.getState("current_generation"), started);
         throw error;
       }
     }
@@ -226,7 +242,7 @@ export class Doctor {
       const report = { kind, status, generation_id:generation, structural_status:structural.status, decision:"no-change",
         phase:"segmented-review", runtime:"typescript", input_budget:inputBudget, segment:details, backlog:debt,
         budget_adjustments: this.budgetAdjustments,
-        retry_after_seconds:details?.retry_in_seconds && scanDone && Number(debt.pending)===1 ? Math.min(1800,details.retry_in_seconds) : 300,
+        retry_after_seconds:details?.retry_in_seconds && scanDone && Number(debt.pending)===1 ? Math.min(1800,details.retry_in_seconds) : auditRetrySeconds,
         coverage:{generation_id:generation,total_pages:pages.length,start_offset:offset,attempted_pages:attempted.length,
           attempted_slugs:attempted, audited_pages:details?.complete ? 1:0,audited_slugs:details?.complete ? attempted : [],
           scan_complete:scanDone,sweep_complete:done,next_offset:done ? 0:position,remaining_pages:Math.max(0,pages.length-position),
@@ -447,7 +463,7 @@ export class Doctor {
     const report = {
       kind,
       status: structural.status === "healthy" && acceptable ? debt.pending ? "partial" : "healthy" : "unhealthy",
-      backlog:debt, ...(debt.pending ? {retry_after_seconds:300}:{}),
+      backlog:debt, ...(debt.pending ? {retry_after_seconds:auditRetrySeconds}:{}),
       structural_status: structural.status,
       generation_id: published.generation_id,
       decision: proposal.decision,
@@ -497,8 +513,8 @@ export function healthDue(config: BusinessWikiConfig, store: Store, kind: "struc
         const coverage = object(report.coverage);
         if (Number(coverage.audited_pages) >= 2 && Number(coverage.remaining_pages) > 0 &&
             now - finished >= Math.max(15 * 60_000, ordinary / 2)) return true;
-        if (now - finished < Math.min(retry, 300_000)) return false;
-        return [...backlog(store, kind).values()].some(row => readyForReview(row, now));
+        if (now - finished < Math.min(retry, auditRetrySeconds * 1000)) return false;
+        return splitDue(store, kind, now - finished) || [...backlog(store, kind).values()].some(row => readyForReview(row, now));
       }
     } catch {}
     return Date.now() - finished >= retry;
@@ -506,7 +522,10 @@ export function healthDue(config: BusinessWikiConfig, store: Store, kind: "struc
   if (kind !== "structural") {
     try {
       const report = JSON.parse(String(latest.report_json ?? "{}")) as { coverage?: { sweep_complete?: boolean } };
-      if (report.coverage?.sweep_complete === false) return Date.now() - finished >= Number(object(config.health).batch_interval_hours ?? 1) * 3_600_000;
+      if (report.coverage?.sweep_complete === false) {
+        const elapsed = Date.now() - finished;
+        return elapsed >= Number(object(config.health).batch_interval_hours ?? 1) * 3_600_000 || splitDue(store, kind, elapsed);
+      }
     } catch {
       return true;
     }

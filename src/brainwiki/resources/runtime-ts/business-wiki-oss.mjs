@@ -38858,7 +38858,7 @@ function readerPage(store, slug) {
 }
 
 // runtime/src/version.ts
-var VERSION = "1.0.19";
+var VERSION = "1.0.20";
 
 // runtime/src/lark-native-provider.ts
 import { spawnSync } from "node:child_process";
@@ -67792,6 +67792,20 @@ function splitBoundary(sweep, after2, complete) {
   const end = sweep.single_until;
   return !complete && typeof end === "string" && after2.localeCompare(end) < 0 ? end : void 0;
 }
+var auditRetrySeconds = 300;
+function splitDue(store, kind, elapsed) {
+  if (elapsed < auditRetrySeconds * 1e3) return false;
+  const sweep = readAuditCursor(store, kind);
+  const end = splitBoundary(sweep, String(sweep.after_slug ?? ""), sweep.scan_complete === true);
+  if (!end) return false;
+  const db = store.connect();
+  try {
+    return Boolean(db.prepare(`SELECT 1 FROM pages p WHERE p.slug=? AND NOT EXISTS (
+      SELECT 1 FROM maintenance_progress WHERE kind=? AND slug=p.slug)`).get(end, kind));
+  } finally {
+    store.release(db);
+  }
+}
 function interruptedCoverage(batch, isolated2 = false) {
   const at = batch.start_offset, total = batch.total_pages;
   const retry = !isolated2 && typeof at === "number" && typeof total === "number" ? { scan_complete: false, next_offset: at, remaining_pages: Math.max(0, total - at) } : {};
@@ -67963,7 +67977,7 @@ var Doctor = class {
           coverage: { ...interruptedCoverage(attempted, isolated2), pending_pages: debt.pending },
           budget_adjustments: this.budgetAdjustments,
           next_batch_pages: nextBatch,
-          retry_after_seconds: 300,
+          retry_after_seconds: auditRetrySeconds,
           runtime: "typescript"
         }, this.store.getState("current_generation"), started);
         throw error;
@@ -68028,7 +68042,7 @@ var Doctor = class {
         segment: details,
         backlog: debt2,
         budget_adjustments: this.budgetAdjustments,
-        retry_after_seconds: details?.retry_in_seconds && scanDone && Number(debt2.pending) === 1 ? Math.min(1800, details.retry_in_seconds) : 300,
+        retry_after_seconds: details?.retry_in_seconds && scanDone && Number(debt2.pending) === 1 ? Math.min(1800, details.retry_in_seconds) : auditRetrySeconds,
         coverage: {
           generation_id: generation2,
           total_pages: pages.length,
@@ -68287,7 +68301,7 @@ var Doctor = class {
       kind,
       status: structural.status === "healthy" && acceptable ? debt.pending ? "partial" : "healthy" : "unhealthy",
       backlog: debt,
-      ...debt.pending ? { retry_after_seconds: 300 } : {},
+      ...debt.pending ? { retry_after_seconds: auditRetrySeconds } : {},
       structural_status: structural.status,
       generation_id: published.generation_id,
       decision: proposal.decision,
@@ -68332,8 +68346,8 @@ function healthDue(config, store, kind, force = false) {
         if (now - finished >= ordinary) return true;
         const coverage = object10(report.coverage);
         if (Number(coverage.audited_pages) >= 2 && Number(coverage.remaining_pages) > 0 && now - finished >= Math.max(15 * 6e4, ordinary / 2)) return true;
-        if (now - finished < Math.min(retry, 3e5)) return false;
-        return [...backlog(store, kind).values()].some((row2) => readyForReview(row2, now));
+        if (now - finished < Math.min(retry, auditRetrySeconds * 1e3)) return false;
+        return splitDue(store, kind, now - finished) || [...backlog(store, kind).values()].some((row2) => readyForReview(row2, now));
       }
     } catch {
     }
@@ -68342,7 +68356,10 @@ function healthDue(config, store, kind, force = false) {
   if (kind !== "structural") {
     try {
       const report = JSON.parse(String(latest.report_json ?? "{}"));
-      if (report.coverage?.sweep_complete === false) return Date.now() - finished >= Number(object10(config.health).batch_interval_hours ?? 1) * 36e5;
+      if (report.coverage?.sweep_complete === false) {
+        const elapsed = Date.now() - finished;
+        return elapsed >= Number(object10(config.health).batch_interval_hours ?? 1) * 36e5 || splitDue(store, kind, elapsed);
+      }
     } catch {
       return true;
     }

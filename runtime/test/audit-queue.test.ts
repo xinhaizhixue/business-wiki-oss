@@ -199,6 +199,23 @@ test("a productive partial scan can continue sooner but a held tail cannot spin"
   assert.equal(f.calls(), 0);
 });
 
+test("a split deep audit cannot wake unrelated work for a missing or held boundary", async t => {
+  const f = await fixture(t, ["a", "b", "held", "unrelated"], "deep");
+  deferPage(f.store, "deep", f.store.wikiPage("held")!, "needs-evidence", {}, 21600);
+  assert.deepEqual(coverage(await f.run()).audited_slugs, ["a"]);
+  const state = readAuditCursor(f.store, "deep");
+  const finished = Date.parse(String(f.store.latestHealth("deep")!.finished_at));
+  t.mock.method(Date, "now", () => finished + 300_000);
+  for (const boundary of ["a", "gone", "held", "b"]) {
+    f.store.setState(f.state, JSON.stringify({ ...state, single_until: boundary }));
+    assert.equal(healthDue(f.config, f.store, "deep"), boundary === "b", boundary);
+  }
+  assert.deepEqual(coverage(await f.run()).audited_slugs, ["b"]);
+  assert.equal(readAuditCursor(f.store, "deep").single_until, undefined);
+  assert.equal(healthDue(f.config, f.store, "deep"), false);
+  assert.equal(f.queue().get("held")?.waitingForEvidence, true);
+});
+
 test("only actionable debt accelerates a partial sweep, including corrected citations and elapsed retries", async t => {
   const f = await fixture(t, ["a", "held", "timed"], "deep");
   deferPage(f.store, "deep", f.store.wikiPage("held")!, "needs-evidence", {}, 21600);
