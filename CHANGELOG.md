@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.0.26](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.26)
+
+- After a two-page audit times out or reaches the output limit, the worker can still check smaller pairs together. If a successful pair leads to a larger batch, the worker now compares the estimated input per page with the failed pair before sending it. A batch at or above that average gets split first. This can avoid another failed request and a retry delay. If the larger batch would have passed, it can cost extra calls. The evidence and review rules stay the same.
+
 ## [1.0.25](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.25)
 
 - Background audits can now send a verified claim once for the current page and its draft even when the full request fits. The final reviewer gets the complete claim, confidence, evidence and independent objections. The worker uses the shorter form only when it saves both characters and estimated tokens. Differing claims keep their own evidence.
