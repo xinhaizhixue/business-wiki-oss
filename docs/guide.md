@@ -114,6 +114,10 @@ A knowledge export is a portable transfer. For full disaster recovery also keep 
 
 When event triage proposes skipping compilation for several groups, the independent reviewer sees every occurrence in the original packet. Each group needs explicit approval with no outstanding findings. A shared objection keeps all groups for compilation. If individual verdicts would exceed the review limits, one verdict covers the whole packet. The audit preserves the original inputs and decisions.
 
+An event queued for a separate retry can use the worker's reserved time before a due semantic or deep audit. It must lead the queue, have waited at least 20 minutes beyond its retry time, and have no ready source ahead of it. With automatic triage, its compilation decision must still match the original event and the current triage rules. The first round still processes only one event batch. If the reserve runs out, the worker refunds the attempt and gives the next event batch the ordinary budget.
+
+When an independent applicability check hits its output limit on a single page, the next eligible run can use the saved draft for a segmented review. The page, evidence and review inputs must still match. Each section and the final check must pass before the scope is published.
+
 When a reviewer disputes a segment, the next check sees the objection alongside the original material. The final reviewer also sees it. If repeated checks confirm an objection on unchanged material, the queue can show that page as waiting for evidence. Inspect the finding and update the cited source or correct the page. The worker can then reconsider it. A provider outage or an invalid response still follows the retry schedule.
 
 Review every destructive or model-backed operation before using `--apply`, `--run`, `--repair` or `--repair-knowledge`. Use `storage --rehydrate-source "$SOURCE_ID"` or `storage --rehydrate-generation "$GENERATION"` to restore archived content. Verify references and search results again. For application rollback see [upgrades](manual-upgrade.md).

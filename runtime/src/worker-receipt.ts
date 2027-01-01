@@ -157,7 +157,7 @@ export function workerReceipt(result: Row) {
     agent_budget: counters(result.agent_budget, "calls max_calls max_seconds"),
     queue: counters(result.queue, queueFields),
     queue_progress: counters(result.queue_progress, "source_items event_items source_limit event_limit"),
-    ingestion_scheduling: counters(result.ingestion_scheduling, "rounds round_limit early_sources early_deferred"),
+    ingestion_scheduling: counters(result.ingestion_scheduling, "rounds round_limit early_sources early_events early_deferred"),
     ingestion: { sources: batches(result.sources), events: batches(result.events) },
     // At most two semantic/deep checks plus structural checks before and after publication.
     health: health.slice(0, 8).map(audit),

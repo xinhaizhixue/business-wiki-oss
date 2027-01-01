@@ -38858,7 +38858,7 @@ function readerPage(store, slug) {
 }
 
 // runtime/src/version.ts
-var VERSION = "1.0.18";
+var VERSION = "1.0.19";
 
 // runtime/src/lark-native-provider.ts
 import { spawnSync } from "node:child_process";
@@ -40375,6 +40375,9 @@ import { join as join9 } from "node:path";
 var MEMORY_SCOPES = /* @__PURE__ */ new Set(["workspace", "personal", "learning", "experience", "reference", "project"]);
 var RETENTION_POLICIES = /* @__PURE__ */ new Set(["durable", "ephemeral"]);
 var REPOSITORY_LOCATOR = /^repo=(?<repository>(?:[A-Za-z0-9_.-]|%[0-9A-F]{2})+) branch=(?<branch>\S+) commit=(?<commit>(?:[0-9a-fA-F]{40}|unknown)) dirty=(?<dirty>true|false) path=(?<path>[^;\s]+) observation=(?<observation>obs-[0-9a-f]{24}) state=(?<state>clean|modified|untracked|legacy-unbound) sha256=(?<sha256>[0-9a-f]{64}); locator=(?<locator>.+)$/;
+function pageTitleKey(title) {
+  return title.trim().toLocaleLowerCase();
+}
 var ValidationError = class extends Error {
   errors;
   constructor(errors) {
@@ -40534,7 +40537,7 @@ function validateProposal(config, store, proposal, options2 = {}) {
   for (const [pageIndex, page] of proposal.pages.entries()) {
     const prefix = `$.pages[${pageIndex}]`;
     if (containsUnapproved(page, allowedFor(page.sources))) errors.push(`${prefix}: possible secret or personal identifier detected`);
-    const title = page.title.trim().toLocaleLowerCase();
+    const title = pageTitleKey(page.title);
     if (slugs.has(page.slug)) errors.push(`${prefix}.slug: duplicate slug`);
     if (titles.has(title)) errors.push(`${prefix}.title: duplicate title`);
     slugs.add(page.slug);
@@ -40685,6 +40688,15 @@ function wholeTitle(query) {
 }
 function hasPageNames(db) {
   return db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='page_names'").get();
+}
+function titleCandidates(db, titles) {
+  const unicodeCase = titles.some((title) => {
+    const rest2 = title.replace(/[\u0000-\u007f]/g, "");
+    return rest2.toUpperCase() !== rest2.toLowerCase();
+  });
+  if (unicodeCase || !hasPageNames(db)) return db.prepare("SELECT slug,title FROM pages").iterate();
+  return db.prepare(`SELECT p.slug,p.title FROM page_names n JOIN pages p ON p.slug=n.slug
+    WHERE n.name IN (SELECT value FROM json_each(?))`).iterate(JSON.stringify(titles));
 }
 function ensurePageNames(db) {
   if (hasPageNames(db)) return;
@@ -43453,6 +43465,7 @@ var retryAlone = limited + "(retry separately). ";
 var rejectedAlone = rejected + "(retry separately). ";
 var isolated = [retryAlone, rejectedAlone];
 var redraft = "Redraft for review. ";
+var pause = /^\[(budget|cooldown)\] /;
 var isolatedOutputPatterns = isolated.map((prefix) => prefix + "*");
 function outputRetryHint(rows, kind = "output-limit") {
   const invalid = kind === "invalid-output";
@@ -43474,14 +43487,28 @@ function retryIndividually(error) {
   const value = String(error ?? "");
   if (isolated.some((prefix) => value.startsWith(prefix))) return true;
   if (!value.startsWith(providerError)) return false;
-  const attempts = providerFailureBreakdown(value);
+  return onlyOutputLimits(providerFailureBreakdown(value));
+}
+function onlyOutputLimits(attempts) {
   return attempts.length > 0 && attempts.every((item) => item.category === "output-limit");
+}
+function legacyReviewLimit(error) {
+  return typeof error === "string" && error.startsWith(roleFailure + "skeptic: ") && onlyOutputLimits(providerFailureBreakdown(error));
+}
+function deferredRetry(error, reason, kind) {
+  if (!retryIndividually(error)) return reason;
+  const value = String(error);
+  const prefix = isolated.find((p) => value.startsWith(p));
+  const stage = prefix ? value.slice(prefix.length).replace(pause, "") : value.slice("AgentInvocationFailure: ".length);
+  return (prefix ?? retryAlone) + `[${kind}] ` + stage;
 }
 function proposalRetry(error) {
   if (!retryIndividually(error)) return;
-  const value = String(error);
-  if (isolated.some((prefix) => value.startsWith(prefix + redraft))) return "redraft";
-  if (isolated.some((prefix) => value.startsWith(prefix + "Compact draft. " + roleFailure + "adjudicator: "))) return "both";
+  const raw = String(error);
+  const prefix = isolated.find((p) => raw.startsWith(p));
+  const value = prefix ? prefix + raw.slice(prefix.length).replace(pause, "") : raw;
+  if (isolated.some((prefix2) => value.startsWith(prefix2 + redraft))) return "redraft";
+  if (isolated.some((prefix2) => value.startsWith(prefix2 + "Compact draft. " + roleFailure + "adjudicator: "))) return "both";
   if (value.startsWith(rejectedAlone)) {
     if (value.startsWith(rejectedAlone + "Compact draft. ")) return "extractor";
     if (value.startsWith(rejectedAlone + "Compact ruling. ")) return "adjudicator";
@@ -43496,6 +43523,9 @@ function queueSchedule(status, attempts, error) {
   const hint = String(error ?? "").slice(0, scheduleHintLength);
   if (hint.startsWith("all Agent providers cooling down until ")) return "cooldown";
   if (/^Background work deferred by (requests|deadline) budget$/.test(hint)) return "budget";
+  const prefix = isolated.find((p) => hint.startsWith(p));
+  const paused = prefix && pause.exec(hint.slice(prefix.length))?.[1];
+  if (paused === "budget" || paused === "cooldown") return paused;
   if (hint === updateInterruption || hint === "source batch exceeds visual review budget" || hint === "remaining complete event windows require review" || hint === "recovered orphaned processing item" || hint === "new provenance arrived during processing") return;
   if (attempts > 0) return "quick";
   if (hint.startsWith(outputRetry) || hint.startsWith(providerError)) return "provider";
@@ -45785,7 +45815,7 @@ function structuralReport(store, pages) {
   for (const page of pages.values()) for (const id2 of evidenceIds(page)) ids.add(id2);
   const found = store.knownEvidence(ids);
   for (const [slug, page] of pages) {
-    const normalizedTitle = page.title.trim().toLocaleLowerCase();
+    const normalizedTitle = pageTitleKey(page.title);
     titles.set(normalizedTitle, [...titles.get(normalizedTitle) ?? [], slug]);
     const links = wikiLinkTargets(page.body, page.links);
     outbound.set(slug, links.size);
@@ -47275,6 +47305,9 @@ var Store = class _Store {
   claimEvents(limit, rejoinBefore) {
     return this.claim("events", limit, void 0, { rejoinBefore });
   }
+  claimOverdueEvent(rejoinBefore, protocol) {
+    return this.claim("events", 1, void 0, { rejoinBefore, eventReserve: { protocol } });
+  }
   claimEventIds(ids, limit = 4) {
     if (!ids.length) return [];
     return this.claim("events", limit, ids);
@@ -47308,6 +47341,12 @@ var Store = class _Store {
           `SELECT * FROM ${table2} WHERE status='queued' AND available_at<=? AND (id=? OR ${isolated2})
            ORDER BY ${priority} available_at,created_at,id LIMIT 1`
         ).get(first2.available_at, first2.id, ...isolatedOutputPatterns, ...preferred);
+      }
+      if (order.eventReserve && candidates3.length) {
+        const event = candidates3[0];
+        const { protocol } = order.eventReserve;
+        if (text3(event.available_at) > rejoinBefore || !retryIndividually(event.error) || database2.prepare("SELECT 1 FROM sources WHERE status='queued' AND available_at<=? LIMIT 1").get(now) || protocol && !database2.prepare(`SELECT 1 FROM event_triage_decisions WHERE event_id=? AND
+              disposition='compile' AND payload_sha256=? AND protocol_sha256=?`).get(event.id, sha256(text3(event.payload_json)), protocol)) candidates3.length = 0;
       }
       const worker = this.config.worker;
       const requested = Number(worker?.max_compile_evidence_chars ?? 5e4);
@@ -65993,10 +66032,11 @@ async function indexApplicability(store, options2 = {}) {
       const instructions = readFileSync31(join34(runtimeConfig._brain_home, "prompts", "skeptic.md"), "utf8");
       const reviewer = scopeReviewer(runtimeConfig, pages.map((page) => page.slug));
       const budget = { maxChars: maximum * 2, maxTokens: Math.ceil(maximum * 0.7) };
-      const packet = checkpoint3?.total ? null : prepared.fullReview(budget.maxChars);
+      const limited2 = (resume || batchReview) && pending?.reason === "review-unavailable" && (checkpoint3?.reviewOutputLimited ?? legacyReviewLimit(checkpoint3?.error));
+      const packet = checkpoint3?.total || limited2 ? null : prepared.fullReview(budget.maxChars);
       const reviewInput = packet && instructions + "\n\nThe immutable originals are in pages_to_index. Only the listed proposal.pages change, and only their applicability. Match by slug. Check scope, exceptions, exclusions, authorization boundaries and prerequisites against the original evidence. Require exact page sources. State the affected slug and specific missing evidence or conflict on rejection.\n" + reviewer.instructions + (batchReview ? "Recheck the earlier group objection against this page alone. Accept only if the evidence resolves it or it does not apply here.\n" : "") + (previous ? challenge + "\n" : "") + JSON.stringify({ ...packet, previous_scope_review: previous, previous_group_review: batchReview, proposal: { ...proposal, pages: changes } });
       if (!reviewInput || !withinAgentInputBudget(agentInputPrompt(runtimeConfig, reviewInput, reviewer.schema), budget)) {
-        if (selected.length > 1 || batchReview) {
+        if (selected.length > 1 || batchReview && !limited2) {
           for (const page of selected.filter((p) => pages.some((change) => change.slug === p.slug)))
             delay(page, "review-needs-split", { maximum }, 60);
           return finish(0, { reason: "review-needs-split", unresolved });
@@ -66005,7 +66045,7 @@ async function indexApplicability(store, options2 = {}) {
         segments = await reviewSegments(store, runner, first2, lane, smaller ? prepared.budget : budget, options2.preview ? 24 : 2, {
           candidate: pages[0].applicability,
           candidateKey: key2(),
-          previousScopeReview: previous,
+          previousScopeReview: batchReview ? { finding: "Recheck the prior group objection for this page.", details: batchReview } : previous,
           preview: Boolean(options2.preview),
           resourceConfig: runtimeConfig,
           finishIfReady: options2.busy === false
@@ -66105,6 +66145,7 @@ async function indexApplicability(store, options2 = {}) {
     const retry = error instanceof AgentProvidersCoolingDown || error instanceof AgentInvocationFailure ? error.retryAt : null;
     const seconds = retry ? Math.max(60, Math.ceil((Date.parse(retry) - Date.now()) / 1e3)) : 300;
     const drafts = error instanceof AgentBudgetExhausted || error instanceof AgentProvidersCoolingDown || error instanceof AgentInvocationFailure && !error.attempts.some((a) => a.category === "invalid-output") ? awaitingReview?.() : void 0;
+    const reviewOutputLimited = selected.length === 1 && error instanceof AgentInvocationFailure && error.role === "skeptic" && onlyOutputLimits(error.attempts);
     const reason = error instanceof AgentBudgetExhausted ? "run-budget" : invalidAgentOutput(error) ? "validation-rejected" : drafts?.size ? "review-unavailable" : "index-unavailable";
     const finding = reason === "validation-rejected" ? [...repeatedObjections].join("\n") : "";
     const hold = finding.length > 0 && finding.length <= maxGroupReviewChars;
@@ -66114,7 +66155,13 @@ async function indexApplicability(store, options2 = {}) {
         delay(
           page,
           hold ? "needs-evidence" : reason === "review-unavailable" && !draft ? "index-unavailable" : reason,
-          { ...priorFinding, ...draft, ...hold ? { finding } : {}, error: message.slice(0, 500) },
+          {
+            ...priorFinding,
+            ...draft,
+            ...hold ? { finding } : {},
+            error: message.slice(0, 500),
+            ...draft ? { reviewOutputLimited } : {}
+          },
           hold ? 21600 : seconds
         );
     }
@@ -66935,6 +66982,22 @@ function targetRows(store, slugs) {
 function targetScope(store, slugs) {
   return slugs.length ? sha256(stableJson([slugs, targetRows(store, slugs)])) : "none";
 }
+function occupiedTitleSlugs(store, proposal) {
+  if (!proposal.pages.length) return [];
+  const changed2 = new Set(proposal.pages.map((page) => page.slug));
+  const titles = new Map(proposal.pages.map((page) => [pageTitleKey(page.title), page.slug]));
+  const occupied = /* @__PURE__ */ new Set();
+  const db = store.connect();
+  try {
+    for (const row2 of titleCandidates(db, proposal.pages.map((page) => page.title.trim()))) {
+      const slug = titles.get(pageTitleKey(String(row2.title)));
+      if (slug && !changed2.has(String(row2.slug))) occupied.add(slug);
+    }
+  } finally {
+    store.release(db);
+  }
+  return [...occupied].sort();
+}
 function unavailableLinkTargets(store, proposal, review) {
   const actions = review.required_actions.join("\n");
   const names = wikiLinkTargets(actions);
@@ -67069,12 +67132,16 @@ var Pipeline = class {
         this.store.requeueClaimedItems(table2, ids, updateInterruption);
         throw error;
       }
-      if (error instanceof AgentBudgetExhausted) {
-        this.store.deferClaimedItems(table2, ids, new Date(Date.now() + 6e4).toISOString(), error.message);
-        throw error;
-      }
-      if (error instanceof AgentProvidersCoolingDown) {
-        this.store.deferClaimedItems(table2, ids, error.retryAt, `all Agent providers cooling down until ${error.retryAt}`);
+      if (error instanceof AgentBudgetExhausted || error instanceof AgentProvidersCoolingDown) {
+        const cooling = error instanceof AgentProvidersCoolingDown;
+        const reason = cooling ? `all Agent providers cooling down until ${error.retryAt}` : error.message;
+        const prior = table2 === "events" && rows.length === 1 ? rows[0].error : void 0;
+        this.store.deferClaimedItems(
+          table2,
+          ids,
+          cooling ? error.retryAt : new Date(Date.now() + 6e4).toISOString(),
+          deferredRetry(prior, reason, cooling ? "cooldown" : "budget")
+        );
         throw error;
       }
       const worker = workerConfig2(this.config);
@@ -67262,6 +67329,8 @@ ${record.text}`).join("\n"));
     } : void 0;
     const unavailable = budget ? [] : unavailableLinkTargets(this.store, proposal, review);
     if (unavailable.length) packet.unavailable_link_targets = unavailable;
+    const occupied = budget ? [] : occupiedTitleSlugs(this.store, proposal);
+    if (occupied.length) packet.occupied_title_slugs = occupied;
     const adjudicatorPrompt = budget ? auditReviewPrompt(
       this.config,
       packet,
@@ -67269,14 +67338,14 @@ ${record.text}`).join("\n"));
       budget,
       (value) => prompt(this.config, "adjudicator", value, true),
       limits.recordTransport
-    ) : prompt(this.config, "adjudicator", packet) + rulingHint(proposal, limits.outputRetry) + (unavailable.length ? "\nNames in unavailable_link_targets are missing as Wiki destinations only. Keep valid links exactly spelled. Use existing or jointly proposed targets in links and [[...]]. Preserve supported text and code. Never guess a replacement." : "");
+    ) : prompt(this.config, "adjudicator", packet) + rulingHint(proposal, limits.outputRetry) + (occupied.length ? "\nEach draft in occupied_title_slugs uses the title of a different existing page. Give the draft a distinct title grounded in its scope or date. Keep its slug and evidence. Never infer identity from a title, overwrite the other page, or drop a finding to avoid the collision." : "") + (unavailable.length ? "\nNames in unavailable_link_targets are missing as Wiki destinations only. Keep valid links exactly spelled. Use existing or jointly proposed targets in links and [[...]]. Preserve supported text and code. Never guess a replacement." : "");
     let rejected2 = null;
     const analysis = context2.investigator_analysis;
     let raw;
     try {
       raw = await this.runAgent("adjudicator", adjudicatorPrompt, "proposal.schema.json", {
         images,
-        fresh: Boolean(limits.fresh),
+        fresh: Boolean(limits.fresh || occupied.length),
         ...budget ? { inputBudget: budget } : {
           cacheScope: (value) => targetScope(this.store, [
             ...analysis?.existing_pages_to_update ?? [],
@@ -70645,11 +70714,8 @@ function decodeTriageValue(value, dictionary) {
   if (object19.type === "object") return Object.fromEntries(Object.entries(object19.value).map(([key2, item]) => [key2, decodeTriageValue(item, dictionary)]));
   throw new Error("unknown triage value encoding");
 }
-async function triageQueuedEvents(store, options2 = {}) {
-  const limit = options2.limit ?? 256;
-  if (!Number.isInteger(limit) || limit < 1 || limit > 1e3) throw new Error("triage limit must be between 1 and 1000");
-  const maxChars = options2.maxChars ?? 96e3;
-  if (!Number.isFinite(maxChars) || maxChars < 12e3 || maxChars > 18e4) throw new Error("triage packet budget must be 12000..180000 characters");
+var defaultTriageChars = 96e3;
+function eventTriageContract(store, maxChars = defaultTriageChars) {
   const instructions = readFileSync38(join42(store.config._brain_home, "prompts", "event-triage.md"), "utf8");
   const reviewInstructions = readFileSync38(join42(store.config._brain_home, "prompts", "event-triage-review.md"), "utf8");
   const groupSchema = join42(store.config._brain_home, "schema", "scope-review.schema.json");
@@ -70662,6 +70728,14 @@ async function triageQueuedEvents(store, options2 = {}) {
     groupContract,
     schemas: ["event-triage.schema.json", "review.schema.json"].map((name) => readFileSync38(join42(store.config._brain_home, "schema", name), "utf8"))
   }));
+  return { instructions, reviewInstructions, groupContract, protocol };
+}
+async function triageQueuedEvents(store, options2 = {}) {
+  const limit = options2.limit ?? 256;
+  if (!Number.isInteger(limit) || limit < 1 || limit > 1e3) throw new Error("triage limit must be between 1 and 1000");
+  const maxChars = options2.maxChars ?? defaultTriageChars;
+  if (!Number.isFinite(maxChars) || maxChars < 12e3 || maxChars > 18e4) throw new Error("triage packet budget must be 12000..180000 characters");
+  const { instructions, reviewInstructions, groupContract, protocol } = eventTriageContract(store, maxChars);
   if (options2.enable) {
     if (!options2.run || !options2.apply || store.readOnly) throw new Error("enabling automatic triage requires a writable owner --run --apply operation");
     store.setState("event-triage.enabled", "1");
@@ -71376,11 +71450,47 @@ var Worker = class {
       }
       object15(results.context_index).calls = calls.applicability;
     }
-    let sourceItems = 0;
+    const eventLimit = Math.max(1, Math.trunc(Number(worker.max_events_per_run ?? 20)) || 20);
+    let sourceItems = 0, eventItems = 0;
     const rejoinBefore = (items2) => items2 ? void 0 : queueCutoff(Date.now() - INGESTION_RESERVE_SECONDS * 1e3);
-    let earlySources = 0;
+    let earlySources = 0, earlyEvents = 0;
     let earlyDeferred = false;
     const ordinaryTurn2 = "worker.source-after-maintenance";
+    const ordinaryEventTurn = "worker.event-after-maintenance";
+    const processEvents = async (reservedUntil) => {
+      if (eventItems >= eventLimit || Date.now() >= deadline || !reservedUntil && !eventBatchReady(this.config, this.store, force)) return false;
+      let protocol = null;
+      if (reservedUntil && this.store.getState("event-triage.enabled") === "1") {
+        try {
+          protocol = eventTriageContract(this.store).protocol;
+        } catch {
+          return false;
+        }
+      }
+      const rows = reservedUntil ? this.store.claimOverdueEvent(reservedUntil, protocol) : this.store.claimEvents(Math.min(eventCompileBatchLimit(this.config), eventLimit - eventItems), rejoinBefore(eventItems));
+      if (!rows.length) return false;
+      for (const row2 of rows) writeEventRaw(this.config, {
+        id: row2.id,
+        event_type: String(row2.event_type ?? ""),
+        session_id: row2.session_id == null ? null : String(row2.session_id),
+        cwd: String(row2.cwd ?? this.config._workspace_root),
+        payload: JSON.parse(String(row2.payload_json ?? "{}")),
+        priority: Number(row2.priority ?? 0),
+        created_at: String(row2.created_at ?? utcNow())
+      });
+      const result2 = await this.processSafely("events", rows);
+      results.events.push(result2);
+      published ||= Boolean(result2.published);
+      eventItems += rows.length;
+      if (reservedUntil) {
+        earlyEvents = rows.length;
+        earlyDeferred = Boolean(result2.deferred);
+        if (earlyDeferred) this.store.setState(ordinaryEventTurn, "1");
+      } else if (!earlyEvents && this.store.getState(ordinaryEventTurn) === "1") {
+        this.store.setState(ordinaryEventTurn, "0");
+      }
+      return true;
+    };
     const processSources = async (availableBy) => {
       if (sourceItems >= sourceLimit) return false;
       throwIfUpdateRequested();
@@ -71405,7 +71515,7 @@ var Worker = class {
         earlySources = rows.length;
         earlyDeferred = Boolean(result2.deferred);
         if (earlyDeferred) this.store.setState(ordinaryTurn2, "1");
-      } else if (!earlyDeferred && this.store.getState(ordinaryTurn2) === "1") {
+      } else if (!earlySources && this.store.getState(ordinaryTurn2) === "1") {
         this.store.setState(ordinaryTurn2, "0");
       }
       return true;
@@ -71433,12 +71543,19 @@ var Worker = class {
           structuralHealthy = false;
         }
       }
-      if (structuralHealthy && (semanticDue || deepDue) && ingestionReserve === INGESTION_RESERVE_SECONDS && reservedCalls === INGESTION_RESERVE_CALLS && Date.now() + 3e4 < maintenanceDeadline && this.store.getState(ordinaryTurn2) !== "1" && !eventBatchReady(this.config, this.store, force)) {
+      if (structuralHealthy && (semanticDue || deepDue) && ingestionReserve === INGESTION_RESERVE_SECONDS && reservedCalls === INGESTION_RESERVE_CALLS && Date.now() + 3e4 < maintenanceDeadline && canReview()) {
+        const eventsReady = eventBatchReady(this.config, this.store, force);
         const start = Date.now();
         const slice2 = ingestionReserve * 1e3;
         await withAgentBudget(start + slice2, reservedCalls, async (scope) => {
-          await processSources(queueCutoff(start - slice2));
-          calls.early_sources = scope.calls;
+          if (this.store.getState(eventsReady ? ordinaryEventTurn : ordinaryTurn2) === "1") return;
+          const cutoff2 = queueCutoff(start - slice2);
+          if (eventsReady) {
+            if (await processEvents(cutoff2)) calls.early_events = scope.calls;
+          } else {
+            await processSources(cutoff2);
+            calls.early_sources = scope.calls;
+          }
         });
         maintenanceDeadline += Math.min(slice2, Math.max(0, Date.now() - start));
         throwIfUpdateRequested();
@@ -71488,10 +71605,8 @@ var Worker = class {
       results.timed_out = true;
       results.stop_reason = "max_run_seconds";
     }
-    const eventLimit = Math.max(1, Math.trunc(Number(worker.max_events_per_run ?? 20)) || 20);
     const requestedRounds = Number(worker.max_ingestion_rounds_per_run ?? 4);
     const roundLimit = Number.isFinite(requestedRounds) ? Math.max(1, Math.min(1e3, Math.trunc(requestedRounds))) : 4;
-    let eventItems = 0;
     let rounds = 0;
     const maintenanceDue = () => waitingAudits.some((kind) => healthDue(this.config, this.store, kind)) || indexWindow && (scanDue() || !runIndex && indexRecovery(this.store, indexedAt, interval2)?.split === false);
     while (!results.timed_out && rounds < roundLimit && Date.now() < deadline) {
@@ -71501,23 +71616,7 @@ var Worker = class {
       }
       let progressed = rounds === 0 && earlySources > 0 || await processSources();
       throwIfUpdateRequested();
-      const rows = eventItems < eventLimit && Date.now() < deadline && eventBatchReady(this.config, this.store, force) ? this.store.claimEvents(Math.min(eventCompileBatchLimit(this.config), eventLimit - eventItems), rejoinBefore(eventItems)) : [];
-      if (rows.length) {
-        for (const row2 of rows) writeEventRaw(this.config, {
-          id: row2.id,
-          event_type: String(row2.event_type ?? ""),
-          session_id: row2.session_id == null ? null : String(row2.session_id),
-          cwd: String(row2.cwd ?? this.config._workspace_root),
-          payload: JSON.parse(String(row2.payload_json ?? "{}")),
-          priority: Number(row2.priority ?? 0),
-          created_at: String(row2.created_at ?? utcNow())
-        });
-        const result2 = await this.processSafely("events", rows);
-        results.events.push(result2);
-        published ||= Boolean(result2.published);
-        eventItems += rows.length;
-        progressed = true;
-      }
+      progressed = rounds === 0 && earlyEvents > 0 || await processEvents() || progressed;
       rounds++;
       if (!progressed) break;
     }
@@ -71528,6 +71627,7 @@ var Worker = class {
       source_coverage_lane: true,
       mode: "alternating-source-event",
       early_sources: earlySources,
+      ...earlyEvents ? { early_events: earlyEvents } : {},
       early_deferred: earlyDeferred
     };
     results.queue_progress = { source_items: sourceItems, event_items: eventItems, source_limit: sourceLimit, event_limit: eventLimit };
@@ -71846,7 +71946,7 @@ function workerReceipt(result2) {
     agent_budget: counters(result2.agent_budget, "calls max_calls max_seconds"),
     queue: counters(result2.queue, queueFields),
     queue_progress: counters(result2.queue_progress, "source_items event_items source_limit event_limit"),
-    ingestion_scheduling: counters(result2.ingestion_scheduling, "rounds round_limit early_sources early_deferred"),
+    ingestion_scheduling: counters(result2.ingestion_scheduling, "rounds round_limit early_sources early_events early_deferred"),
     ingestion: { sources: batches(result2.sources), events: batches(result2.events) },
     // At most two semantic/deep checks plus structural checks before and after publication.
     health: health2.slice(0, 8).map(audit),

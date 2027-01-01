@@ -1,8 +1,10 @@
 # Upgrades and recovery
 
-## Before upgrading to 1.0.18
+## Before upgrading to 1.0.19
 
-Use the [upgrade steps](#upgrade-from-1017-to-1018) to update a registered installation. After an update, check the active workspace with `business-wiki-oss agent`. TraeX can match a default alias to a unique ID in the same provider’s local catalog. If the alias is missing or ambiguous, check the native model list before retrying.
+Use the [upgrade steps](#upgrade-from-1018-to-1019) to update a registered installation. Keep queued events and saved reviews in place. The worker checks whether an overdue event can use its reserved time before an audit. A scope review that hit the output limit can resume in sections when the draft still matches its evidence.
+
+After an update, check the active workspace with `business-wiki-oss agent`. TraeX can match a default alias to a unique ID in the same provider’s local catalog. If the alias is missing or ambiguous, check the native model list before retrying.
 
 **Upgrading from 0.9.16 or earlier.** Back up each library and pause scheduled maintenance. Starting in 0.9.17, history and event batches measure the bytes of the serialized payload. Libraries with non-ASCII text may reach a byte limit sooner. In the upgraded workspace, run `business-wiki-oss storage --compact-history` without `--apply`. Review the retained and pruned counts before restarting maintenance. Adjust both `storage.generation_history_limit` and `storage.generation_history_max_bytes` if the preview would shorten a required rollback window. Each retained generation counts its logical page payload, including shared objects. The on-disk database can be smaller.
 
@@ -40,7 +42,7 @@ When ready, run `business-wiki-oss update` **once for the machine account**. Thi
 
 For a trusted mirror, pass `--registry "$TRUSTED_REGISTRY_URL"` to both commands that query or install the release, or set `BUSINESS_WIKI_OSS_NPM_REGISTRY`. Use HTTPS, or HTTP on loopback for a local registry. Keep credentials in the native npm configuration. Credentials, query parameters and fragments are rejected in registry URLs.
 
-### Upgrade from 1.0.17 to 1.0.18
+### Upgrade from 1.0.18 to 1.0.19
 
 No migration or manual replay is needed. Repeated login failures on a pinned Agent now share the queue's default backoff across roles, up to an hour. After signing in again, you can wait for the next attempt or run `business-wiki-oss probe-models` to check the login. This command sends real model requests. It respects custom cooldowns. If a model keeps returning invalid answers for one record, check the retry time. Once the worker uses the configured correction attempts, it counts one failure for the record. At the attempt limit the worker sets that record aside and rechecks it later. An unavailable pinned client still leaves work queued without spending an attempt.
 
@@ -48,13 +50,13 @@ Keep a consistent backup and review every active registration before updating. I
 
 ```sh
 business-wiki-oss instances
-business-wiki-oss update --check --package-version 1.0.18
+business-wiki-oss update --check --package-version 1.0.19
 ```
 
 After reviewing the source and version, run the update once, then check each registered workspace.
 
 ```sh
-business-wiki-oss update --package-version 1.0.18
+business-wiki-oss update --package-version 1.0.19
 "$HOME/.config/business-wiki-oss/bin/business-wiki-oss" version
 "$HOME/.config/business-wiki-oss/bin/business-wiki-oss" --registered-cwd "$PWD" status
 ```
@@ -67,13 +69,13 @@ Earlier standalone builds such as `0.9.16-rc.5` used the `next` tag and had no d
 
 ```sh
 business-wiki-oss instances
-business-wiki-oss update --check --registry https://registry.npmjs.org --package-version 1.0.18
+business-wiki-oss update --check --registry https://registry.npmjs.org --package-version 1.0.19
 ```
 
 Confirm the returned package, version and registry before running the transaction.
 
 ```sh
-business-wiki-oss update --registry https://registry.npmjs.org --package-version 1.0.18
+business-wiki-oss update --registry https://registry.npmjs.org --package-version 1.0.19
 "$HOME/.config/business-wiki-oss/bin/business-wiki-oss" version
 ```
 
@@ -90,7 +92,7 @@ change invalidates results from the previous registry.
 # Disable background notices. Explicit checks still work.
 export BUSINESS_WIKI_OSS_UPDATE_NOTIFY=0
 business-wiki-oss update --check
-VERSION=1.0.18
+VERSION=1.0.19
 business-wiki-oss update --check --package-version "$VERSION"
 unset BUSINESS_WIKI_OSS_UPDATE_NOTIFY
 ```
@@ -108,10 +110,10 @@ if the registry or the upstream source itself is untrusted.**
 
 ### Git installation and updates
 
-The [official release tree](https://github.com/xinhaizhixue/business-wiki-oss/tree/v1.0.18) includes the generated runtime and UI. With npm 10.9.2, a global install from a GitHub URL can fail during Git dependency preparation with `ENOTEMPTY`, even in an empty prefix. Clone the release, compare the commit with the [release record](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.18) and install the checked-out files locally.
+The [official release tree](https://github.com/xinhaizhixue/business-wiki-oss/tree/v1.0.19) includes the generated runtime and UI. With npm 10.9.2, a global install from a GitHub URL can fail during Git dependency preparation with `ENOTEMPTY`, even in an empty prefix. Clone the release, compare the commit with the [release record](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.19) and install the checked-out files locally.
 
 ```sh
-git clone --branch v1.0.18 --single-branch https://github.com/xinhaizhixue/business-wiki-oss.git
+git clone --branch v1.0.19 --single-branch https://github.com/xinhaizhixue/business-wiki-oss.git
 cd business-wiki-oss
 git rev-parse HEAD
 npm install -g --install-links=true --ignore-scripts --offline .
@@ -121,14 +123,14 @@ business-wiki-oss version
 `--install-links=true` copies the package into the npm prefix so the installed command can run after the checkout moves. The install step can run offline. With npm 11.21.3, you can also install directly from GitHub.
 
 ```sh
-npm install -g --install-links=true --ignore-scripts "git+https://github.com/xinhaizhixue/business-wiki-oss.git#v1.0.18"
+npm install -g --install-links=true --ignore-scripts "git+https://github.com/xinhaizhixue/business-wiki-oss.git#v1.0.19"
 ```
 
 For **managed Git updates**, use the following check. For a stronger pin, replace the tag with a reviewed full commit ID.
 
 ```sh
 REMOTE=https://github.com/xinhaizhixue/business-wiki-oss.git
-REVISION=v1.0.18
+REVISION=v1.0.19
 business-wiki-oss update --check --remote "$REMOTE" --revision "$REVISION"
 ```
 

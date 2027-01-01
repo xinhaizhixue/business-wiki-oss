@@ -25,7 +25,7 @@ import { Doctor, healthDue } from "./doctor.js";
 import { repairKnowledgeNavigation } from "./knowledge-maintenance.js";
 import { collectLarkAll, hasLarkCollectors } from "./lark.js";
 import { LarkSharing } from "./lark-sharing.js";
-import { triageQueuedEvents } from "./event-triage.js";
+import { eventTriageContract, triageQueuedEvents } from "./event-triage.js";
 import { eventCompileBatchLimit } from "./event-coverage.js";
 import { discoverReferencedSources, reconcileRoots, watchRepositories } from "./workspace-observer.js";
 import { refreshClaimFreshness } from "./freshness.js";
@@ -264,13 +264,47 @@ export class Worker {
       }
       object(results.context_index).calls = calls.applicability;
     }
-    let sourceItems = 0;
+    const eventLimit = Math.max(1, Math.trunc(Number(worker.max_events_per_run ?? 20)) || 20);
+    let sourceItems = 0, eventItems = 0;
     // Only the first batch of each kind can restore a single retry's original
     // order, after it has waited a full ingestion reserve past its deadline.
     const rejoinBefore = (items: number) => items ? undefined : queueCutoff(Date.now() - INGESTION_RESERVE_SECONDS * 1000);
-    let earlySources = 0;
+    let earlySources = 0, earlyEvents = 0;
     let earlyDeferred = false;
     const ordinaryTurn = "worker.source-after-maintenance";
+    const ordinaryEventTurn = "worker.event-after-maintenance";
+    const processEvents = async (reservedUntil?: string) => {
+      if (eventItems >= eventLimit || Date.now() >= deadline ||
+          (!reservedUntil && !eventBatchReady(this.config, this.store, force))) return false;
+      let protocol = null;
+      if (reservedUntil && this.store.getState("event-triage.enabled") === "1") {
+        // Leave missing or unreadable resources to the regular triage
+        // step, which reports the failure without interrupting audits.
+        try { protocol = eventTriageContract(this.store).protocol; }
+        catch { return false; }
+      }
+      const rows = reservedUntil
+        ? this.store.claimOverdueEvent(reservedUntil, protocol)
+        : this.store.claimEvents(Math.min(eventCompileBatchLimit(this.config), eventLimit - eventItems), rejoinBefore(eventItems));
+      if (!rows.length) return false;
+      for (const row of rows) writeEventRaw(this.config, {
+        id: row.id, event_type: String(row.event_type ?? ""), session_id: row.session_id == null ? null : String(row.session_id),
+        cwd: String(row.cwd ?? this.config._workspace_root), payload: JSON.parse(String(row.payload_json ?? "{}")) as Record<string, unknown>,
+        priority: Number(row.priority ?? 0), created_at: String(row.created_at ?? utcNow()),
+      });
+      const result = await this.processSafely("events", rows);
+      (results.events as JsonObject[]).push(result);
+      published ||= Boolean(result.published);
+      eventItems += rows.length;
+      if (reservedUntil) {
+        earlyEvents = rows.length;
+        earlyDeferred = Boolean(result.deferred);
+        if (earlyDeferred) this.store.setState(ordinaryEventTurn, "1");
+      } else if (!earlyEvents && this.store.getState(ordinaryEventTurn) === "1") {
+        this.store.setState(ordinaryEventTurn, "0");
+      }
+      return true;
+    };
     const processSources = async (availableBy?: string) => {
       if (sourceItems >= sourceLimit) return false;
       throwIfUpdateRequested();
@@ -296,7 +330,7 @@ export class Worker {
         earlyDeferred = Boolean(result.deferred);
         // A larger compile must get a turn with the full remaining run budget.
         if (earlyDeferred) this.store.setState(ordinaryTurn, "1");
-      } else if (!earlyDeferred && this.store.getState(ordinaryTurn) === "1") {
+      } else if (!earlySources && this.store.getState(ordinaryTurn) === "1") {
         this.store.setState(ordinaryTurn, "0");
       }
       return true;
@@ -324,18 +358,23 @@ export class Worker {
           structuralHealthy = false;
         }
       }
-      // A source that has already waited a complete ingestion reserve may
-      // use the first source slot here. Never borrow time/calls from audits,
-      // bypass a retry delay, or jump ahead of an eligible event batch.
+      // Move at most one first-round slot ahead of these audits. An
+      // eligible event batch still prevents a source from jumping the queue.
       if (structuralHealthy && (semanticDue || deepDue) &&
           ingestionReserve === INGESTION_RESERVE_SECONDS && reservedCalls === INGESTION_RESERVE_CALLS &&
-          Date.now() + 30_000 < maintenanceDeadline && this.store.getState(ordinaryTurn) !== "1" &&
-          !eventBatchReady(this.config, this.store, force)) {
+          Date.now() + 30_000 < maintenanceDeadline && canReview()) {
+        const eventsReady = eventBatchReady(this.config, this.store, force);
         const start = Date.now();
         const slice = ingestionReserve * 1000;
         await withAgentBudget(start + slice, reservedCalls, async scope => {
-          await processSources(queueCutoff(start - slice));
-          calls.early_sources = scope.calls;
+          if (this.store.getState(eventsReady ? ordinaryEventTurn : ordinaryTurn) === "1") return;
+          const cutoff = queueCutoff(start - slice);
+          if (eventsReady) {
+            if (await processEvents(cutoff)) calls.early_events = scope.calls;
+          } else {
+            await processSources(cutoff);
+            calls.early_sources = scope.calls;
+          }
         });
         // Move only the consumed part of the reserve. The parent budget
         // still charges every request and enforces the original deadline.
@@ -390,10 +429,9 @@ export class Worker {
       }
     }
     if (Date.now() >= deadline) { results.timed_out = true; results.stop_reason = "max_run_seconds"; }
-    const eventLimit = Math.max(1, Math.trunc(Number(worker.max_events_per_run ?? 20)) || 20);
     const requestedRounds = Number(worker.max_ingestion_rounds_per_run ?? 4);
     const roundLimit = Number.isFinite(requestedRounds) ? Math.max(1, Math.min(1000, Math.trunc(requestedRounds))) : 4;
-    let eventItems = 0; let rounds = 0;
+    let rounds = 0;
     // Finish a source/event round before yielding to newly due maintenance.
     // The usual pending-work signal wakes the next turn with fresh budgets.
     const maintenanceDue = () =>
@@ -407,23 +445,13 @@ export class Worker {
       }
       let progressed = (rounds === 0 && earlySources > 0) || await processSources();
       throwIfUpdateRequested();
-      const rows = eventItems < eventLimit && Date.now() < deadline && eventBatchReady(this.config, this.store, force)
-        ? this.store.claimEvents(Math.min(eventCompileBatchLimit(this.config), eventLimit - eventItems), rejoinBefore(eventItems)) : [];
-      if (rows.length) {
-        for (const row of rows) writeEventRaw(this.config, {
-          id: row.id, event_type: String(row.event_type ?? ""), session_id: row.session_id == null ? null : String(row.session_id),
-          cwd: String(row.cwd ?? this.config._workspace_root), payload: JSON.parse(String(row.payload_json ?? "{}")) as Record<string, unknown>,
-          priority: Number(row.priority ?? 0), created_at: String(row.created_at ?? utcNow()),
-        });
-        const result = await this.processSafely("events", rows);
-        (results.events as Array<Record<string, unknown>>).push(result);
-        published ||= Boolean(result.published); eventItems += rows.length; progressed = true;
-      }
+      progressed = (rounds === 0 && earlyEvents > 0) || await processEvents() || progressed;
       rounds++;
       if (!progressed) break;
     }
     results.ingestion_scheduling = { rounds, round_limit: roundLimit, evidence_chars_per_batch: Number(worker.max_compile_evidence_chars ?? 50_000),
-      source_coverage_lane: true, mode: "alternating-source-event", early_sources: earlySources, early_deferred: earlyDeferred };
+      source_coverage_lane: true, mode: "alternating-source-event", early_sources: earlySources,
+      ...(earlyEvents ? { early_events: earlyEvents } : {}), early_deferred: earlyDeferred };
     results.queue_progress = { source_items: sourceItems, event_items: eventItems, source_limit: sourceLimit, event_limit: eventLimit };
     if (Date.now() >= deadline) { results.timed_out = true; results.stop_reason = "max_run_seconds"; }
     if (published && Date.now() + 5000 < deadline) {

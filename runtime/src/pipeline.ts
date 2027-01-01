@@ -25,8 +25,9 @@ import { contextActionHints, evidenceContextSubjects } from "./context-identity.
 import { learningFocus } from "./learning.js";
 import { Publisher, wikiLinkTargets } from "./publisher.js";
 import { formatContext, search } from "./retrieval.js";
-import { automaticRecheckDelaySeconds, outputRetryHint, proposalRetry, updateInterruption } from "./retry-policy.js";
+import { automaticRecheckDelaySeconds, deferredRetry, outputRetryHint, proposalRetry, updateInterruption } from "./retry-policy.js";
 import { authorizeSource, plaintextDeclaration } from "./storage-policy.js";
+import { titleCandidates } from "./source-title.js";
 import { Store } from "./store.js";
 import { finishSourceWindow, prepareSourceWindow, type SourceWindow } from "./source-coverage.js";
 import { estimatedTokenCount, safeSlug, sha256, stableJson, utcNow, within } from "./util.js";
@@ -34,6 +35,7 @@ import { isUpdatePreempted, throwIfUpdateRequested } from "./update-intent.js";
 import { eventWindowAt, finishEventWindow, prepareEventWindow, type EventWindow } from "./event-coverage.js";
 import {
   ValidationError,
+  pageTitleKey,
   reviewObjection,
   validateProposal,
   validateWithSchema,
@@ -198,6 +200,23 @@ function targetScope(store: Store, slugs: string[]): string {
   return slugs.length ? sha256(stableJson([slugs, targetRows(store, slugs)])) : "none";
 }
 
+// The publisher checks final titles, including every untouched page. Report
+// only the affected draft slugs. Aliases and jointly renamed pages are legal.
+function occupiedTitleSlugs(store: Store, proposal: WikiProposal): string[] {
+  if (!proposal.pages.length) return [];
+  const changed = new Set(proposal.pages.map(page => page.slug));
+  const titles = new Map(proposal.pages.map(page => [pageTitleKey(page.title), page.slug]));
+  const occupied = new Set<string>();
+  const db = store.connect();
+  try {
+    for (const row of titleCandidates(db, proposal.pages.map(page => page.title.trim()))) {
+      const slug = titles.get(pageTitleKey(String(row.title)));
+      if (slug && !changed.has(String(row.slug))) occupied.add(slug);
+    }
+  } finally { store.release(db); }
+  return [...occupied].sort();
+}
+
 // A review can introduce a misspelling even when the draft links are correct.
 // Report absence only. Never infer a replacement or edit the candidate locally.
 function unavailableLinkTargets(store: Store, proposal: WikiProposal, review: ProposalReview): string[] {
@@ -350,12 +369,14 @@ export class Pipeline {
         this.store.requeueClaimedItems(table, ids, updateInterruption);
         throw error;
       }
-      if (error instanceof AgentBudgetExhausted) {
-        this.store.deferClaimedItems(table, ids, new Date(Date.now()+60000).toISOString(), error.message);
-        throw error;
-      }
-      if (error instanceof AgentProvidersCoolingDown) {
-        this.store.deferClaimedItems(table, ids, error.retryAt, `all Agent providers cooling down until ${error.retryAt}`);
+      if (error instanceof AgentBudgetExhausted || error instanceof AgentProvidersCoolingDown) {
+        // A deferral refunds the attempt. Keep a single event isolated and
+        // resume its existing review stage, even if the short reserve ran out.
+        const cooling = error instanceof AgentProvidersCoolingDown;
+        const reason = cooling ? `all Agent providers cooling down until ${error.retryAt}` : error.message;
+        const prior = table === "events" && rows.length === 1 ? rows[0]!.error : undefined;
+        this.store.deferClaimedItems(table, ids, cooling ? error.retryAt : new Date(Date.now()+60000).toISOString(),
+          deferredRetry(prior, reason, cooling ? "cooldown" : "budget"));
         throw error;
       }
       const worker = workerConfig(this.config);
@@ -557,10 +578,15 @@ export class Pipeline {
       : undefined;
     const unavailable = budget ? [] : unavailableLinkTargets(this.store, proposal, review);
     if (unavailable.length) packet.unavailable_link_targets = unavailable;
+    const occupied = budget ? [] : occupiedTitleSlugs(this.store, proposal);
+    if (occupied.length) packet.occupied_title_slugs = occupied;
     const adjudicatorPrompt = budget
       ? auditReviewPrompt(this.config, packet, "adjudicator", budget,
           (value) => prompt(this.config, "adjudicator", value, true), limits.recordTransport)
       : prompt(this.config, "adjudicator", packet) + rulingHint(proposal, limits.outputRetry) +
+        (occupied.length ? "\nEach draft in occupied_title_slugs uses the title of a different existing page. " +
+          "Give the draft a distinct title grounded in its scope or date. Keep its slug and evidence. " +
+          "Never infer identity from a title, overwrite the other page, or drop a finding to avoid the collision." : "") +
         (unavailable.length ? "\nNames in unavailable_link_targets are missing as Wiki destinations only. " +
           "Keep valid links exactly spelled. Use existing or jointly proposed targets in links and [[...]]. " +
           "Preserve supported text and code. Never guess a replacement." : "");
@@ -569,7 +595,7 @@ export class Pipeline {
     let raw: JsonObject;
     try {
       raw = await this.runAgent("adjudicator", adjudicatorPrompt, "proposal.schema.json", {
-        images, fresh: Boolean(limits.fresh),
+        images, fresh: Boolean(limits.fresh || occupied.length),
         ...(budget ? { inputBudget: budget } : {
           cacheScope: (value: JsonObject) => targetScope(this.store, [
             ...(analysis?.existing_pages_to_update ?? []), ...targets(proposal), ...targets(normalizeProposal(value)),

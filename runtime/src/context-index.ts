@@ -10,6 +10,7 @@ import type { BusinessWikiConfig, KnowledgeApplicability, WikiPage, WikiProposal
 import { deferPage, progressData, recordDaily, resolvePage } from "./maintenance-progress.js";
 import { bindApplicabilityEvidence } from "./normalization.js";
 import { Publisher } from "./publisher.js";
+import { legacyReviewLimit, onlyOutputLimits } from "./retry-policy.js";
 import { citedPassages, passageExcerpt } from "./review-citations.js";
 import { scopeReviewer } from "./scope-review.js";
 import { eventPackingLimit, shareEventPassages } from "./event-passages.js";
@@ -255,6 +256,8 @@ export async function indexApplicability(store: Store, options: IndexRequest = {
             details?: string;
             previousScopeReview?: { finding: string; details: string };
             batchReview?: string;
+            reviewOutputLimited?: boolean;
+            error?: string;
             total?: number;
             segmentChars?: number;
           } | null)
@@ -395,8 +398,12 @@ export async function indexApplicability(store: Store, options: IndexRequest = {
       const instructions = readFileSync(join(runtimeConfig._brain_home, "prompts", "skeptic.md"), "utf8");
       const reviewer = scopeReviewer(runtimeConfig, pages.map(page => page.slug));
       const budget = { maxChars: maximum * 2, maxTokens: Math.ceil(maximum * 0.7) };
-      // A started segment review must retain its findings and final pass.
-      const packet = checkpoint?.total ? null : prepared.fullReview(budget.maxChars);
+      // An interrupted single-page review keeps its bound draft. Repeating
+      // the full request cannot increase the model's output allowance.
+      // Older checkpoints only stored the provider's diagnostic.
+      const limited = (resume || batchReview) && pending?.reason === "review-unavailable" &&
+        (checkpoint?.reviewOutputLimited ?? legacyReviewLimit(checkpoint?.error));
+      const packet = checkpoint?.total || limited ? null : prepared.fullReview(budget.maxChars);
       const reviewInput = packet &&
         instructions +
         "\n\nThe immutable originals are in pages_to_index. Only the listed proposal.pages change, and only their applicability. Match by slug. Check scope, exceptions, exclusions, authorization boundaries and prerequisites against the original evidence. Require exact page sources. State the affected slug and specific missing evidence or conflict on rejection.\n" +
@@ -410,7 +417,7 @@ export async function indexApplicability(store: Store, options: IndexRequest = {
       ) {
         // A segmented check cannot silently drop an earlier objection.
         // Discard a split draft if it cannot fit alongside its finding.
-        if (selected.length > 1 || batchReview) {
+        if (selected.length > 1 || (batchReview && !limited)) {
           for (const page of selected.filter((p) => pages.some((change) => change.slug === p.slug)))
             delay(page, "review-needs-split", { maximum }, 60);
           return finish(0, { reason: "review-needs-split", unresolved });
@@ -422,7 +429,7 @@ export async function indexApplicability(store: Store, options: IndexRequest = {
         segments = await reviewSegments(store, runner, first, lane, smaller ? prepared.budget : budget, options.preview ? 24 : 2, {
           candidate: pages[0]!.applicability!,
           candidateKey: key(),
-          previousScopeReview: previous,
+          previousScopeReview: batchReview ? { finding: "Recheck the prior group objection for this page.", details: batchReview } : previous,
           preview: Boolean(options.preview),
           resourceConfig: runtimeConfig,
           finishIfReady: options.busy === false,
@@ -538,6 +545,8 @@ export async function indexApplicability(store: Store, options: IndexRequest = {
     const drafts = error instanceof AgentBudgetExhausted || error instanceof AgentProvidersCoolingDown ||
       (error instanceof AgentInvocationFailure && !error.attempts.some(a => a.category === "invalid-output"))
       ? awaitingReview?.() : undefined;
+    const reviewOutputLimited = selected.length === 1 && error instanceof AgentInvocationFailure &&
+      error.role === "skeptic" && onlyOutputLimits(error.attempts);
     const reason =
       error instanceof AgentBudgetExhausted
         ? "run-budget"
@@ -552,7 +561,8 @@ export async function indexApplicability(store: Store, options: IndexRequest = {
         delay(
           page,
           hold ? "needs-evidence" : reason === "review-unavailable" && !draft ? "index-unavailable" : reason,
-          { ...priorFinding, ...draft, ...(hold ? { finding } : {}), error: message.slice(0, 500) },
+          { ...priorFinding, ...draft, ...(hold ? { finding } : {}), error: message.slice(0, 500),
+            ...(draft ? { reviewOutputLimited } : {}) },
           hold ? 21600 : seconds,
         );
     }

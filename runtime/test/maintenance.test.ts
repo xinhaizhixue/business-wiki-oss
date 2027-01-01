@@ -193,6 +193,47 @@ test("the first ruling flags unavailable draft and review links without guessing
   assert.equal(store.wikiPage(draft.slug)!.body, draft.body);
 });
 
+test("a ruling sees occupied titles without disclosing unrelated pages or blocking a joint rename", async () => {
+  const publisher = new Publisher(config, store);
+  const earlier = page("private-old-slug");
+  earlier.title = "Übersicht";
+  earlier.aliases = ["Second name"];
+  const other = page("current");
+  publisher.publish(proposal([earlier, other]), "fixture");
+  const review = { verdict: "revise" as const, reason: "Clarify scope", unsupported_claims: [], conflicts: [],
+    required_actions: ["Keep the exception."] };
+  const draft = { ...other, title: "übersicht" };
+  const sibling = { ...page("separate"), title: "Second name" };
+  const proposed = proposal([draft, sibling]);
+  let calls = 0;
+  const runner = { async run(_role: string, text: string, _schema: string, options: { fresh: boolean }) {
+    const packet = JSON.parse(text.split("<workspace_packet>\n")[1]!.split("\n</workspace_packet>")[0]!);
+    assert.deepEqual(packet.skeptic_or_gate_review, review);
+    if (++calls < 3) {
+      assert.deepEqual(packet.occupied_title_slugs, ["current"]);
+      assert.ok(!text.includes(earlier.slug));
+      assert.equal(options.fresh, true);
+    } else {
+      assert.equal(packet.occupied_title_slugs, undefined);
+      assert.equal(options.fresh, false);
+    }
+    return packet.extractor_proposal;
+  } } as unknown as AgentRunner;
+  const pipeline = new Pipeline(config, store, runner);
+  const refused = await pipeline.adjudicate(proposed, review, {}, []);
+  assert.throws(() => publisher.publish(refused, "conflict"), /duplicate-title/);
+  assert.equal(store.wikiPage(other.slug)!.title, other.title);
+  const plain = page("plain");
+  plain.title = "发布 Checklist";
+  publisher.publish(proposal([plain]), "indexed title");
+  await pipeline.adjudicate(proposal([{ ...other, title: "发布 CHECKLIST" }, sibling]), review, {}, []);
+  const swap = proposal([draft, { ...earlier, title: other.title }, sibling]);
+  publisher.publish(await pipeline.adjudicate(swap, review, {}, []), "joint rename");
+  assert.equal(store.wikiPage(other.slug)!.title, draft.title);
+  assert.equal(store.wikiPage(earlier.slug)!.title, other.title);
+  assert.equal(calls, 3);
+});
+
 test("a compact repair restores the verified history and unchanged scope before independent review", async () => {
   const original = page("retained-history");
   original.claims.push({ text: "Existing records must keep their exact evidence references.", status: "verified",

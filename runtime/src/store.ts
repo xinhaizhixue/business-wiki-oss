@@ -43,6 +43,7 @@ type ClaimOrder = {
   availableBy?: string | undefined;
   expedite?: boolean;
   rejoinBefore?: string | undefined;
+  eventReserve?: { protocol: string | null };
 };
 
 function parseJson<T>(value: unknown, fallback: T): T {
@@ -751,6 +752,10 @@ export class Store {
     return this.claim("events", limit, undefined, { rejoinBefore });
   }
 
+  claimOverdueEvent(rejoinBefore: string, protocol: string | null): QueueRow[] {
+    return this.claim("events", 1, undefined, { rejoinBefore, eventReserve: { protocol } });
+  }
+
   claimEventIds(ids: string[], limit = 4): QueueRow[] {
     if (!ids.length) return [];
     return this.claim("events", limit, ids);
@@ -788,6 +793,17 @@ export class Store {
           `SELECT * FROM ${table} WHERE status='queued' AND available_at<=? AND (id=? OR ${isolated})
            ORDER BY ${priority} available_at,created_at,id LIMIT 1`,
         ).get(first.available_at!, first.id!, ...isolatedOutputPatterns, ...preferred) as Row;
+      }
+      // Check the ordinary winner under the same lock. Never filter the queue
+      // to retries first, skip a ready source, or consume an untriaged event.
+      if (order.eventReserve && candidates.length) {
+        const event = candidates[0]!;
+        const { protocol } = order.eventReserve;
+        if (text(event.available_at) > rejoinBefore || !retryIndividually(event.error) ||
+            database.prepare("SELECT 1 FROM sources WHERE status='queued' AND available_at<=? LIMIT 1").get(now) ||
+            (protocol && !database.prepare(`SELECT 1 FROM event_triage_decisions WHERE event_id=? AND
+              disposition='compile' AND payload_sha256=? AND protocol_sha256=?`)
+              .get(event.id!, sha256(text(event.payload_json)), protocol))) candidates.length = 0;
       }
       const worker = this.config.worker as Record<string, unknown> | undefined;
       const requested = Number(worker?.max_compile_evidence_chars ?? 50_000);

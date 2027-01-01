@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.0.19](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.19)
+
+- A single event waiting at least 20 minutes past its separate retry time can use the first reserved slot before a due audit when it leads the queue and no source is ready. The same time, call and round limits apply. The event keeps its review stage across budget and provider delays.
+- When a proposed title already belongs to another page, the adjudicator sees which draft needs a distinct title. A new ruling still has to pass the publication checks.
+- When a single applicability review runs out of output space, the next eligible run can check the same draft in sections. The independent final pass checks the evidence and unresolved objections before writing any change.
+
 ## [1.0.18](https://github.com/xinhaizhixue/business-wiki-oss/releases/tag/v1.0.18)
 
 - With a pinned Agent, consecutive login failures now slow retries across background tasks. The default delay grows from 15 minutes to one hour. After signing in again, use `probe-models` for an immediate login check or let the next scheduled attempt run. Custom intervals and automatic selection keep their existing behavior.
