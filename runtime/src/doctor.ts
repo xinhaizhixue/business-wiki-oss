@@ -355,9 +355,8 @@ export class Doctor {
       const charsHeld = selected.length > 1 ? Math.min(limits.chars / 4, 12000) : 0;
       const tokensHeld = selected.length > 1 ? Math.min(limits.tokens / 4, 3000) : 0;
       if (!incomplete && encoded.length + charsHeld <= limits.chars && tokens + tokensHeld <= limits.tokens) {
-        // One successful singleton says little about the cost of a pair.
-        // After covering the failed group, defer only the next pairing if
-        // its actual encoded prompt is at least as large. Still audit both.
+        // Check the first comparable pair separately, keeping both pages
+        // in the rotation. A lighter pair can still run together.
         const previous = sweep.retry_pair_tokens;
         if (!sweep.single_until && selected.length === 2 && typeof previous === "number" && previous > 0 && tokens >= previous) {
           heldPair = { end: selected.pop()!.slug, tokens };
@@ -477,9 +476,12 @@ export class Doctor {
       budget_adjustments: this.budgetAdjustments,
       runtime: "typescript",
     };
+    // A smaller pair passing review only proves that the smaller input fit.
+    // Splitting a comparable pair selects one page here and spends the guard.
+    const lighterPair = acceptable && selected.length === 2 && !complete;
     this.store.setState(stateKey, stableJson({ generation_id: published.generation_id, offset: complete ? 0 : nextOffset,
       single_until: splitUntil,
-      retry_pair_tokens: sweep.single_until ? sweep.retry_pair_tokens : undefined,
+      retry_pair_tokens: sweep.single_until || lighterPair ? sweep.retry_pair_tokens : undefined,
       after_slug: complete ? debt.pending ? pages.at(-1)?.slug ?? "" : "" : selected.at(-1)?.slug ?? "", ...turn.ordinaryState, scan_complete:complete }));
     this.store.recordHealth(kind, report.status, report, String(report.generation_id ?? "") || null, started);
     return report;
